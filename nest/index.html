@@ -986,7 +986,7 @@ function flyIn(pts, yawEnd, dur) {
 }
 function flyOut(pts, dur) {
   add('crouch', 0.12, { p: B.p.clone(), yaw: B.yaw });
-  add('out', dur, { c: new THREE.CatmullRomCurve3([B.p.clone(), ...pts], false, 'centripetal') });
+  add('out', dur, { c: new THREE.CatmullRomCurve3([B.p.clone(), ...pts], false, 'centripetal'), yaw0: B.yaw });
 }
 // put a carried item down: hop to where she can reach it, line her beak up with it, bend down, let go, peck it in
 function placeItem(i, P, yawPref, standAt) {
@@ -1037,8 +1037,16 @@ function flyTo(P, yaw, side, dur) {
 }
 // leave: up and away, turning in the air
 function flyAway(side, dur) {
-  const f = V3(Math.sin(B.yaw), 0, Math.cos(B.yaw)), sd = V3(f.z, 0, -f.x).multiplyScalar(side), p = B.p;
-  flyOut([p.clone().add(V3(0, 0.05, 0)).addScaledVector(f, 0.03), p.clone().add(V3(0, 0.16, 0)).addScaledVector(sd, 0.2), p.clone().add(V3(0, 0.45, 0)).addScaledVector(sd, 0.8).addScaledVector(f, -0.2)], dur);
+  const f0 = V3(Math.sin(B.yaw), 0, Math.cos(B.yaw)), sd0 = V3(f0.z, 0, -f0.x).multiplyScalar(side);
+  const ex = f0.clone().multiplyScalar(-0.2).addScaledVector(sd0, 0.8), yEx = Math.atan2(ex.x, ex.z);
+  // birds turn to face their way out on the ground, then go: one pivot hop, a beat, and launch
+  const d = wrapA(yEx - B.yaw), dg = clamp(d, -1.1, 1.1);
+  if (Math.abs(dg) > 0.12) { turnTo(B.yaw + dg); pause(0.25 + MR() * 0.15, { landed: 1 }); }
+  const a = wrapA(yEx - B.yaw), p = B.p, pts = [], q = p.clone();
+  for (const [k, step, h] of [[0, 0.06, 0.06], [0.25, 0.16, 0.17], [0.65, 0.38, 0.42], [1, 0.7, 0.85]]) {
+    q.addScaledVector(V3(Math.sin(B.yaw + a * k), 0, Math.cos(B.yaw + a * k)), step); pts.push(V3(q.x, p.y + h, q.z));
+  }
+  flyOut(pts, dur);
 }
 function peck(dur = 0.75) { add('peck', dur, { p: B.p.clone(), yaw: B.yaw }); }
 function perch(dur, extra = {}) { add('perch', dur, { p: B.p.clone(), yaw: B.yaw, ...extra }); }
@@ -1203,12 +1211,20 @@ function robinRaw(t) {
   if (seg.kind === 'in' || seg.kind === 'out') {
     const into = seg.kind === 'in', s = into ? 1 - Math.pow(1 - u, 1.8) : Math.pow(u, 1.5);
     const p = seg.c.getPointAt(s), tan = seg.c.getTangentAt(Math.min(s, 0.999));
-    let yaw = Math.atan2(tan.x, tan.z);
+    const yawU = (uu) => {
+      uu = clamp(uu, 0, 1); const ss = into ? 1 - Math.pow(1 - uu, 1.8) : Math.pow(uu, 1.5);
+      const d = seg.c.getTangentAt(clamp(into ? ss : Math.max(ss, 0.3), 0.001, 0.999)); let y = Math.atan2(d.x, d.z);
+      if (into) y += wrapA(seg.yawEnd - y) * smooth(0.5, 1, uu); else y = seg.yaw0 + wrapA(y - seg.yaw0) * smooth(0.05, 0.75, uu);
+      return y;
+    };
+    const yaw = yawU(u), du = 0.03, yawRate = wrapA(yawU(u + du) - yawU(u - du)) / (2 * du * (seg.b - seg.a));
+    st.roll = clamp(-0.22 * yawRate, -0.5, 0.5) * (into ? 1 - smooth(0.75, 0.95, u) : smooth(0.05, 0.25, u));
     const flare = into ? smooth(0.72, 1, u) : 1 - smooth(0, 0.15, u);
-    if (into) yaw += wrapA(seg.yawEnd - yaw) * smooth(0.6, 1, u);
     // bounding flight: a burst of wingbeats, a short dip on closed wings, again; steady beating once she brakes to land
-    const bound = Math.max(flare, into ? 1 - smooth(0.0, 0.1, u) : smooth(0.85, 1, u), smooth(-0.35, 0.1, Math.sin(t * Math.PI * 2 * 1.7 + seg.a)));
-    p.y += 0.004 * Math.sin(t * Math.PI * 2 * 14) * bound - 0.006 * (1 - bound);
+    const bound = Math.max(flare, into ? Math.max(1 - smooth(0.0, 0.1, u), smooth(0.4, 0.6, u)) : smooth(0.85, 1, u), smooth(-0.35, 0.1, Math.sin(t * Math.PI * 2 * 1.7 + seg.a)));
+    // the wingbeat bob dies away near the ground (it read as jitter right at touchdown and lift-off)
+    const nearG = into ? 1 - smooth(0.7, 0.97, u) : smooth(0.05, 0.3, u);
+    p.y += (0.004 * Math.sin(t * Math.PI * 2 * 14) * bound - 0.006 * (1 - bound)) * nearG;
     Object.assign(st, { p, yaw, air: 1 - (into ? smooth(0.93, 1, u) : 0), spread: lerp(0.08, 1, bound), flap: flapAt(lerp(14, 10, flare), lerp(0.9, 1.15, flare)) * bound, lean: -0.05 - flare * 0.5 + clamp(-tan.y, -0.4, 0.4) * 0.5, legs: into ? 1 - smooth(0.5, 0.82, u) : Math.min(1, u * 8), crouch: into ? 0 : -0.4 * (1 - smooth(0, 0.08, u)), toe: into ? 1 - smooth(0.6, 0.9, u) : 1, head: { yaw: 0, pitch: 0.1 * flare, tilt: 0 } });
     return st;
   }
@@ -1236,7 +1252,7 @@ function robinRaw(t) {
     }
     return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: bob + crouch, tail: flick, head: look, crouch: knee, plant: 1 });
   }
-  if (seg.kind === 'crouch') return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: 0.22 * smooth(0, 1, u), spread: smooth(0.5, 1, u), flap: 0.6, tail: 0.15, crouch: smooth(0, 0.8, u), head: { yaw: 0, pitch: -0.1, tilt: 0 }, plant: 1 });
+  if (seg.kind === 'crouch') return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: 0.22 * smooth(0, 1, u), spread: smooth(0.5, 1, u), flap: 0.6, tail: 0.15, crouch: lerp(0.9, 1.0, u), head: { yaw: 0, pitch: -0.1, tilt: 0 }, plant: 1 });
   if (seg.kind === 'peck') {   // tidying the lining: two quick jabs and a tug
     const j = bump(0.1, 0.25, 0.3, 0.45, u) + 0.8 * bump(0.5, 0.62, 0.68, 0.85, u);
     return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: 0.75 * j, head: { yaw: 0.15 * Math.sin(tt * 20) * j, pitch: 0.7 * j, tilt: 0.1 * j }, tail: 0.3 * j, crouch: 0.3 * j, plant: 1 });
