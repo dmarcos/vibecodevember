@@ -1,0 +1,1819 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vibecodevember - Nest</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,400;1,500&family=Inter:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root { --ink: #f3eee6; --soft: #b9ae9f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0b09; color: var(--ink); }
+  body { font-family: Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  .scrim { position: fixed; left: 0; right: 0; bottom: 0; height: 170px; pointer-events: none; background: linear-gradient(to top, rgba(8,6,4,.55), transparent); }
+  .bar { position: fixed; left: 0; right: 0; top: 0; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(16px, 3vw, 36px); pointer-events: none; text-shadow: 0 0 10px rgba(0,0,0,.6); }
+  .brand { font: 500 10px Inter, sans-serif; letter-spacing: .34em; text-transform: uppercase; opacity: .82; }
+  .name { font: italic 400 24px 'Cormorant Garamond', Georgia, serif; letter-spacing: .05em; }
+  #hud { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(760px, calc(100% - 32px)); text-shadow: 0 0 10px rgba(0,0,0,.85); transition: opacity .6s; }
+  #caption { min-height: 26px; margin-bottom: 8px; text-align: center; font: italic 400 20px 'Cormorant Garamond', Georgia, serif; letter-spacing: .02em; transition: opacity .8s; pointer-events: none; }
+  #row { display: flex; align-items: center; gap: 14px; }
+  #day { flex: 0 0 auto; min-width: 92px; font: italic 500 26px 'Cormorant Garamond', Georgia, serif; font-variant-numeric: tabular-nums; }
+  #play { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(243,238,230,.32); background: rgba(0,0,0,.28); color: var(--ink); font-size: 11px; cursor: pointer; backdrop-filter: blur(6px); }
+  #play:hover { background: rgba(0,0,0,.5); }
+  #bar { flex: 1 1 auto; position: relative; height: 26px; cursor: pointer; touch-action: none; }
+  #bar .track { position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 2px; background: rgba(243,238,230,.22); overflow: hidden; }
+  #fill { height: 100%; width: 0; background: linear-gradient(90deg, #c9b48a 0%, #b89a6a 30%, #8a6a44 60%, #c0703a 80%, #3a3026 84%, #8a8478 100%); }
+  #knob { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--ink); box-shadow: 0 1px 6px rgba(0,0,0,.6); }
+  #hint { margin-top: 7px; text-align: center; font-size: 10.5px; letter-spacing: .08em; color: var(--soft); pointer-events: none; }
+  #hint b { color: var(--ink); font-weight: 500; }
+  #fade { position: fixed; inset: 0; background: #0c0b09; opacity: 0; pointer-events: none; transition: opacity 1.2s; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0c0b09; font: italic 400 21px 'Cormorant Garamond', Georgia, serif; color: var(--soft); transition: opacity .9s; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #sound { position: fixed; top: 60px; right: clamp(16px, 3vw, 36px); padding: 7px 12px; background: rgba(0,0,0,.28); border: 1px solid rgba(243,238,230,.25); border-radius: 999px; color: var(--ink); font: 500 11px Inter, sans-serif; letter-spacing: .08em; cursor: pointer; backdrop-filter: blur(6px); }
+  #sound:hover { background: rgba(0,0,0,.48); }
+  body.clean #hud, body.clean .scrim, body.clean #sound { opacity: 0; pointer-events: none; }
+  body.shot #sound, body.capture #sound { display: none !important; }
+  body.shot .bar, body.shot #hud, body.shot .scrim, body.shot #loading { display: none !important; }
+  .cap { display: none; }
+  body.capture .bar, body.capture #hud, body.capture .scrim, body.capture #loading { display: none !important; }
+  body.capture .cap { display: block; position: fixed; z-index: 5; pointer-events: none; }
+  #capTitle { left: 32px; top: 32px; padding: 18px 24px 16px; border-radius: 10px; background: rgba(20,16,12,.55); backdrop-filter: blur(8px); color: #fff; font: 400 34px Inter, sans-serif; }
+  #capTitle small { display: block; margin-top: 8px; font: 500 14px Inter, sans-serif; letter-spacing: .26em; text-transform: uppercase; opacity: .8; }
+  #capDay { right: 34px; top: 30px; color: #fff; font: italic 500 56px 'Cormorant Garamond', Georgia, serif; text-shadow: 0 2px 4px rgba(0,0,0,.5), 0 0 24px rgba(0,0,0,.45); }
+  #capStage { left: 0; right: 0; bottom: 44px; text-align: center; color: #fff; font: italic 400 30px 'Cormorant Garamond', Georgia, serif; text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 0 18px rgba(0,0,0,.6); }
+  @media (max-width: 640px) { #hint { display: none; } #caption { font-size: 16px; } #day { font-size: 21px; min-width: 70px; } .name { font-size: 20px; } }
+</style>
+<script>
+  // if anything fails while loading, say so on screen instead of leaving the loader hanging
+  (function () {
+    var show = function (msg) { var el = document.getElementById('loading'); if (el) { el.style.font = '14px system-ui'; el.style.padding = '24px'; el.style.textAlign = 'center'; el.textContent = 'Something went wrong: ' + msg; } };
+    addEventListener('error', function (e) { show(e.message || String(e)); });
+    addEventListener('unhandledrejection', function (e) { show((e.reason && (e.reason.message || e.reason)) + ''); });
+    window.__showError = show;
+  })();
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="scrim"></div>
+<header class="bar"><span class="brand">Vibecodevember</span><span class="name">Nest</span></header>
+<div id="hud">
+  <div id="caption"></div>
+  <div id="row">
+    <div id="day">7:40</div>
+    <button id="play" title="Pause (space)" aria-label="Pause">❚❚</button>
+    <div id="bar"><div class="track"><div id="fill"></div></div><div id="knob"></div></div>
+  </div>
+  <div id="hint"><b>drag the timeline</b> to scrub · <b>← →</b> skip · <b>space</b> pause · <b>M</b> sound · <b>H</b> hide</div>
+</div>
+<button id="sound" title="Toggle sound (M)">♪ click for sound</button>
+<div id="fade"></div>
+<div class="cap" id="capTitle">Nest<small>Vibecodevember</small></div>
+<div class="cap" id="capDay">7:40</div>
+<div class="cap" id="capStage"></div>
+<div id="loading">gathering twigs…</div>
+
+<script type="module">
+
+// One fixed shot of a patch of bare mountain soil. A robin brings twigs, grass, moss and a feather and builds a nest
+// there through one day (real time while she's at work, time-lapse in between). Late in the afternoon a golden eagle
+// comes down out of the sun.
+// Soil scan, stones, sticks, grass, moss, bark and sky: Poly Haven (CC0) — brown_mud_02, namaqualand_stones_01, dry_branches_medium_01,
+// grass_medium_01/02 (dry), moss_01, bark_willow_02, kloofendal_48d_partly_cloudy_puresky. Robin and bald eagle: grab3d.com (CC0).
+// The nest is built here twig by twig; all sound is synthesized. The whole story is a pure function of time,
+// so scrubbing is instant.
+import * as THREE from 'three';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// ============================================================================ helpers
+const Q = new URLSearchParams(location.search);
+const SHOT = Q.has('shot'), CAPTURE = Q.has('capture');
+if (SHOT) document.body.classList.add('shot');
+if (CAPTURE) document.body.classList.add('capture');
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const bump = (a, b, c, d, x) => smooth(a, b, x) * (1 - smooth(c, d, x));
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const hashN = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const loadingEl = document.getElementById('loading');
+const say = (s) => { loadingEl.textContent = s; };
+
+const L = 0.508, X0 = -0.254, Z0 = -0.274, AD = 0.024;   // the soil scan covers this square (metres); heights span AD
+
+// ============================================================================ renderer
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: SHOT || CAPTURE });
+const MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const LITE = Q.has('lite') || (MOBILE && !Q.has('full'));
+const AS = LITE ? 'assets/mobile/' : 'assets/';
+const MAX_DPR = CAPTURE ? +(Q.get('ss') || 1.5) : Math.min(window.devicePixelRatio || 1, SHOT ? 1 : LITE ? 1.5 : 2);
+const MIN_DPR = Math.min(1, MAX_DPR);
+let dpr = MAX_DPR;
+renderer.setPixelRatio(dpr);
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const ANISO = renderer.capabilities.getMaxAnisotropy();
+
+// ============================================================================ assets
+say('gathering twigs…');
+const texLoader = new THREE.TextureLoader();
+const tex = (name, srgb) => texLoader.loadAsync(`${AS}patch/${name}`).then((t) => {
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping; t.anisotropy = Math.min(8, ANISO); return t;
+});
+// textures for glTF models and tubes: no flip (glTF convention), repeat, sRGB only for colour
+const tex2 = (path, srgb, repeat) => texLoader.loadAsync(path).then((t) => {
+  t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = Math.min(8, ANISO);
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+});
+async function heightCPU(name) {
+  const img = new Image(); img.src = `${AS}patch/${name}`; await img.decode();
+  const N = img.width, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const ctx = cv.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' }); ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, N, N).data, a = new Float32Array(N * N);
+  for (let i = 0; i < N * N; i++) a[i] = (d[i * 4] * 256 + d[i * 4 + 1]) / 65535;
+  return { a, N };
+}
+const gl = new GLTFLoader(), M_ = 'assets/models/';
+const [T, HDc, HDR, gStones, gRobin, gEagle, gGrass1, gGrass2, gMoss, gBranch, BK, GT] = await Promise.all([
+  Promise.all([['dirt_diff.jpg', 1], ['dirt_nr.jpg', 0], ['dirt_h.png', 0]].map(([n, s]) => tex(n, s))),
+  heightCPU('dirt_h.png'),
+  new RGBELoader().setDataType(THREE.FloatType).loadAsync('assets/hdri/kloofendal_48d_partly_cloudy_puresky_2k.hdr'),
+  gl.loadAsync(AS + 'models/namaqualand_stones_01/namaqualand_stones_01.gltf'),
+  gl.loadAsync(M_ + (LITE ? 'robin/robin-light.glb' : 'robin/robin.glb')),
+  gl.loadAsync(M_ + 'eagle/eagle.glb'),
+  gl.loadAsync(M_ + 'grass_medium_01/grass_medium_01.gltf'),
+  gl.loadAsync(M_ + 'grass_medium_02/grass_medium_02.gltf'),
+  gl.loadAsync(M_ + 'moss_01/moss_01.gltf'),
+  gl.loadAsync(M_ + 'dry_branches_medium_01/dry_branches_medium_01.gltf'),
+  Promise.all([['bark/bark_Diffuse.jpg', 1], ['bark/bark_nor_gl.jpg', 0], ['bark/bark_arm.jpg', 0]].map(([p, s]) => tex2('assets/' + p, s, true))),
+  Promise.all([['grass_medium_01/textures/grass_medium_01_dry_diff_2k.jpg', 1], ['grass_medium_01/textures/grass_medium_01_Alpha_2k.jpg', 0],
+    ['grass_medium_02/textures/grass_medium_02_dry_diff_2k.jpg', 1], ['grass_medium_02/textures/grass_medium_02_Alpha_2k.jpg', 0],
+    ['moss_01/textures/moss_01_Alpha_2k.jpg', 0]].map(([p, s]) => tex2(M_ + p, s))),
+]);
+const [tDd, tDn, tDh] = T;
+// the sky's own sun would be a second, fixed sun: clip it so our sun is the only hard light
+{ const d = HDR.image.data; for (let i = 0; i < d.length; i++) if ((i & 3) !== 3) d[i] = Math.min(d[i], 6); HDR.needsUpdate = true; }
+HDR.mapping = THREE.EquirectangularReflectionMapping;
+const firstMesh = (g) => { let m = null; g.scene.traverse((o) => { if (o.isMesh && !m) m = o; }); return m; };
+const allMeshes = (g) => { const a = []; g.scene.traverse((o) => { if (o.isMesh) a.push(o); }); return a; };
+say('building the hollow…');
+
+// CPU mirror of the scanned heights (uv: u = +x, v = +z; the texture mirrors outside the scanned square)
+const mir = (u) => { u = ((u % 2) + 2) % 2; return u > 1 ? 2 - u : u; };
+function sampleCPU(M, u, v) {
+  const N = M.N, x = mir(u) * N - 0.5, y = (1 - mir(v)) * N - 0.5;
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const at = (i, j) => M.a[clamp(j, 0, N - 1) * N + clamp(i, 0, N - 1)];
+  return lerp(lerp(at(x0, y0), at(x0 + 1, y0), fx), lerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), fx), fy);
+}
+const groundCPU = (x, z) => sampleCPU(HDc, (x - X0) / L, (z - Z0) / L) * AD;
+
+// ============================================================================ the story clock
+const DUR = 60;
+// three time-lapse stretches between her visits: [start, end, nest progress from, to, hours that pass]
+const BURSTS = [[11.8, 14.8, 0.0, 0.35, 2.6], [24.4, 27.0, 0.36, 0.62, 2.8], [38.3, 40.4, 0.63, 0.86, 2.4]];
+const progressAt = (t) => { let P = 0; for (const b of BURSTS) if (t >= b[0]) P = t >= b[1] ? b[3] : lerp(b[2], b[3], (t - b[0]) / (b[1] - b[0])); return P; };
+const lapseAt = (t) => BURSTS.reduce((s, b) => s + bump(b[0] - 0.3, b[0] + 0.2, b[1] - 0.2, b[1] + 0.3, t), 0);
+const hoursAt = (t) => 7.65 + t / 160 + BURSTS.reduce((s, b) => s + b[4] * smooth(b[0], b[1], t), 0);
+// a clock for everything the wind moves: it races through the time-lapse
+const windClock = (t) => t + BURSTS.reduce((s, b) => s + 9 * (clamp(t, b[0], b[1]) - b[0]), 0);
+const T_GRAB = 50.15;
+const gustAt = (t) => 2.6 * bump(49.85, 50.1, 50.3, 50.9, t) + 1.4 * bump(50.3, 50.45, 50.55, 50.95, t);
+const windAt = (t) => { const w = windClock(t); return 0.42 + 0.22 * Math.sin(w * 0.31) * Math.sin(w * 0.117 + 1.3) + 0.25 * Math.pow(Math.max(0, Math.sin(w * 0.19 + 0.4)), 6); };
+const WIND_DIR = V3(1, 0, 0.35).normalize();
+const CAPTIONS = [[0, 'A sheltered hollow, high on the mountain'], [3.2, 'A robin, with the first twig'], [11.8, 'Hour after hour'], [15.3, 'Grass, to bind the walls'],
+  [24.4, 'The cup takes shape'], [27.4, 'Moss for the lining'], [33.6, 'Worked into the lining'], [38.3, 'Late afternoon'], [40.7, 'Fine grass for the lining'],
+  [46.2, 'Almost finished'], [48.6, ''], [53, 'Only the wind'], [56.5, 'Almost finished']];
+
+// ============================================================================ shared GLSL
+const NOISE = /* glsl */`
+float hash2(vec2 p) { return fract(sin(p.x * 127.1 + p.y * 311.7) * 43758.5453); }
+float vnoise(vec2 x) {
+  vec2 i = floor(x), f = x - i, u = f * f * (3. - 2. * f);
+  return -1. + 2. * mix(mix(hash2(i), hash2(i + vec2(1, 0)), u.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), u.x), u.y);
+}
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vnoise3(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return -1. + 2. * mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+                        mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+`;
+const U = {
+  uTime: { value: 0 }, uWindT: { value: 0 }, uWind: { value: 0.4 }, uGust: { value: 0 }, uGustP: { value: new THREE.Vector3() },
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uCloud: { value: 0 }, uCloudT: { value: 0 },
+  uNest: { value: new THREE.Vector3() }, uNestAmt: { value: 0 },
+  tDd: { value: tDd }, tDn: { value: tDn }, tDh: { value: tDh },
+};
+// passing clouds (only in the time-lapse): big soft shadows racing over the patch
+const CLOUD = /* glsl */`
+uniform float uCloud, uCloudT; uniform vec3 uSunDir;
+float cloudW(vec3 wp) {
+  if (uCloud < 0.01) return 1.;
+  vec2 q = wp.xz * 0.55 + vec2(uCloudT * 0.8, uCloudT * 0.3);
+  float n = 0.7 * vnoise(q) + 0.3 * vnoise(q * 2.3 + 4.1);
+  return mix(1., mix(0.12, 1., smoothstep(-0.12, 0.22, n)), uCloud);
+}
+`;
+const LFB = THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
+  'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= cloudW( vWorldP );');
+function rep(s, a, b) { if (!s.includes(a)) console.warn('patch miss:', a.slice(0, 60)); return s.replace(a, b); }
+function patch(mat, key, opt = {}) {
+  mat.customProgramCacheKey = () => key;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U, opt.uniforms || {});
+    let v = 'varying vec3 vWorldP;\n' + NOISE + (opt.vHead || '') + '\n' + sh.vertexShader;
+    for (const [a, b] of opt.v || []) v = rep(v, a, b);
+    if (!opt.ownWorld) v = rep(v, '#include <project_vertex>', `#include <project_vertex>
+      { vec4 w = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          w = instanceMatrix * w;
+        #endif
+        vWorldP = (modelMatrix * w).xyz; }`);
+    let f = 'varying vec3 vWorldP;\n' + NOISE + CLOUD + (opt.fHead || '') + '\n' + sh.fragmentShader;
+    f = rep(f, '#include <lights_fragment_begin>', LFB);
+    for (const [a, b] of opt.f || []) f = rep(f, a, b);
+    sh.vertexShader = v; sh.fragmentShader = f;
+  };
+  return mat;
+}
+// a depth material for shadows that runs the same vertex code
+function depthFor(key, vHead, v, ownWorld) {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.customProgramCacheKey = () => key + 'd';
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    let s = 'varying vec3 vWorldP;\n' + NOISE + (vHead || '') + '\n' + sh.vertexShader;
+    for (const [a, b] of v) s = s.replace(a, b);
+    sh.vertexShader = s;
+  };
+  return m;
+}
+
+// ============================================================================ scene, camera
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromEquirectangular(HDR).texture;
+scene.environmentRotation.set(0, +(Q.get('rot') || 1.2), 0);
+const camera = new THREE.PerspectiveCamera(+(Q.get('fov') || 33), innerWidth / innerHeight, 0.012, 30);
+const CAM_POS = V3(0.0, 0.27, 0.45), CAM_TGT = V3(0.005, 0.022, -0.05);
+if (Q.has('cam')) { const c = Q.get('cam').split(',').map(Number); CAM_POS.set(c[0], c[1], c[2]); CAM_TGT.set(c[3], c[4], c[5]); }   // debugging: ?cam=px,py,pz,tx,ty,tz
+const FOV0 = camera.fov;
+function frameCam() {
+  const a = innerWidth / innerHeight;
+  let fov = FOV0;
+  if (!Q.has('fov') && a < 1.3) {   // narrow screens: keep most of the width, open up the height
+    const h = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(lerp(FOV0, 42, smooth(1.3, 0.8, a))) / 2) * Math.max(a, 1));
+    fov = Math.min(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(h / 2) / a)), 62);
+  }
+  camera.fov = fov; camera.aspect = a; camera.updateProjectionMatrix();
+}
+frameCam();
+
+// ============================================================================ ground
+function makeGrid(N, x0, x1, z0, z1, cx, cz, kx, kz) {
+  // denser near (cx, cz): each axis is a quadratic warp so spacing grows away from the centre of interest
+  const warp = (t, a, b, c, k) => { const s = t * 2 - 1; const w = Math.sign(s) * (k * Math.abs(s) + (1 - k) * s * s); return w < 0 ? c + w * (c - a) : c + w * (b - c); };
+  const pos = new Float32Array((N + 1) * (N + 1) * 3), idx = new Uint32Array(N * N * 6);
+  let k = 0;
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { pos[k++] = warp(i / N, x0, x1, cx, kx); pos[k++] = 0; pos[k++] = warp(j / N, z0, z1, cz, kz); }
+  k = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1; idx[k++] = a; idx[k++] = c; idx[k++] = b; idx[k++] = b; idx[k++] = c; idx[k++] = d; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const nor = new Float32Array(pos.length); for (let i = 1; i < nor.length; i += 3) nor[i] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.boundingSphere = new THREE.Sphere(V3(0, 0, -0.2), 3);
+  return g;
+}
+const NC = V3(0.012, 0, -0.045);   // where the nest goes
+const GH = /* glsl */`
+uniform sampler2D tDd, tDn, tDh;
+uniform vec3 uNest; uniform float uNestAmt;
+const float L = ${L.toFixed(6)}, AD = ${AD.toFixed(6)};
+const vec2 P0 = vec2(${X0.toFixed(6)}, ${Z0.toFixed(6)});
+vec2 puv(vec2 p) { return (p - P0) / L; }
+float dec(vec4 c) { return (c.r * 65280. + c.g * 255.) / 65535.; }
+vec3 desat(vec3 c, float s) { return max(mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, s), 0.); }
+vec3 nrm(vec4 t) { vec2 xy = t.rg * 2. - 1.; return vec3(xy, sqrt(max(1. - dot(xy, xy), 0.04))); }
+`;
+const GROUND_V = [['#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., 1., 0.);'],
+  ['#include <begin_vertex>', `
+    float gLod = clamp(log2(max(length(position.xz - vec2(${NC.x}, ${NC.z})), 0.14) / 0.14) * 1.7, 0., 7.);
+    vec3 transformed = vec3(position.x, dec(textureLod(tDh, puv(position.xz), gLod)) * AD, position.z);`]];
+const GN = +(Q.get('grid') || (LITE ? 560 : 900));
+const groundGeo = makeGrid(GN, -1.3, 1.3, -1.8, 0.55, NC.x, NC.z, 0.32, 0.32);
+const groundMat = patch(new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 0, specularIntensity: 0.6 }), 'ground', {
+  vHead: GH, fHead: GH, v: GROUND_V,
+  f: [
+    ['#include <map_fragment>', `
+      vec2 guv = puv(vWorldP.xz);
+      vec3 aD = texture2D(tDd, guv).rgb; vec4 nrD = texture2D(tDn, guv); vec4 hD = texture2D(tDh, guv);
+      vec3 soil = aD * vec3(1.16, 1.08, 1.0);
+      // high, dry and dusty: paler and greyer than the forest mud it was scanned from
+      soil = mix(soil, desat(soil, 0.62) * vec3(1.08, 1.04, 1.0) * 1.32, 0.7);
+      float dn = length(vWorldP.xz - uNest.xz);
+      float under = smoothstep(0.08, 0.045, dn) * uNestAmt;
+      soil *= 1. - 0.25 * under;
+      diffuseColor.rgb = soil;`],
+    ['#include <roughnessmap_fragment>', 'float roughnessFactor = mix(nrD.b, 0.95, 0.4);'],
+    ['#include <normal_fragment_maps>', '{ vec3 nt = nrm(nrD); normal = normalize((viewMatrix * vec4(normalize(vec3(nt.x / nt.z, 1., nt.y / nt.z)), 0.)).xyz); }'],
+    ['#include <aomap_fragment>', '{ float ao = hD.b * (1. - 0.5 * under); reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= ao; reflectedLight.directDiffuse *= mix(ao, 1., 0.6); }'],
+  ],
+});
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.customDepthMaterial = depthFor('ground', GH, GROUND_V);
+ground.castShadow = ground.receiveShadow = true;
+ground.frustumCulled = false;
+scene.add(ground);
+// the nest sits on the mean ground under it
+NC.y = (() => { let s = 0, n = 0; for (let i = 0; i < 64; i++) { const a = i * 2.4, r = 0.06 * Math.sqrt((i + 0.5) / 64); s += groundCPU(NC.x + Math.cos(a) * r, NC.z + Math.sin(a) * r); n++; } return s / n; })();
+U.uNest.value.copy(NC);
+const GY0 = NC.y;
+
+// ============================================================================ textures made here
+const cv = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = ANISO; return t; };
+// a feather, tip at the top of the canvas (v = 1), quill at the bottom: grey barbs with a pale shaft, coloured per mesh
+function featherTex(kind) {
+  const W = 96, H = 320, R = mulberry32(kind === 'flight' ? 3 : kind === 'down' ? 9 : 5);
+  const t = cv(W, H, (x) => {
+    const img = x.createImageData(W, H), d = img.data;
+    const ragged = new Float32Array(H); for (let j = 0; j < H; j++) ragged[j] = R();
+    for (let j = 0; j < H; j++) {
+      const s = 1 - j / (H - 1);
+      for (let i = 0; i < W; i++) {
+        const u = i / (W - 1) - 0.5;
+        let hw, side = u < 0 ? -1 : 1;
+        if (kind === 'flight') hw = (side < 0 ? 0.2 : 0.44) * Math.pow(Math.sin(Math.PI * clamp(s * 0.95 + 0.04, 0, 1)), 0.55) * (1 - 0.35 * smooth(0.6, 1, s));
+        else if (kind === 'down') hw = 0.46 * Math.pow(Math.sin(Math.PI * clamp(s, 0, 1)), 0.6);
+        else hw = 0.47 * Math.sqrt(Math.max(0, 1 - Math.pow((s - 0.5) / 0.52, 2)));
+        if (s < 0.06 && kind !== 'down') hw = Math.min(hw, 0.03);
+        const notch = ragged[(j + (side > 0 ? 7 : 0)) % H] < 0.06 ? 0.75 : 1;   // a few barbs split apart
+        hw *= notch;
+        const au = Math.abs(u);
+        let a = clamp((hw - au) * W * 0.8, 0, 1);
+        // barbs run out from the shaft toward the tip
+        const barb = 0.5 + 0.5 * Math.sin((s * 1.0 - au * 0.75) * 260 + ragged[j] * 2);
+        let b = 0.72 + 0.2 * barb;
+        if (kind === 'down') { a *= 0.55 + 0.45 * barb; a *= 0.6 + 0.4 * R(); b = 0.9; }
+        else if (s < 0.28) { a *= (0.35 + 0.65 * barb) * smooth(0.0, 0.28, s) + (1 - smooth(0.0, 0.28, s)) * 0.4 * R(); b = 0.95; }   // downy base
+        b *= 1 - 0.15 * smooth(hw - 0.08, hw, au);
+        if (au < 0.018 && kind !== 'down') { a = Math.max(a, s < 0.97 ? 1 : 0); b = 0.98; }   // the shaft
+        const k = (j * W + i) * 4; d[k] = d[k + 1] = d[k + 2] = Math.round(clamp(b, 0, 1) * 255); d[k + 3] = Math.round(a * 255);
+      }
+    }
+    x.putImageData(img, 0, 0);
+  });
+  t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const FT = { contour: featherTex('contour'), flight: featherTex('flight'), down: featherTex('down') };
+// unit feather: width 1 across x, length 1 from the quill at z = 0 back to the tip at z = -1, curved like a real one
+function featherGeo(curve = 0.12, camber = 0.12) {
+  const g = new THREE.PlaneGeometry(1, 1, 3, 8).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
+  // PlaneGeometry rotated: v = 1 lies at z = -1 (tip)
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, -curve * z * z - camber * x * x); }
+  g.computeVertexNormals(); return g;
+}
+const FGEO = featherGeo(), FGEO_FLAT = featherGeo(0.05, 0.05);
+// bark: streaks along the twig, knots, and the pale lichen that grows on everything up here
+const barkTex = cv(256, 128, (x, w, h) => {
+  const R = mulberry32(31);
+  x.fillStyle = '#c8c2b8'; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < 380; i++) { const y = R() * h, l = 20 + R() * 120, xx = R() * w; x.strokeStyle = `rgba(40,30,22,${0.15 + R() * 0.35})`; x.lineWidth = 0.6 + R() * 1.6; x.beginPath(); x.moveTo(xx, y); x.lineTo(xx + l, y + (R() - 0.5) * 3); x.stroke(); x.beginPath(); x.moveTo(xx - w, y); x.lineTo(xx + l - w, y + (R() - 0.5) * 3); x.stroke(); }
+  for (let i = 0; i < 26; i++) { const xx = R() * w, y = R() * h; x.fillStyle = `rgba(30,22,16,${0.35 + R() * 0.3})`; x.beginPath(); x.ellipse(xx, y, 2 + R() * 4, 1.5 + R() * 2.5, 0, 0, 7); x.fill(); }
+  for (let i = 0; i < 160; i++) { const xx = R() * w, y = R() * h; x.fillStyle = `rgba(${200 + R() * 40 | 0},${215 + R() * 30 | 0},${170 + R() * 30 | 0},${0.25 + R() * 0.4})`; x.beginPath(); x.arc(xx, y, 0.8 + R() * 2.4, 0, 7); x.fill(); }
+});
+barkTex.colorSpace = THREE.SRGBColorSpace; barkTex.wrapS = barkTex.wrapT = THREE.RepeatWrapping;
+const scaleTex = cv(128, 128, (x, w, h) => {   // the eagle's scaly yellow toes
+  x.fillStyle = '#888'; x.fillRect(0, 0, w, h);
+  for (let j = 0; j < 10; j++) for (let i = 0; i < 6; i++) { const g = x.createRadialGradient(i * 22 + (j & 1) * 11, j * 13, 1, i * 22 + (j & 1) * 11, j * 13, 12); g.addColorStop(0, '#bbb'); g.addColorStop(0.8, '#777'); g.addColorStop(1, '#333'); x.fillStyle = g; x.beginPath(); x.ellipse(i * 22 + (j & 1) * 11, j * 13, 11, 7, 0, 0, 7); x.fill(); }
+});
+scaleTex.wrapS = scaleTex.wrapT = THREE.RepeatWrapping;
+
+// ============================================================================ tubes: twigs, grass stems, rootlets
+// one tapered, slightly lumpy tube per piece, written into shared arrays; every vertex carries the moment its piece appears
+function TubeAcc() { return { pos: [], nor: [], uv: [], col: [], at: [], idx: [] }; }
+function tubeInto(acc, pts, r0, r1, col, tA, opt = {}) {
+  const curve = new THREE.CatmullRomCurve3(pts, false, opt.tension ? 'catmullrom' : 'centripetal', opt.tension || 0.5);
+  const len = curve.getLength(), segs = Math.max(3, Math.ceil(len / (opt.step || 0.004))), rad = opt.radial || 6;
+  const fr = curve.computeFrenetFrames(segs, false), base = acc.pos.length / 3, R = mulberry32(opt.seed || 1);
+  const flat = opt.flat || 1, uA = opt.uAround || 0.22, u0 = R(), v0 = R() * 10;
+  const lump = []; for (let i = 0; i <= segs; i++) lump.push(R() < 0.06 ? 1.25 : 0.93 + 0.12 * R());   // nodes and knots
+  for (let i = 0; i <= segs; i++) {
+    const s = i / segs, P = curve.getPointAt(s), N = fr.normals[i], B = fr.binormals[i];
+    const r = lerp(r0, r1, s) * lump[i] * (s > 0.985 ? 0.7 : 1);
+    for (let k = 0; k <= rad; k++) {
+      const a = k / rad * Math.PI * 2, cx = Math.cos(a), sx = Math.sin(a) * flat;
+      const n = V3().addScaledVector(N, cx).addScaledVector(B, Math.sin(a) / flat).normalize();
+      acc.pos.push(P.x + (N.x * cx + B.x * sx) * r, P.y + (N.y * cx + B.y * sx) * r, P.z + (N.z * cx + B.z * sx) * r); acc.nor.push(n.x, n.y, n.z);
+      acc.uv.push(u0 + k / rad * uA, v0 + s * len / (opt.uvLen || 0.05));
+      acc.col.push(col[0], col[1], col[2]); acc.at.push(tA);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let k = 0; k < rad; k++) {
+    const a = base + i * (rad + 1) + k, b = a + rad + 1;
+    acc.idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  // end caps: broken ends show paler wood
+  for (const [i, sgn] of [[0, -1], [segs, 1]]) {
+    const P = curve.getPointAt(i / segs), Tn = curve.getTangentAt(i / segs).multiplyScalar(sgn), c0 = acc.pos.length / 3, e = opt.endCol || col;
+    acc.pos.push(P.x + Tn.x * r1 * 0.3, P.y + Tn.y * r1 * 0.3, P.z + Tn.z * r1 * 0.3); acc.nor.push(Tn.x, Tn.y, Tn.z); acc.uv.push(0.5, 0.5); acc.col.push(e[0], e[1], e[2]); acc.at.push(tA);
+    for (let k = 0; k < rad; k++) { const a = base + i * (rad + 1) + k; sgn < 0 ? acc.idx.push(c0, a + 1, a) : acc.idx.push(c0, a, a + 1); }
+  }
+  return curve;
+}
+function accGeo(acc) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(acc.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(acc.nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(acc.col, 3));
+  g.setAttribute('aT', new THREE.Float32BufferAttribute(acc.at, 1));
+  g.setIndex(acc.idx); g.computeBoundingSphere(); return g;
+}
+// a crooked twig: a few kinks, sometimes a side shoot; returns the pieces to draw
+function twigPieces(R, a, b, r0, lift) {
+  const n = 4 + (R() * 3 | 0), pts = [], d = V3().subVectors(b, a), len = d.length(), side = V3(-d.z, 0, d.x).normalize();
+  for (let j = 0; j <= n; j++) { const s = j / n; pts.push(V3().lerpVectors(a, b, s).addScaledVector(side, (R() - 0.5) * len * 0.07).add(V3(0, (R() - 0.5) * len * 0.04 + (lift ? lift(s) : 0), 0))); }
+  const out = [{ pts, r0, r1: r0 * (0.45 + R() * 0.25) }];
+  if (R() < 0.4 && len > 0.04) {   // a side shoot
+    const s = 0.3 + R() * 0.4, j = Math.round(s * n), p = pts[j].clone(), dir = V3().subVectors(pts[Math.min(n, j + 1)], pts[j]).normalize();
+    dir.applyAxisAngle(V3(0, 1, 0), (R() < 0.5 ? 1 : -1) * (0.4 + R() * 0.5)); dir.y += (R() - 0.3) * 0.3;
+    const l = len * (0.15 + R() * 0.25);
+    out.push({ pts: [p, p.clone().addScaledVector(dir, l * 0.5).add(V3(0, (R() - 0.5) * 0.002, 0)), p.clone().addScaledVector(dir, l)], r0: r0 * 0.55, r1: r0 * 0.25 });
+  }
+  return out;
+}
+// nest materials: real willow bark on the twigs, a fine-ribbed straw on the grass; each piece collapses to a point until its moment
+const NEST_VH = 'attribute float aT; uniform float uTime;';
+const NEST_V = [['#include <begin_vertex>', 'vec3 transformed = uTime < aT ? vec3(0.) : position;']];
+const [bkD, bkN, bkA] = BK;
+const barkMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, map: bkD, normalMap: bkN, normalScale: new THREE.Vector2(1.4, 1.4), roughnessMap: bkA, roughness: 1, metalness: 0 }), 'nestbark', { vHead: NEST_VH, v: NEST_V });
+const strawTex = (() => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 512; const x = c.getContext('2d'), R = mulberry32(12);
+  x.fillStyle = '#d8d0bc'; x.fillRect(0, 0, 64, 512);
+  for (let i = 0; i < 40; i++) { const px = R() * 64; x.fillStyle = `rgba(${R() < 0.5 ? '90,70,40' : '255,250,235'},${0.1 + R() * 0.25})`; x.fillRect(px, 0, 0.6 + R() * 1.5, 512); }
+  for (let i = 0; i < 30; i++) { const py = R() * 512; x.fillStyle = `rgba(80,55,30,${0.15 + R() * 0.3})`; x.fillRect(0, py, 64, 1 + R() * 3); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; return t;
+})();
+const strawMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, map: strawTex, roughness: 0.72, metalness: 0 }), 'neststraw', { vHead: NEST_VH, v: NEST_V });
+const nestDepth = depthFor('nest', NEST_VH, NEST_V);
+
+// moss: real scanned sprigs (Poly Haven moss_01) with their alpha restored
+const mossProtos = allMeshes(gMoss).map((m) => m.geometry);
+const mossMat = (() => {
+  const m = firstMesh(gMoss).material.clone();
+  Object.assign(m, { alphaMap: GT[4], alphaTest: 0.45, transparent: false, depthWrite: true, alphaToCoverage: true, side: THREE.DoubleSide });
+  m.color = new THREE.Color(0.85, 0.85, 0.7);
+  return patch(m, 'moss');
+})();
+const mossDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaMap: GT[4], alphaTest: 0.45 });
+function mossTuft(R, n, radius, flatten) {   // a little clump of sprigs lying every which way
+  const g = new THREE.Group();
+  for (let i = 0; i < n; i++) {
+    const m = new THREE.Mesh(mossProtos[(R() * mossProtos.length) | 0], mossMat); m.customDepthMaterial = mossDepth; m.castShadow = m.receiveShadow = true;
+    const a = R() * 6.283, r = Math.sqrt(R()) * radius;
+    m.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    m.rotation.set((R() - 0.5) * 0.6 + flatten * (R() < 0.5 ? 1 : -1), R() * 6.283, (R() - 0.5) * 0.6, 'YXZ');
+    m.scale.setScalar(0.6 + R() * 0.5); g.add(m);
+  }
+  return g;
+}
+
+// ============================================================================ the nest: every piece, in the order she'd add it
+const nestPieces = { twig: TubeAcc(), straw: TubeAcc(), moss: [] };
+const rimH = (P) => 0.008 + clamp((P - 0.3) / 0.7, 0, 1) * 0.036;
+const cupY = (rho) => GY0 + 0.012 + Math.pow(rho / 0.038, 2) * 0.028;
+const timeForP = (p) => { for (const b of BURSTS) if (p > b[2] - 1e-6 && p <= b[3] + 1e-6) return Math.round(lerp(b[0] + 0.15, b[1] - 0.15, (p - b[2]) / (b[3] - b[2])) * 12) / 12; return 1e9; };
+// bark colour multipliers (the bark scan does the rest) and absolute straw/rootlet colours
+const COLS = {
+  twig: [[1.0, 0.82, 0.64], [0.78, 0.62, 0.48], [1.12, 0.92, 0.7], [0.62, 0.5, 0.4], [1.2, 1.05, 0.85], [0.9, 0.7, 0.52]],
+  grass: [[0.34, 0.26, 0.14], [0.45, 0.37, 0.22], [0.24, 0.19, 0.11], [0.3, 0.25, 0.12], [0.5, 0.42, 0.27], [0.18, 0.14, 0.08], [0.26, 0.26, 0.12]],
+  lining: [[0.09, 0.06, 0.04], [0.5, 0.43, 0.28], [0.14, 0.1, 0.06], [0.38, 0.31, 0.19]],
+};
+const WOOD_END = [0.55, 0.46, 0.34];
+{
+  const R = mulberry32(2024), pick = (a) => a[(R() * a.length) | 0], items = [];
+  const gnd = (x, z, r) => Math.max(groundCPU(x, z), GY0 - 0.004) + r;
+  // the base: a loose raft of twigs on the soil
+  for (let i = 0; i < 52; i++) {
+    const p = (i + 1) / 52 * 0.33, rr = 0.058 * Math.sqrt(R()), a0 = R() * 6.283, cx = NC.x + Math.cos(a0) * rr, cz = NC.z + Math.sin(a0) * rr;
+    const dir = R() * 6.283, len = 0.05 + R() * 0.07, r0 = 0.0011 + R() * 0.0014, lift = 0.0006 + p / 0.33 * 0.007;
+    const a = V3(cx - Math.cos(dir) * len / 2, 0, cz - Math.sin(dir) * len / 2), b = V3(cx + Math.cos(dir) * len / 2, 0, cz + Math.sin(dir) * len / 2);
+    for (const pc of twigPieces(R, a, b, r0)) { pc.pts.forEach((q) => { q.y = gnd(q.x, q.z, pc.r0) + lift; }); items.push({ ...pc, kind: 'twig', col: pick(COLS.twig), p }); }
+  }
+  // the walls: twigs bent round the rim, layer on layer, ends sticking out every which way
+  for (let i = 0; i < 130; i++) {
+    const p = 0.33 + R() * 0.67, f = (p - 0.3) / 0.7, h = 0.006 + f * 0.036 + (R() - 0.5) * 0.005, rr = 0.051 + (R() - 0.5) * 0.017 - f * 0.003;
+    const th0 = R() * 6.283, span = 0.45 + R() * 0.8, r0 = lerp(0.0019, 0.0009, f) * (0.7 + 0.6 * R());
+    // a twig is straight-ish: lay it as a chord across the ring, overshooting outward
+    const a = V3(NC.x + Math.cos(th0) * rr, 0, NC.z + Math.sin(th0) * rr), th1 = th0 + span, ro = rr + (R() < 0.3 ? 0.006 + R() * 0.014 : 0);
+    const b = V3(NC.x + Math.cos(th1) * ro, 0, NC.z + Math.sin(th1) * ro);
+    const y0 = GY0 + h, tilt = (R() - 0.5) * 0.012, droop = ro > rr ? -0.006 - R() * 0.008 : 0;
+    for (const pc of twigPieces(R, a, b, r0, (s) => tilt * (s - 0.5) + droop * s * s)) {
+      pc.pts.forEach((q) => { q.y = Math.max(q.y + y0, groundCPU(q.x, q.z) + pc.r0); });
+      items.push({ ...pc, kind: 'twig', col: pick(COLS.twig), p });
+    }
+  }
+  // dry grass woven through the walls
+  for (let i = 0; i < 300; i++) {
+    const p = 0.34 + R() * 0.66, f = (p - 0.3) / 0.7, h = 0.007 + f * 0.035 + (R() - 0.5) * 0.004, rr = 0.047 + (R() - 0.5) * 0.016;
+    const th0 = R() * 6.283, span = 1.2 + R() * 1.8, r0 = 0.0006 + R() * 0.0004, pts = [];
+    const climb = (R() - 0.5) * 0.02, drift = (R() - 0.5) * 0.014;
+    for (let j = 0; j < 8; j++) { const u = j / 7, th = th0 + span * u, r = rr + drift * (u - 0.5) + (R() - 0.5) * 0.009; pts.push(V3(NC.x + Math.cos(th) * r, Math.max(GY0 + h + climb * (u - 0.5) + (R() - 0.5) * 0.007, GY0 + 0.002), NC.z + Math.sin(th) * r)); }
+    if (R() < 0.3) { const th = th0 + span * 1.08, r = rr + 0.015 + R() * 0.02; pts.push(V3(NC.x + Math.cos(th) * r, GY0 + h + 0.004 + R() * 0.01, NC.z + Math.sin(th) * r)); }   // a loose end
+    items.push({ pts, r0, r1: r0 * 0.5, kind: 'straw', col: pick(COLS.grass), p });
+  }
+  // the lining: rootlets and fine grass following the cup
+  for (let i = 0; i < 170; i++) {
+    const p = 0.6 + R() * 0.4, rho0 = 0.006 + R() * 0.03, th0 = R() * 6.283, span = 0.8 + R() * 1.6, r0 = 0.00035 + R() * 0.0003, pts = [];
+    for (let j = 0; j < 6; j++) { const th = th0 + span * j / 5, rho = clamp(rho0 + (R() - 0.5) * 0.006, 0.002, 0.037); pts.push(V3(NC.x + Math.cos(th) * rho, cupY(rho) + 0.0006, NC.z + Math.sin(th) * rho)); }
+    items.push({ pts, r0, r1: r0 * 0.6, kind: 'straw', col: pick(COLS.lining), p, flat: 1 });
+  }
+  items.sort((a, b) => a.p - b.p);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], tA = timeForP(it.p);
+    if (tA > 1e8) continue;   // past "almost finished": never built
+    if (it.kind === 'twig') tubeInto(nestPieces.twig, it.pts, it.r0, it.r1, it.col, tA, { seed: i + 1, radial: 7, uvLen: 0.06, endCol: WOOD_END });
+    else tubeInto(nestPieces.straw, it.pts, it.r0, it.r1, it.col, tA, { seed: i + 1, radial: 5, uvLen: 0.08, flat: it.flat || 0.45, uAround: 0.5 });
+  }
+  // moss worked into the outside of the walls
+  for (let i = 0; i < 16; i++) {
+    const p = 0.4 + R() * 0.45, f = (p - 0.3) / 0.7, th = R() * 6.283, rr = 0.058 + R() * 0.006;
+    const g = mossTuft(R, 6, 0.006, 1.4); g.position.set(NC.x + Math.cos(th) * rr, GY0 + 0.004 + f * 0.03 * R(), NC.z + Math.sin(th) * rr);
+    g.rotation.set(Math.sin(th) * 0.9, 0, -Math.cos(th) * 0.9);
+    g.userData.tA = timeForP(p); nestPieces.moss.push(g); scene.add(g);
+  }
+  // moss tucked into the lining during the last two time-lapses
+  for (let i = 0; i < 11; i++) {
+    const p = 0.64 + i * 0.02, rho = 0.01 + R() * 0.025, th = R() * 6.283;
+    const g = mossTuft(R, 7, 0.006, 1.2); g.position.set(NC.x + Math.cos(th) * rho, cupY(rho) - 0.001, NC.z + Math.sin(th) * rho);
+    g.userData.tA = timeForP(p); nestPieces.moss.push(g); scene.add(g);
+  }
+}
+for (const [acc, mat] of [[nestPieces.twig, barkMat], [nestPieces.straw, strawMat]]) {
+  const m = new THREE.Mesh(accGeo(acc), mat); m.customDepthMaterial = nestDepth; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m);
+}
+// the nest's real top surface, from its own triangles: a grid of cells, each listing the triangles over it, each
+// triangle remembering when it appears. Her feet stand on this.
+const nestHeight = (() => {
+  const C = 0.004, X0n = NC.x - 0.1, Z0n = NC.z - 0.1, NCELL = 50, cells = Array.from({ length: NCELL * NCELL }, () => []);
+  const tris = [];
+  for (const acc of [nestPieces.twig, nestPieces.straw]) {
+    const P = acc.pos, A = acc.at, I = acc.idx;
+    for (let k = 0; k < I.length; k += 3) {
+      const a = I[k], b = I[k + 1], c = I[k + 2];
+      const t = [P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2], P[c * 3], P[c * 3 + 1], P[c * 3 + 2], Math.max(A[a], A[b], A[c])];
+      const id = tris.length; tris.push(t);
+      const i0 = Math.floor((Math.min(t[0], t[3], t[6]) - X0n) / C), i1 = Math.floor((Math.max(t[0], t[3], t[6]) - X0n) / C);
+      const j0 = Math.floor((Math.min(t[2], t[5], t[8]) - Z0n) / C), j1 = Math.floor((Math.max(t[2], t[5], t[8]) - Z0n) / C);
+      for (let j = Math.max(0, j0); j <= Math.min(NCELL - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(NCELL - 1, i1); i++) cells[j * NCELL + i].push(id);
+    }
+  }
+  return (x, z, time) => {
+    const i = Math.floor((x - X0n) / C), j = Math.floor((z - Z0n) / C);
+    if (i < 0 || j < 0 || i >= NCELL || j >= NCELL) return -1;
+    let best = -1;
+    for (const id of cells[j * NCELL + i]) {
+      const t = tris[id]; if (t[9] > time) continue;
+      const d = (t[5] - t[8]) * (t[0] - t[6]) + (t[6] - t[3]) * (t[2] - t[8]); if (Math.abs(d) < 1e-14) continue;
+      const l1 = ((t[5] - t[8]) * (x - t[6]) + (t[6] - t[3]) * (z - t[8])) / d, l2 = ((t[8] - t[2]) * (x - t[6]) + (t[0] - t[6]) * (z - t[8])) / d, l3 = 1 - l1 - l2;
+      if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+      best = Math.max(best, l1 * t[1] + l2 * t[4] + l3 * t[7]);
+    }
+    return best;
+  };
+})();
+// what's under a foot at time t: the nest if there's nest there, else the soil
+const heightAt = (x, z, t) => Math.max(groundCPU(x, z), nestHeight(x, z, t));
+
+// ============================================================================ the things she carries in, one per visit
+// each is built where it ends up; while carried it hangs from her beak through the inverse of its grip frame
+const carried = [];
+{
+  const mkTube = (pieces, col, mat, opt) => {
+    const a = TubeAcc(); let curve = null;
+    pieces.forEach((pc, k) => { const c = tubeInto(a, pc.pts, pc.r0, pc.r1, col, -1, { ...opt, seed: 900 + k }); if (!curve) curve = c; });
+    const m = new THREE.Mesh(accGeo(a), mat); m.customDepthMaterial = nestDepth; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; return { m, curve };
+  };
+  const gripFrame = (curve, s) => {
+    const P = curve.getPointAt(s), X = curve.getTangentAt(s), Y = V3(0, 1, 0); const Z = V3().crossVectors(X, Y).normalize(); Y.crossVectors(Z, X);
+    return new THREE.Matrix4().makeBasis(X, Y, Z).setPosition(P);
+  };
+  const R = mulberry32(77);
+  // 1. the first twig, laid across the middle (a forked one)
+  { const c = NC.clone(), a = V3(c.x - 0.046, 0, c.z - 0.015), b = V3(c.x + 0.046, 0, c.z + 0.015);
+    let pcs; do { pcs = twigPieces(R, a, b, 0.0022); } while (pcs.length < 2);
+    pcs.forEach((pc) => pc.pts.forEach((q) => { q.y = groundCPU(q.x, q.z) + 0.0024; }));
+    const { m, curve } = mkTube(pcs, [1.05, 0.98, 0.9], barkMat, { radial: 7, uvLen: 0.06, endCol: WOOD_END });
+    carried.push({ m, grip: gripFrame(curve, 0.45) });
+  }
+  // 2. a long grass stem for the front of the wall
+  { const P = 0.36, h = rimH(P) - 0.003, pts = [];
+    for (let j = 0; j < 9; j++) { const th = Math.PI * (0.42 + 0.6 * j / 8), r = 0.049 + 0.003 * Math.sin(j); pts.push(V3(NC.x + Math.cos(th) * r, GY0 + h + 0.002 * Math.sin(j * 1.3), NC.z + Math.sin(th) * r)); }
+    const { m, curve } = mkTube([{ pts, r0: 0.0008, r1: 0.0004 }], [0.6, 0.52, 0.32], strawMat, { radial: 5, uvLen: 0.08, flat: 0.45, uAround: 0.5 });
+    carried.push({ m, grip: gripFrame(curve, 0.18) });
+  }
+  // 3. a beakful of moss for the lining
+  { const rho = 0.016, c = V3(NC.x + 0.006, cupY(rho) - 0.0005, NC.z + 0.014);
+    const m = mossTuft(R, 9, 0.005, 1.0);
+    carried.push({ m, grip: new THREE.Matrix4().makeTranslation(c.x, c.y + 0.008, c.z), final: new THREE.Matrix4().makeTranslation(c.x, c.y, c.z) });
+  }
+  // 4. a beakful of fine dry grass to line the cup
+  { const c = V3(NC.x - 0.004, cupY(0.008) + 0.0015, NC.z + 0.002), pcs = [], R2 = mulberry32(91);
+    for (let k = 0; k < 6; k++) {
+      const a0 = 0.3 + (R2() - 0.5) * 0.5, len = 0.04 + R2() * 0.025, bend = (R2() - 0.5) * 0.012, pts = [];
+      for (let j = 0; j < 5; j++) { const u = j / 4 - 0.5; pts.push(V3(c.x + Math.cos(a0) * u * len - Math.sin(a0) * bend * (1 - 4 * u * u), c.y + 0.002 * Math.sin(j + k), c.z + Math.sin(a0) * u * len + Math.cos(a0) * bend * (1 - 4 * u * u) + (k - 2.5) * 0.0012)); }
+      pcs.push({ pts, r0: 0.0004, r1: 0.00025 });
+    }
+    const { m } = mkTube(pcs, [0.52, 0.45, 0.3], strawMat, { radial: 4, uvLen: 0.08, flat: 0.5, uAround: 0.5 });
+    carried.push({ m, grip: new THREE.Matrix4().makeTranslation(c.x, c.y, c.z) });
+  }
+  for (const c of carried) { c.m.matrixAutoUpdate = false; c.m.frustumCulled = false; scene.add(c.m); c.gripInv = c.grip.clone().invert(); c.final = c.final || new THREE.Matrix4(); }
+}
+
+// ============================================================================ stones, fallen sticks and dry alpine grass
+{
+  const pieces = allMeshes(gStones);
+  for (const [i, x, z, size, yaw] of [[4, -0.2, -0.14, 0.05, 0.6], [1, 0.24, 0.05, 0.032, 2.0], [2, -0.08, 0.1, 0.018, 4.0], [3, 0.15, -0.21, 0.026, 1.2], [0, -0.34, -0.5, 0.07, 3.1], [2, 0.36, -0.42, 0.06, 0.3], [3, 0.1, 0.13, 0.014, 5.1], [1, -0.25, 0.16, 0.024, 2.7], [4, 0.42, 0.12, 0.05, 1.7], [0, -0.42, 0.02, 0.04, 0.9]]) {
+    const src = pieces[i % pieces.length], geo = src.geometry.clone(); geo.computeBoundingBox();
+    const b = geo.boundingBox, c = b.getCenter(V3()); geo.translate(-c.x, -b.min.y, -c.z);
+    const s = size / Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
+    const m = new THREE.Mesh(geo, src.material); m.castShadow = m.receiveShadow = true;
+    m.scale.setScalar(s); m.rotation.y = yaw; m.position.set(x, groundCPU(x, z) - (b.max.y - b.min.y) * s * 0.25, z);
+    scene.add(m);
+  }
+  pieces.forEach((o) => { o.material.color.multiplyScalar(0.92); patch(o.material, 'stone' + o.name); });
+  // a few fallen sticks, scans of the real thing
+  const br = allMeshes(gBranch);
+  br.forEach((o) => { o.material.metalness = 0; patch(o.material, 'branch' + o.name); });
+  for (const [i, x, z, s, yaw] of [[2, -0.24, -0.03, 0.16, 0.7], [0, 0.3, -0.25, 0.2, 2.4], [1, -0.12, -0.42, 0.22, 1.4], [2, 0.2, 0.2, 0.12, 2.9]]) {
+    const src = br[i % br.length], m = new THREE.Mesh(src.geometry, src.material); m.castShadow = m.receiveShadow = true;
+    m.scale.setScalar(s); m.rotation.set(0, yaw, 0); m.position.set(x, groundCPU(x, z) + 0.003, z); scene.add(m);
+  }
+}
+const GRASS_VH = 'uniform float uWind, uWindT, uGust; uniform vec3 uGustP;';
+const GRASS_V = [
+  ['#include <project_vertex>', `
+    vec4 gw = modelMatrix * vec4(transformed, 1.0);
+    vec3 gb = modelMatrix[3].xyz;
+    float gh = max(gw.y - gb.y, 0.);
+    float sway = uWind * (0.6 + 0.4 * sin(uWindT * 2.1 + gb.x * 9. + gb.z * 7. + gw.x * 25.)) + 0.1 * sin(uWindT * 5.3 + gw.x * 41. + gw.z * 37.);
+    vec2 away = normalize(gw.xz - uGustP.xz + 0.0001);
+    vec2 disp = (vec2(${WIND_DIR.x.toFixed(3)}, ${WIND_DIR.z.toFixed(3)}) * sway * 0.5 + away * uGust * 0.6) * gh * gh * 3.;
+    disp = disp / (1. + length(disp) / max(gh * 0.8, 0.005));
+    gw.xz += disp; gw.y -= 0.5 * dot(disp, disp) / max(gh, 0.01);
+    vWorldP = gw.xyz;
+    vec4 mvPosition = viewMatrix * gw;
+    gl_Position = projectionMatrix * mvPosition;`],
+];
+{
+  // Poly Haven's scanned grass clumps, in their dry colours, with the alpha the jpgs lost
+  const kinds = [[gGrass1, null, GT[1]], [gGrass2, GT[2], GT[3]]].map(([g, diff, alpha], k) => {
+    const src = firstMesh(g).material;
+    const mat = src.clone(); if (!diff) mat.color = new THREE.Color(1.15, 1.05, 0.72); Object.assign(mat, { map: diff || src.map, alphaMap: alpha, alphaTest: 0.4, transparent: false, depthWrite: true, alphaToCoverage: true, side: THREE.DoubleSide, metalness: 0 });
+    patch(mat, 'grass' + k, { vHead: GRASS_VH, v: GRASS_V, ownWorld: true });
+    const depth = depthFor('grassd' + k, GRASS_VH, GRASS_V.map(([a, b]) => [a, b.replace('vWorldP = gw.xyz;', '')]));
+    depth.alphaMap = alpha; depth.alphaTest = 0.4;
+    return { geos: allMeshes(g).filter((m) => k === 1 || /large|mid/.test(m.name)).map((m) => m.geometry).filter((geo) => { geo.computeBoundingBox(); return geo.boundingBox.max.y > 0.08; }), mat, depth };
+  });
+  const R = mulberry32(8);
+  const tufts = [[-0.2, -0.07, 0.6], [0.24, -0.15, 0.55], [-0.27, 0.1, 0.5], [0.21, 0.14, 0.45], [0.07, -0.34, 0.7], [-0.14, -0.38, 0.65], [0.38, -0.06, 0.65],
+    [-0.4, -0.18, 0.75], [0.32, -0.48, 0.8], [-0.05, -0.62, 0.85], [0.5, -0.75, 0.9], [-0.5, -0.7, 0.9], [0.13, -0.11, 0.3], [-0.11, 0.0, 0.28], [0.03, 0.17, 0.35],
+    [0.45, 0.2, 0.6], [-0.45, 0.22, 0.6], [0.6, -0.3, 0.8], [-0.62, -0.38, 0.85], [0.2, -0.9, 0.9], [-0.25, -1.0, 0.9], [0.75, -1.1, 1.0], [-0.8, -0.9, 1.0]];
+  // and a scatter of smaller ones across the slope, clear of the nest and her landing spots
+  for (let i = 0; i < 70; i++) {
+    const a = R() * 6.283, d = 0.2 + Math.pow(R(), 0.8) * 1.1, x = NC.x + Math.cos(a) * d * 1.2, z = NC.z + Math.sin(a) * d;
+    if (z > 0.3) continue;
+    tufts.push([x, z, 0.25 + R() * 0.35 + d * 0.2]);
+  }
+  for (const [x0, z0, s0] of tufts) for (let j = 0; j < (s0 < 0.4 ? 1 : 3); j++) {   // each tuft is a few clumps grown together
+    const x = x0 + (j ? (R() - 0.5) * 0.12 * s0 : 0), z = z0 + (j ? (R() - 0.5) * 0.12 * s0 : 0), s = s0 * (j ? 0.6 + 0.4 * R() : 1);
+    const k = kinds[R() < 0.35 ? 1 : 0], geo = k.geos[(R() * k.geos.length) | 0];
+    const m = new THREE.Mesh(geo, k.mat); m.customDepthMaterial = k.depth; m.castShadow = m.receiveShadow = true; m.frustumCulled = false;
+    m.position.set(x, groundCPU(x, z) - 0.004, z); m.rotation.y = R() * 6.283; m.scale.setScalar(1.5 * s * (0.85 + 0.3 * R()));
+    scene.add(m);
+  }
+}
+// ============================================================================ lights
+const sun = new THREE.DirectionalLight(0xfff2de, 5);
+sun.castShadow = true;
+sun.shadow.mapSize.setScalar(LITE ? 2048 : 4096);
+Object.assign(sun.shadow.camera, { left: -0.7, right: 0.7, top: 0.7, bottom: -0.7, near: 0.1, far: 5 });
+sun.shadow.bias = -0.00004; sun.shadow.normalBias = 0.0004; sun.shadow.radius = 3; sun.shadow.blurSamples = 16;
+sun.target.position.set(0, 0, -0.1);
+scene.add(sun, sun.target);
+const SUN_MORNING = new THREE.Color(1.0, 0.82, 0.62), SUN_DAY = new THREE.Color(1.0, 0.96, 0.9), SUN_LATE = new THREE.Color(1.0, 0.86, 0.68);
+function sunDirAt(H) {
+  const k = clamp((H - 6) / 12, 0, 1), az = lerp(0.15, Math.PI - 0.35, k), el = 0.32 + 0.72 * Math.sin(Math.PI * clamp((H - 6.2) / 13.6, 0, 1));
+  return V3(Math.cos(az) * Math.cos(el), Math.sin(el), -Math.sin(az) * Math.cos(el) * 0.85 - 0.25 * Math.cos(el)).normalize();
+}
+
+// ============================================================================ the robin
+// A sculpted, photo-textured European robin (grab3d, CC0), standing pose. She has no skeleton, so the vertex shader
+// gives her one: the head turns about the neck, the beak opens, the tail flicks, the legs fold up in flight and the
+// body leans about the hips. Model space: feet at y = 0, beak toward +z, metres.
+const BIRD = /* glsl */`
+uniform mat3 uHeadR, uBodyR; uniform float uTail, uTuck, uCrouch, uToe; uniform vec2 uLegDY;
+const vec3 B_FOOT = vec3(0., 0.004, 0.03);
+const vec3 B_HIP = vec3(0., 0.03, 0.019), B_NECK = vec3(0., 0.066, 0.036), B_HC = vec3(0., 0.08, 0.046), B_TAIL = vec3(0., 0.034, -0.026);
+mat3 bRotX(float a) { float c = cos(a), s = sin(a); return mat3(1., 0., 0., 0., c, s, 0., -s, c); }
+void deformBird(inout vec3 p, inout vec3 n) {
+  float wLeg = (1. - smoothstep(0.025, 0.031, p.y)) * smoothstep(-0.006, 0.002, p.z);
+  // the head turns as one rigid piece, beak and all (a partial weight here is what bent the beak sideways)
+  float wHead = max(1. - smoothstep(0.02, 0.03, length(p - B_HC)), smoothstep(0.05, 0.056, p.z) * smoothstep(0.07, 0.076, p.y));
+  float wTail = smoothstep(-0.026, -0.04, p.z) * (1. - wLeg);
+  vec3 q = p;
+  q = mix(q, B_NECK + uHeadR * (q - B_NECK), wHead); n = mix(n, uHeadR * n, wHead);
+  mat3 Rt = bRotX(uTail); q = mix(q, B_TAIL + Rt * (q - B_TAIL), wTail); n = mix(n, Rt * n, wTail);
+  // knees: the leg pivots back about the foot and the body rides down with the top of it (crouch < 0 is a push)
+  mat3 Rc = bRotX(-0.75 * uCrouch);
+  vec3 bodyOff = B_FOOT + Rc * vec3(0., 0.026, 0.) - vec3(0., 0.03, 0.03);
+  float wToe = wLeg * (1. - smoothstep(0.004, 0.009, p.y));
+  vec3 fq = vec3(q.x, B_FOOT.y, B_FOOT.z);
+  q = mix(q + bodyOff, fq + Rc * (q - fq), wLeg * (1. - wToe) + 0.) * (1. - wToe) + q * wToe;
+  n = mix(n, Rc * n, wLeg * (1. - wToe));
+  // toes: they grip and curl under in the air, splay flat when she lands
+  mat3 Rtoe = bRotX(0.9 * uToe); q = mix(q, fq + Rtoe * (q - fq), wToe); n = mix(n, Rtoe * n, wToe);
+  // each foot reaches down to whatever it stands on (the knee takes it up; the hip stays put)
+  q.y += (p.x < 0. ? uLegDY.x : uLegDY.y) * wLeg * (1. - smoothstep(0.0, 0.028, p.y)) * (1. - uTuck);
+  // legs fold back and up against the belly
+  mat3 Rl = bRotX(1.25 * uTuck); vec3 lq = B_HIP + Rl * (q - B_HIP) * (1. - 0.35 * uTuck);
+  q = mix(q, lq, wLeg); n = mix(n, Rl * n, wLeg * uTuck);
+  // the body leans about the hips; planted legs stay put (tucked ones go with it)
+  float wB = 1. - wLeg * (1. - uTuck);
+  q = mix(q, B_HIP + uBodyR * (q - B_HIP), wB); n = normalize(mix(n, uBodyR * n, wB));
+  p = q;
+}
+`;
+const B_HIP = V3(0, 0.03, 0.019), B_NECK = V3(0, 0.066, 0.036), B_TIP = V3(0, 0.0846, 0.066);
+const UPV = V3(0, 1, 0), XV = V3(1, 0, 0), B_TAILP = V3(0, 0.034, -0.026);
+// her two feet (model space ±0.016, 0, 0.032): the surface under each, for a body at (x, z) facing yaw
+function feetH(x, z, yaw, t) {
+  const cs = Math.cos(yaw), sn = Math.sin(yaw);
+  return [-1, 1].map((sx) => heightAt(x + 0.016 * sx * cs + 0.032 * sn, z - 0.016 * sx * sn + 0.032 * cs, t));
+}
+const feetTop = (x, z, yaw, t) => Math.max(...feetH(x, z, yaw, t));
+// the same joint chain the shader uses, on the CPU: body lean about the hips, head about the neck, out to the beak tip
+const crouchOff = (c) => { const a = -0.75 * c; return V3(0, 0.004 + 0.026 * Math.cos(a) - 0.03, 0.03 + 0.026 * Math.sin(a) - 0.03); };
+function birdChain(st) {
+  const air = st.air || 0, lean = (st.lean || 0) + air * 0.42, h = st.head || { yaw: 0, pitch: 0, tilt: 0 };
+  const qB = new THREE.Quaternion().setFromEuler(new THREE.Euler(lean, 0, st.roll || 0));
+  const qH = new THREE.Quaternion().setFromEuler(new THREE.Euler(-lean * 0.8 + h.pitch, h.yaw, h.tilt, 'YXZ'));
+  const off = crouchOff(st.crouch || 0);
+  const tip = B_TIP.clone().sub(B_NECK).applyQuaternion(qH).add(B_NECK).add(off).sub(B_HIP).applyQuaternion(qB).add(B_HIP);
+  return { air, lean, qB, qH, tip, off };
+}
+// her beak tip as a world matrix, straight from a pose (no scene graph needed)
+function beakWorld(st, out = new THREE.Matrix4()) {
+  const c = birdChain(st), q = c.qB.clone().multiply(c.qH);
+  const local = new THREE.Matrix4().compose(c.tip, q, V3(1, 1, 1));
+  const rootM = st.matrix ? st.matrix.clone() : new THREE.Matrix4().compose(V3(st.p.x, st.p.y - 0.027 * (st.drop || 0), st.p.z), new THREE.Quaternion().setFromAxisAngle(UPV, st.yaw), V3(1, 1, 1));
+  return out.multiplyMatrices(rootM, local);
+}
+const robin = (() => {
+  const root = new THREE.Group(); scene.add(root);
+  const src = firstMesh(gRobin), mat = src.material;
+  mat.metalness = 0; mat.roughness = 1; mat.side = THREE.DoubleSide; if (mat.map) mat.map.anisotropy = ANISO;   // the sculpt's feather layers are thin sheets: both sides, or you see through the gaps
+  mat.envMapIntensity = 0.9;
+  const RU = { uHeadR: { value: new THREE.Matrix3() }, uBodyR: { value: new THREE.Matrix3() }, uTail: { value: 0 }, uTuck: { value: 0 }, uCrouch: { value: 0 }, uToe: { value: 0 }, uLegDY: { value: new THREE.Vector2() } };
+  patch(mat, 'robin', { uniforms: RU, vHead: BIRD, v: [
+    ['#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(normal); vec3 gDefP = position; deformBird(gDefP, objectNormal);'],
+    ['#include <begin_vertex>', 'vec3 transformed = gDefP;']],
+    f: [['#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = max(roughnessFactor, 0.82);']] });
+  if (mat.normalScale) mat.normalScale.setScalar(0.55);
+  mat.envMapIntensity = 0.7;
+  const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  dm.customProgramCacheKey = () => 'robind';
+  dm.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, RU); sh.vertexShader = BIRD + '\n' + sh.vertexShader.replace('#include <begin_vertex>', 'vec3 gDefP = position; vec3 gDn = vec3(0., 1., 0.); deformBird(gDefP, gDn); vec3 transformed = gDefP;'); };
+  const mesh = new THREE.Mesh(src.geometry, mat); mesh.customDepthMaterial = dm; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+  root.add(mesh);
+  const beakTip = new THREE.Object3D(); root.add(beakTip);
+  // spread wings for flight: feather cards in her own browns, from the shoulders (the sculpt's wings are folded)
+  const torso = new THREE.Group(); torso.position.copy(B_HIP); root.add(torso);
+  const wingMat = new THREE.MeshStandardMaterial({ map: FT.flight, color: new THREE.Color(0.03, 0.021, 0.013), alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.35 });
+  const covMat = new THREE.MeshStandardMaterial({ map: FT.contour, color: new THREE.Color(0.045, 0.03, 0.017), alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.35 });
+  const wings = [];
+  for (const s of [1, -1]) {
+    const side = new THREE.Group(); side.scale.x = s; side.position.set(0, 0.031, 0.006); torso.add(side);
+    const sh = new THREE.Group(); sh.position.set(0.02, 0, 0); side.add(sh);
+    const fs = [];
+    for (let i = 0; i < 12; i++) { const m = new THREE.Mesh(FGEO, i < 9 ? wingMat : covMat); m.castShadow = true; sh.add(m); fs.push(m); }
+    wings.push({ sh, fs });
+  }
+  const m4 = new THREE.Matrix4(), bodyR = new THREE.Matrix3(), headR = new THREE.Matrix3(), qB = new THREE.Quaternion(), qH = new THREE.Quaternion(), eB = new THREE.Euler(), eH = new THREE.Euler();
+  function pose(st, t) {
+    root.visible = !!st;
+    if (!st) return;
+    if (st.matrix) { root.matrixAutoUpdate = false; root.matrix.copy(st.matrix); root.matrixWorldNeedsUpdate = true; }
+    else { root.matrixAutoUpdate = true; root.position.copy(st.p); root.position.y -= 0.027 * (st.drop || 0); root.rotation.set(0, st.yaw, 0); }
+    const c = birdChain(st), air = c.air;
+    qB.copy(c.qB); qH.copy(c.qH); bodyR.setFromMatrix4(m4.makeRotationFromQuaternion(qB)); headR.setFromMatrix4(m4.makeRotationFromQuaternion(qH));
+    RU.uBodyR.value.copy(bodyR); RU.uHeadR.value.copy(headR);
+    // feet: stand on whatever is highest under them, the other foot reaches down to its own footing
+    let dy = [0, 0];
+    if (!st.matrix && st.plant && t !== undefined) {
+      const hs = feetH(st.p.x, st.p.z, st.yaw, t), top = Math.max(...hs);
+      root.position.y = top - 0.0005; dy = hs.map((h) => Math.max(-0.006, h - top));
+    }
+    RU.uLegDY.value.set(dy[0], dy[1]);
+    // tail: lift it clear of the nest rather than through it
+    let tail = (st.tail || 0) - air * 0.15;
+    if (!st.matrix && t !== undefined && air < 0.5) {
+      const clear = (pt) => { const w = pt.clone().sub(B_TAILP).applyAxisAngle(XV, tail).add(B_TAILP).add(c.off).sub(B_HIP).applyQuaternion(c.qB).add(B_HIP).applyAxisAngle(UPV, st.yaw).add(root.position); return w.y > heightAt(w.x, w.z, t) + 0.003; };
+      for (let k = 0; k < 14 && !(clear(V3(0, 0.011, -0.07)) && clear(V3(0, 0.018, -0.052))); k++) tail += 0.07;
+    }
+    RU.uTail.value = tail;
+    RU.uTuck.value = Math.max(air * (st.legs ?? 1), st.legTuck || 0);
+    RU.uCrouch.value = st.crouch || 0; RU.uToe.value = Math.max(st.toe || 0, air);
+    // the beak tip, through the same chain as the shader
+    beakTip.position.copy(c.tip);
+    beakTip.quaternion.copy(qB).multiply(qH);
+    torso.quaternion.copy(qB);
+    // wings: hidden folded (the sculpt has them); spread and beating in flight
+    const sp = st.spread || 0, flap = st.flap || 0;
+    for (const w of wings) {
+      w.sh.visible = sp > 0.04;
+      w.sh.rotation.order = 'ZYX';
+      w.sh.rotation.set(0, lerp(0.3, -0.2, sp), lerp(-0.6, flap, sp));
+      w.fs.forEach((m, i) => {
+        const prim = i < 9, k = prim ? i / 8 : (i - 9) / 2;
+        m.position.set(prim ? 0.004 + k * 0.05 * sp : 0.006 + k * 0.022 * sp, 0.001 * k, prim ? 0.002 + k * 0.006 : 0.008);
+        m.rotation.set(0, -lerp(0.1, prim ? lerp(0.25, 1.45, k) : 0.35 + k * 0.4, sp), 0, 'XYZ');
+        const len = prim ? lerp(0.045, 0.06, Math.sin(k * 2.2)) : 0.026;
+        m.scale.set(prim ? 0.015 : 0.02, 0.015, len * lerp(0.6, 1, sp));
+      });
+    }
+  }
+  return { root, pose, beakTip };
+})();
+// ============================================================================ her day: when and where she goes, as a pure function of time
+// On the ground a robin never walks: she hops, two or three centimetres at a time, pauses, bobs, flicks her tail,
+// and turns by hopping too. Everything below is built from those moves.
+const SEGS = [], EVENTS = [], PLACES = [];
+const groundP = (x, z) => V3(x, groundCPU(x, z), z);
+const CUP = V3(NC.x, GY0 + 0.012, NC.z);
+const yawTo = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// what she stands on at (x, z) when the nest is at progress P
+let SURF_T = 0;   // the nest as it stands during the trip being built
+const surf = (x, z) => heightAt(x, z, SURF_T);
+const rimP = (th, P, r = 0.05) => { const x = NC.x + Math.cos(th) * r, z = NC.z + Math.sin(th) * r; return V3(x, surf(x, z, P), z); };
+// how far she must lean to put her beak tip at height dy above her feet (head pitched down by `pitch`)
+function reach(T, yaw, P, pitch = 0.75) {
+  const root = T.clone(); let lean = 0.6;
+  for (let it = 0; it < 5; it++) {
+    const sy = feetTop(root.x, root.z, yaw, SURF_T);
+    let lo = 0, hi = 1.3;
+    for (let k = 0; k < 24; k++) { const m = (lo + hi) / 2; if (sy + birdChain({ lean: m, head: { yaw: 0, pitch, tilt: 0 } }).tip.y > T.y) lo = m; else hi = m; }
+    lean = (lo + hi) / 2;
+    const tl = birdChain({ lean, head: { yaw: 0, pitch, tilt: 0 } }).tip.applyAxisAngle(UPV, yaw);
+    root.set(T.x - tl.x, sy, T.z - tl.z);
+  }
+  root.y = feetTop(root.x, root.z, yaw, SURF_T);
+  return { root, lean, pitch };
+}
+// her voice: song phrases, calls and the thin alarm
+function robinPhrase(R, n) {
+  const notes = []; let o = 0;
+  for (let k = 0; k < n; k++) {
+    if (R() < 0.28) { const f = 3600 + R() * 3600, m = 3 + (R() * 3 | 0); for (let j = 0; j < m; j++) { notes.push({ o, d: 0.026, f0: f * 1.06, f1: f, f2: f * 0.9, a: 0.6 }); o += 0.042; } o += 0.04; }
+    else { const d = 0.05 + R() * 0.16, f0 = 2400 + R() * 5200, f1 = f0 * (0.75 + R() * 0.6), f2 = f1 * (0.8 + R() * 0.4); notes.push({ o, d, f0, f1, f2, a: 0.55 + R() * 0.45, vib: R() < 0.3 ? 40 + R() * 40 : 0 }); o += d + 0.025 + R() * 0.07; }
+  }
+  return notes;
+}
+const TIC = [{ o: 0, d: 0.014, f0: 7200, f1: 5600, f2: 4400, a: 1 }, { o: 0.1, d: 0.014, f0: 7000, f1: 5400, f2: 4300, a: 0.9 }];
+const VR = mulberry32(55);
+const say_ = (t, notes, gain = 0.32, who = 'robin') => EVENTS.push({ t, notes, gain, who });
+
+// ---- the move builder
+let B = null;
+const add = (kind, dur, d = {}) => { const s = { kind, a: B.t, b: B.t + dur, trip: B.trip, ...d }; SEGS.push(s); B.t += dur; return s; };
+const MR = mulberry32(303);
+carried[2].aligned = carried[3].aligned = false;   // moss and the feather can be held any way round
+function pause(dur, extra = {}) { add('stand', dur, { p: B.p.clone(), yaw: B.yaw, ...extra }); }
+function hop1(q, yaw1, h, dur) { q = q.clone(); q.y = feetTop(q.x, q.z, yaw1, SURF_T); add('hop', dur, { p0: B.p.clone(), p1: q, y0: B.yaw, y1: yaw1, h }); B.p = q; B.yaw = yaw1; }
+function turnTo(yaw) {   // turning on the spot is done with little pivot hops
+  let d = wrapA(yaw - B.yaw);
+  while (Math.abs(d) > 0.12) { const step = clamp(d, -1.5, 1.5); hop1(B.p, B.yaw + step, 0.004, 0.09); d -= step; pause(0.1 + MR() * 0.12, { landed: 1 }); }
+  B.yaw = yaw;
+}
+function hopTo(q, P, opts = {}) {
+  const d = Math.hypot(q.x - B.p.x, q.z - B.p.z);
+  if (d > 0.006) turnTo(yawTo(B.p, q));
+  const n = Math.max(1, Math.ceil(d / 0.042)), start = B.p.clone();
+  let bout = 0;
+  for (let i = 1; i <= n; i++) {
+    const tq = V3().lerpVectors(start, q, i / n);
+    const rise = Math.max(0, surf(tq.x, tq.z) - B.p.y);
+    hop1(tq, d > 0.006 ? yawTo(start, q) : B.yaw, 0.007 + rise * 1.25 + d / n * 0.08, 0.085 + rise * 2.2);
+    bout++;
+    if (i === n) { if (!opts.noRest) pause(0.3 + MR() * 0.35, { landed: 1, look: 1 }); }
+    else if (bout >= 2 + (MR() * 2 | 0)) { bout = 0; pause(0.22 + MR() * 0.3, { landed: 1, look: 1 }); }   // stop, look
+    else add('touch', 0.04 + MR() * 0.02, { p: B.p.clone(), yaw: B.yaw });   // straight into the next hop
+  }
+}
+function flyIn(pts, yawEnd, dur) {
+  const e = pts[pts.length - 1]; e.y = feetTop(e.x, e.z, yawEnd, SURF_T);
+  add('in', dur, { c: new THREE.CatmullRomCurve3(pts, false, 'centripetal'), yawEnd });
+  B.p = pts[pts.length - 1].clone(); B.yaw = yawEnd;
+  add('settle', 0.4, { p: B.p.clone(), yaw: B.yaw });
+}
+function flyOut(pts, dur) {
+  add('crouch', 0.12, { p: B.p.clone(), yaw: B.yaw });
+  add('out', dur, { c: new THREE.CatmullRomCurve3([B.p.clone(), ...pts], false, 'centripetal') });
+}
+// put a carried item down: hop to where she can reach it, line her beak up with it, bend down, let go, peck it in
+function placeItem(i, P, yawPref, standAt) {
+  const c = carried[i];
+  if (standAt) {
+    // lining: she stands in the cup and lays it in front of her; it goes where her beak puts it
+    const G0 = V3().setFromMatrixPosition(c.grip), above = G0.y - cupY(Math.hypot(G0.x - NC.x, G0.z - NC.z));
+    let tip = null, lean = 0.5;
+    for (let it = 0; it < 6; it++) {
+      standAt.y = feetTop(standAt.x, standAt.z, yawPref, SURF_T);
+      const tl = birdChain({ lean, head: { yaw: 0, pitch: 0.75, tilt: 0 } }).tip.applyAxisAngle(UPV, yawPref);
+      tip = V3(standAt.x + tl.x, 0, standAt.z + tl.z);
+      const want = cupY(Math.min(0.036, Math.hypot(tip.x - NC.x, tip.z - NC.z))) + above + 0.005;
+      let lo = 0, hi = 1.3; for (let k = 0; k < 24; k++) { const m = (lo + hi) / 2; if (standAt.y + birdChain({ lean: m, head: { yaw: 0, pitch: 0.75, tilt: 0 } }).tip.y > want) lo = m; else hi = m; }
+      lean = (lo + hi) / 2; tip.y = want;
+      // keep it inside the cup: if her reach overshoots, she stands further back instead
+      const dx = tip.x - NC.x, dz = tip.z - NC.z, dd = Math.hypot(dx, dz);
+      if (dd > 0.022) { standAt.x -= dx / dd * (dd - 0.022); standAt.z -= dz / dd * (dd - 0.022); standAt.y = surf(standAt.x, standAt.z, P); }
+    }
+    const shift = new THREE.Matrix4().makeTranslation(tip.x - G0.x, tip.y - 0.005 - G0.y, tip.z - G0.z);
+    c.grip.premultiply(shift); c.final.premultiply(shift); c.gripInv = c.grip.clone().invert(); c.Kinv = null;
+    hopTo(standAt, P); turnTo(yawPref);
+    const s = add('place', 1.35, { p: B.p.clone(), yaw: B.yaw, lean, pitch: 0.75, item: i });
+    PLACES[i] = { trip: B.trip, tR: s.a + 0.42, pecks: [s.a + 0.72, s.a + 0.98] };
+    return s;
+  }
+  const G = V3().setFromMatrixPosition(c.grip), T = G.clone().add(V3(0, 0.005, 0));
+  const X = V3(1, 0, 0).applyMatrix4(new THREE.Matrix4().extractRotation(c.grip)); X.y = 0;
+  let yaw;
+  if (X.lengthSq() > 0.01 && c.aligned !== false) {
+    // her beak holds it crosswise: face perpendicular to it, preferably outward from the nest's middle
+    const y0 = Math.atan2(-X.z, X.x), f = V3(Math.sin(y0), 0, Math.cos(y0)), out = V3(T.x - NC.x, 0, T.z - NC.z);
+    yaw = (out.lengthSq() > 0.0002 ? f.dot(out) > 0 : yawPref !== undefined ? Math.cos(y0 - yawPref) > 0 : true) ? y0 : y0 + Math.PI;
+  } else yaw = yawPref;
+  const rr = reach(T, yaw, P);
+  hopTo(rr.root, P); turnTo(yaw);
+  const s = add('place', 1.35, { p: B.p.clone(), yaw: B.yaw, lean: rr.lean, pitch: rr.pitch, item: i });
+  const tR = s.a + 0.42, pecks = [s.a + 0.72, s.a + 0.98];
+  if (Q.has('trace')) console.log('place', i, 'at', s.a.toFixed(2), 'lean', rr.lean.toFixed(2), 'root', rr.root.toArray().map((v) => v.toFixed(3)).join(','));
+  PLACES[i] = { trip: B.trip, tR, pecks };
+  return s;
+}
+function peck(dur = 0.5) { add('peck', dur, { p: B.p.clone(), yaw: B.yaw }); }
+function perch(dur, extra = {}) { add('perch', dur, { p: B.p.clone(), yaw: B.yaw, ...extra }); }
+const tripStart = [], tripEnd = [];
+function trip(id, t0, fn) { B = { t: t0, trip: id, p: null, yaw: 0 }; SURF_T = t0; tripStart[id] = t0; fn(); tripEnd[id] = B.t; }
+{
+  // 1. the first twig, onto bare soil
+  trip(0, 2.4, () => {
+    flyIn([V3(0.55, 0.34, -0.5), V3(0.3, 0.17, -0.22), V3(0.17, 0.05, -0.02), groundP(NC.x + 0.11, NC.z + 0.045)], -Math.PI / 2 - 0.3, 1.3);
+    say_(B.t - 0.2, TIC); pause(0.5, { look: 1 });
+    placeItem(0, 0, -Math.PI / 2);
+    pause(0.5, { look: 1 }); say_(B.t, robinPhrase(VR, 4)); pause(0.6, { look: 1 });
+    hopTo(groundP(B.p.x + 0.03, B.p.z + 0.035), 0); say_(B.t, TIC);
+    flyOut([V3(B.p.x - 0.05, 0.08, B.p.z + 0.05), V3(-0.25, 0.2, 0.08), V3(-0.6, 0.38, -0.2)], 1.0);
+  });
+  // 2. a grass stem, from the left: she works it into the wall from inside
+  trip(1, 15.0, () => {
+    const P = 0.355;
+    flyIn([V3(-0.6, 0.32, -0.45), V3(-0.32, 0.16, -0.18), V3(-0.18, 0.05, 0.0), groundP(NC.x - 0.11, NC.z + 0.04)], Math.PI / 2 + 0.3, 1.3);
+    say_(B.t, TIC, 0.25); pause(0.4, { look: 1 });
+    placeItem(1, P, 0);
+    pause(0.4, { look: 1 }); say_(B.t, robinPhrase(VR, 5)); pause(0.6, { look: 1 });
+    hopTo(rimP(Math.PI * 0.8, P), P); say_(B.t, TIC);
+    flyOut([V3(-0.02, 0.1, -0.12), V3(0.2, 0.18, -0.3), V3(0.55, 0.36, -0.55)], 1.0);
+  });
+  // 3. moss, straight onto the far rim; then she presses the cup into shape with her breast
+  trip(2, 27.2, () => {
+    const P = 0.625;
+    flyIn([V3(0.2, 0.42, -0.95), V3(0.1, 0.22, -0.45), V3(NC.x + 0.01, 0.09, NC.z - 0.13), rimP(-Math.PI / 2, P)], 0.0, 1.35);
+    say_(B.t + 0.3, robinPhrase(VR, 3)); pause(0.5, { look: 1 });
+    placeItem(2, P, 0.25, V3(NC.x - 0.004, surf(NC.x - 0.004, NC.z - 0.016, P), NC.z - 0.016));
+    pause(0.3, { look: 1 }); hopTo(V3(NC.x + 0.012, 0, NC.z + 0.01), P); peck(0.5); pause(0.35, { look: 1 });
+    turnTo(B.yaw + 1.8); peck(0.45); say_(B.t, TIC, 0.22); pause(0.4, { look: 1 });
+    hopTo(rimP(0.25, P), P); say_(B.t, TIC); pause(0.3, { look: 1 });
+    flyOut([V3(0.18, 0.1, NC.z + 0.05), V3(0.35, 0.18, 0.05), V3(0.62, 0.32, 0.05)], 1.0);
+  });
+  // 4. a feather for the lining, then she settles in and sings, until the shadow comes
+  trip(3, 40.5, () => {
+    const P = 0.86;
+    flyIn([V3(0.6, 0.32, -0.28), V3(0.32, 0.15, -0.12), V3(0.15, 0.07, -0.05), rimP(0.2, P)], -Math.PI / 2 - 0.2, 1.45);
+    say_(B.t, TIC); pause(0.45, { look: 1 });
+    placeItem(3, P, -Math.PI / 2 - 0.4, V3(NC.x + 0.016, surf(NC.x + 0.016, NC.z + 0.004, P), NC.z + 0.004));
+    hopTo(rimP(1.15, P), P); turnTo(Math.atan2(Math.cos(1.15), Math.sin(1.15)));
+    const t0 = B.t; if (Q.has('trace')) console.log('perches at', t0.toFixed(2)); perch(T_GRAB - 0.16 - t0, { sing: 1 });
+    for (const [dt, n] of [[0.4, 4], [1.25, 6], [2.2, 4], [3.0, 5]]) if (t0 + dt < 48.15) say_(t0 + dt, robinPhrase(VR, n));
+    add('flee', 1.0, { p: B.p.clone(), yaw: B.yaw });
+  });
+  say_(49.25, [{ o: 0, d: 0.75, f0: 8100, f1: 8400, f2: 8000, a: 0.45, vib: 18 }], 0.2);   // "seee": a hawk overhead
+  for (const b of BURSTS) for (let t = b[0] + 0.4; t < b[1] - 0.3; t += 0.6 + VR() * 0.9) say_(t, robinPhrase(VR, 2).map((n) => ({ ...n, o: n.o * 0.5, d: n.d * 0.5 })), 0.12);
+  EVENTS.sort((a, b) => a.t - b.t);
+  SEGS.sort((a, b) => a.a - b.a);
+  if (Q.has('trace')) console.log('trips', tripStart.map((s, i) => s.toFixed(2) + '-' + tripEnd[i].toFixed(2)).join(' '), 'bursts', BURSTS.map((b) => b[0] + '-' + b[1]).join(' '));
+}
+const HEADLOOK = (() => {   // quick little head turns, like birds do: hold, snap, hold
+  const R = mulberry32(17), keys = [];
+  let t = 0; while (t < DUR + 2) { const peer = R() < 0.3; keys.push({ t, yaw: (R() - 0.5) * 1.5, pitch: peer ? 0.35 + R() * 0.2 : (R() - 0.6) * 0.4, tilt: peer ? (R() < 0.5 ? -1 : 1) * (0.45 + R() * 0.25) : (R() - 0.5) * 0.4 }); t += 0.18 + R() * 0.55; }   // peer: one eye cocked at the ground
+  return (t) => {
+    let i = 0; while (i < keys.length - 1 && keys[i + 1].t <= t) i++;
+    const a = keys[Math.max(0, i - 1)], b = keys[i], tau = Math.max(0, t - b.t), u = 1 - Math.exp(-tau / 0.014) * Math.cos(tau * 48);
+    return { yaw: lerp(a.yaw, b.yaw, u), pitch: lerp(a.pitch, b.pitch, u), tilt: lerp(a.tilt, b.tilt, u) };
+  };
+})();
+const beakAt = (t) => { let v = 0; for (const e of EVENTS) { if (e.who !== 'robin' || e.t > t || e.gain < 0.15) continue; for (const n of e.notes) if (t >= e.t + n.o - 0.01 && t <= e.t + n.o + n.d + 0.015) v = Math.max(v, 0.45 + 0.4 * n.a); } return v; };
+const ease = (x) => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+// her pose at time t (null = away)
+// what you see: the raw choreography, softened over the last tenth of a second (muscles, not keyframes), plus the
+// small things a live bird never stops doing: breathing, a restless tail, tiny head adjustments
+function robinAt(t) {
+  const s0 = robinRaw(t);
+  if (!s0 || s0.flicker) return s0;
+  const keys = ['lean', 'tail', 'spread', 'roll'], acc = { lean: 0, tail: 0, spread: 0, roll: 0 }, hd = { yaw: 0, pitch: 0, tilt: 0 };
+  let ws = 0;
+  for (const [dt, w] of [[0, 0.36], [0.03, 0.28], [0.06, 0.2], [0.09, 0.11], [0.12, 0.05]]) {
+    const s = dt ? robinRaw(t - dt) : s0; if (!s || s.flicker || s.matrix) continue;
+    ws += w; for (const k of keys) acc[k] += (s[k] || 0) * w;
+    const h = s.head || hd; hd.yaw += h.yaw * w; hd.pitch += h.pitch * w; hd.tilt += h.tilt * w;
+  }
+  for (const k of keys) s0[k] = acc[k] / ws;
+  // the head is not averaged: birds hold it still, then snap it
+  if ((s0.air || 0) < 0.5) {
+    s0.lean += 0.012 * Math.sin(t * Math.PI * 2 * 1.9);
+    s0.head.yaw += 0.025 * Math.sin(t * 11.3) * Math.sin(t * 3.1); s0.head.tilt += 0.03 * Math.sin(t * 2.3);
+    const k = Math.floor(t / 1.6), tf = k * 1.6 + hashN(k) * 1.1;
+    s0.tail += 0.05 * Math.sin(t * 2.2) + (hashN(k * 3 + 1) > 0.35 ? 0.3 * bump(tf, tf + 0.05, tf + 0.1, tf + 0.4, t) : 0);
+  }
+  return s0;
+}
+function robinRaw(t) {
+  const seg = SEGS.find((s) => t >= s.a && t < s.b);
+  if (!seg) {
+    if (t >= T_GRAB) return null;
+    // time-lapse: she flickers in and out, a frame here and there
+    const b = BURSTS.find((b) => t > b[0] + 0.25 && t < b[1] - 0.25);
+    if (!b) return null;
+    const k = Math.floor(t * 12), h = hashN(k);
+    if (h > 0.42) return null;
+    const P = progressAt(t), th = hashN(k * 3.1) * 6.283, inCup = P > 0.5 && hashN(k * 5.7) < 0.3;
+    const p = inCup ? CUP.clone() : rimP(th, P);
+    const r = (n) => hashN(k * 7.3 + n);
+    return { p, yaw: inCup ? r(1) * 6.283 : yawTo(p, NC) + (r(2) - 0.5) * 1.4, lean: inCup ? 0.1 : r(3) * 0.8, drop: inCup ? 1 : 0,
+      head: { yaw: (r(4) - 0.5) * 1.4, pitch: (r(5) - 0.4) * 0.9, tilt: (r(6) - 0.5) * 0.6 }, air: r(8) < 0.12 ? 1 : 0, spread: r(8) < 0.12 ? 1 : 0, flap: (r(9) - 0.5) * 2, tail: r(10) * 0.3, flicker: 1, plant: r(8) >= 0.12 };
+  }
+  const u = (t - seg.a) / (seg.b - seg.a), tt = t - seg.a;
+  const st = { head: HEADLOOK(t), beak: beakAt(t), carry: -1 };
+  const plIdx = PLACES.findIndex((q) => q && q.trip === seg.trip);
+  if (plIdx >= 0 && t < PLACES[plIdx].tR) st.carry = plIdx;
+  if (st.carry >= 0) st.beak = 0;
+  const flapAt = (rate, amp) => Math.sin(t * Math.PI * 2 * rate) * amp + 0.15;
+  if (seg.kind === 'in' || seg.kind === 'out') {
+    const into = seg.kind === 'in', s = into ? 1 - Math.pow(1 - u, 1.8) : Math.pow(u, 1.5);
+    const p = seg.c.getPointAt(s), tan = seg.c.getTangentAt(Math.min(s, 0.999));
+    let yaw = Math.atan2(tan.x, tan.z);
+    const flare = into ? smooth(0.72, 1, u) : 1 - smooth(0, 0.15, u);
+    if (into) yaw += wrapA(seg.yawEnd - yaw) * smooth(0.6, 1, u);
+    // bounding flight: a burst of wingbeats, a short dip on closed wings, again; steady beating once she brakes to land
+    const bound = Math.max(flare, into ? 1 - smooth(0.0, 0.1, u) : smooth(0.85, 1, u), smooth(-0.35, 0.1, Math.sin(t * Math.PI * 2 * 1.7 + seg.a)));
+    p.y += 0.004 * Math.sin(t * Math.PI * 2 * 14) * bound - 0.006 * (1 - bound);
+    Object.assign(st, { p, yaw, air: 1 - (into ? smooth(0.93, 1, u) : 0), spread: lerp(0.08, 1, bound), flap: flapAt(lerp(14, 10, flare), lerp(0.9, 1.15, flare)) * bound, lean: -0.05 - flare * 0.5 + clamp(-tan.y, -0.4, 0.4) * 0.5, legs: into ? 1 - smooth(0.5, 0.82, u) : Math.min(1, u * 8), crouch: into ? 0 : -0.4 * (1 - smooth(0, 0.08, u)), toe: into ? 1 - smooth(0.6, 0.9, u) : 1, head: { yaw: 0, pitch: 0.1 * flare, tilt: 0 } });
+    return st;
+  }
+  if (seg.kind === 'settle') {   // touchdown: wings fold, a bob, the tail flicks up
+    return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, spread: 1 - smooth(0, 0.5, u), flap: lerp(0.6, -0.3, u), air: 0, lean: 0.25 * Math.exp(-tt * 14) * Math.sin(tt * 30 + 0.6), tail: 0.4 * bump(0.0, 0.15, 0.35, 0.8, u), crouch: 0.85 * Math.exp(-tt * 11) * Math.cos(tt * 18), plant: 1 });
+  }
+  if (seg.kind === 'hop') {   // both feet push off together; legs snap up, body stays level, the head rides steady
+    const e = u * u * (3 - 2 * u), p = V3().lerpVectors(seg.p0, seg.p1, e); p.y += 4 * seg.h * u * (1 - u);
+    return Object.assign(st, { p, yaw: seg.y0 + wrapA(seg.y1 - seg.y0) * smooth(0, 0.6, u), legTuck: 0.35 * bump(0.12, 0.32, 0.6, 0.85, u), crouch: -0.35 * bump(0, 0.04, 0.1, 0.3, u) + 0.4 * smooth(0.8, 1, u), toe: bump(0.1, 0.28, 0.6, 0.85, u), lean: 0.1 * (1 - u) - 0.06 * Math.sin(Math.PI * u), spread: seg.h > 0.016 ? 0.3 * Math.sin(Math.PI * u) : 0, flap: 0.5, tail: 0.18 * smooth(0.5, 1, u), head: { yaw: 0, pitch: -0.04, tilt: 0 } });
+  }
+  if (seg.kind === 'touch') return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: 0.12, crouch: 0.4 + 0.5 * Math.sin(Math.PI * u), tail: 0.2, head: { yaw: 0, pitch: -0.04, tilt: 0 }, plant: 1 });
+  if (seg.kind === 'stand') {
+    const left = seg.b - t, crouch = smooth(0.07, 0.0, left) * 0.06;
+    // landing: knees absorb and spring back; just before the next hop, they bend again to push
+    const knee = (seg.landed ? 0.75 * Math.exp(-tt * 13) * Math.cos(tt * 21) : 0) + 0.9 * smooth(0.08, 0.0, left);
+    const bob = seg.landed ? 0.2 * Math.exp(-tt * 18) * Math.sin(tt * 26 + 0.3) : 0;
+    const flick = seg.landed ? 0.35 * bump(0.02, 0.07, 0.12, 0.3, tt) : 0;
+    const look = seg.look ? st.head : { yaw: st.head.yaw * 0.4, pitch: 0, tilt: st.head.tilt * 0.3 };
+    return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: bob + crouch, tail: flick, head: look, crouch: knee, plant: 1 });
+  }
+  if (seg.kind === 'crouch') return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: 0.22 * smooth(0, 1, u), spread: smooth(0.5, 1, u), flap: 0.6, tail: 0.15, crouch: smooth(0, 0.8, u), head: { yaw: 0, pitch: -0.1, tilt: 0 }, plant: 1 });
+  if (seg.kind === 'peck') {   // tidying the lining: two quick jabs and a tug
+    const j = bump(0.1, 0.25, 0.3, 0.45, u) + 0.8 * bump(0.5, 0.62, 0.68, 0.85, u);
+    return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: 0.75 * j, head: { yaw: 0.15 * Math.sin(tt * 20) * j, pitch: 0.7 * j, tilt: 0.1 * j }, tail: 0.3 * j, crouch: 0.3 * j, plant: 1 });
+  }
+  if (seg.kind === 'perch') {
+    // on the rim: she sings (head up, throat working), looks about; then something passes over and she goes tense
+    const alert = smooth(48.45, 48.65, t), crouch = smooth(49.45, 49.75, t), singing = st.beak > 0.3 ? 1 : 0;
+    const nerv = { yaw: -0.5 + 0.55 * Math.sin(Math.floor(t * 3.3) * 2.1), pitch: -0.45 + 0.12 * Math.sin(Math.floor(t * 3.3) * 1.3), tilt: 0.45 * Math.sin(Math.floor(t * 3.3) * 0.9) };
+    const calm = singing ? { yaw: st.head.yaw * 0.3, pitch: -0.32, tilt: 0 } : st.head;
+    const head = { yaw: lerp(calm.yaw, nerv.yaw, alert), pitch: lerp(calm.pitch, nerv.pitch, alert) + 0.25 * crouch, tilt: lerp(calm.tilt, nerv.tilt, alert) };
+    const flick = alert * 0.35 * Math.max(0, Math.sin(t * 7.3)) ** 6;
+    return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: -0.08 * singing * (1 - alert) - 0.06 * alert + 0.3 * crouch, head, tail: flick + 0.1 * singing, crouch: 0.35 * alert + 0.5 * crouch - 0.15 * singing * (1 - alert), plant: 1 });
+  }
+  if (seg.kind === 'place') {
+    // reach down to put it exactly where it goes, let go, then two pecks to work it in
+    const down = smooth(0.0, 0.28, u) * (1 - smooth(0.86, 1.0, u));
+    const peck = PLACES[seg.item].pecks.reduce((s, tp) => s + bump(tp - 0.09, tp - 0.02, tp + 0.01, tp + 0.08, t), 0);
+    return Object.assign(st, { p: seg.p.clone(), yaw: seg.yaw, lean: seg.lean * down + 0.1 * peck, head: { yaw: 0, pitch: seg.pitch * down + 0.12 * peck, tilt: 0 }, tail: 0.25 * down, plant: 1 });
+  }
+  if (seg.kind === 'sit') {
+    let yaw = seg.yaw, lean = 0.05, shimmy = 0, head = st.head, roll = 0;
+    const drop = smooth(0, 0.3, tt);
+    if (seg.wiggle) {   // turns round and round, pushing the walls out with her breast
+      const step = Math.floor(tt / 0.62), f = tt / 0.62 - step;
+      yaw += (step + smooth(0, 0.35, f)) * 1.1; shimmy = bump(0.35, 0.45, 0.7, 0.9, f);
+      lean = 0.25 * shimmy; roll = 0.12 * Math.sin(tt * 38) * shimmy; head = { yaw: 0, pitch: -0.1, tilt: 0 };
+      return Object.assign(st, { p: seg.p.clone(), yaw, lean, head, drop, roll, tail: 0.35 });
+    }
+    // settles, sings, then freezes: something overhead
+    const alert = smooth(48.5, 48.75, t), crouch = smooth(49.5, 49.8, t);
+    head = { yaw: lerp(head.yaw * 0.7, -0.45 + 0.1 * Math.sin(t * 1.3), alert), pitch: lerp(st.beak > 0.3 ? -0.3 : head.pitch * 0.6, -0.55 + crouch * 0.5, alert), tilt: lerp(head.tilt, 0.5, alert) };
+    return Object.assign(st, { p: seg.p.clone(), yaw: yaw + 0.06 * Math.sin(tt * 0.7) * (1 - alert), lean: 0.05 - 0.15 * alert + 0.2 * crouch, head, drop, tail: 0.35 - 0.2 * crouch });
+  }
+  if (seg.kind === 'flee') {   // too late, she bursts up out of the cup
+    const k = smooth(0, 0.16, tt);
+    const p = seg.p.clone(); p.y += 0.032 * k + 0.05 * Math.max(0, tt - 0.16);
+    p.y = seg.p.y + 0.032 * k + 0.05 * Math.max(0, tt - 0.16);
+    return Object.assign(st, { p, yaw: seg.yaw, air: k, spread: k, flap: Math.sin(tt * 90) * 0.9, lean: -0.3 * k, legs: 0.3, crouch: -0.3 * (1 - k), head: { yaw: 0, pitch: -0.3, tilt: 0 } });
+  }
+  return null;
+}
+// ============================================================================ the eagle
+// A sculpted, photo-textured bald eagle (grab3d, CC0), perched pose: upright, talons down. Tilted forward it's an
+// eagle in a stoop with its feet trailing; reared up it's an eagle braking onto prey, which is exactly the strike.
+// The sculpt's wings are folded, so spread wings of feather cards come out of the shoulders.
+const eagle = (() => {
+  const g = new THREE.Group(); scene.add(g); g.visible = false;
+  const R = mulberry32(99);
+  const src = firstMesh(gEagle), mat = src.material; mat.metalness = 0; mat.roughness = 1; mat.side = THREE.DoubleSide;
+  // the sculpt stands flat-footed; in the shader its legs swing from the hips (tucked back in the stoop, thrown forward to
+  // strike) and its toes curl (balled up, thrown wide, then clenched)
+  const EU = { uCurl: { value: 0 }, uSwing: { value: 0 } };
+  const CURL = /* glsl */`
+  uniform float uCurl, uSwing;
+  mat3 axisRot(vec3 k, float a) { float c = cos(a), s = sin(a), t = 1. - c; return mat3(t*k.x*k.x + c, t*k.x*k.y + s*k.z, t*k.x*k.z - s*k.y, t*k.x*k.y - s*k.z, t*k.y*k.y + c, t*k.y*k.z + s*k.x, t*k.x*k.z + s*k.y, t*k.y*k.z - s*k.x, t*k.z*k.z + c); }
+  void curlToes(inout vec3 p, inout vec3 n) {
+    vec3 ank = vec3(0.083 * sign(p.x), 0.07, 0.125);
+    vec2 d = p.xz - ank.xz; float r = length(d);
+    float w = (1. - smoothstep(0.065, 0.09, p.y)) * smoothstep(0.012, 0.03, r) * (1. - smoothstep(0.15, 0.17, r)) * step(0.03, abs(p.x));
+    if (w <= 0.) return;
+    vec2 dh = d / r;
+    vec3 k = normalize(vec3(dh.y, 0., -dh.x));
+    vec3 pv = vec3(ank.x + dh.x * 0.014, 0.04, ank.z + dh.y * 0.014);
+    mat3 Rm = axisRot(k, uCurl * w * clamp((r - 0.012) / 0.05, 0., 1.6));
+    p = pv + Rm * (p - pv); n = Rm * n;
+  }
+  void swingLegs(inout vec3 p, inout vec3 n) {
+    float w = (1. - smoothstep(0.16, 0.26, p.y)) * smoothstep(0.03, 0.055, abs(p.x)) * smoothstep(-0.06, 0.0, p.z);
+    if (w <= 0.) return;
+    vec3 hip = vec3(sign(p.x) * 0.085, 0.24, 0.09);
+    mat3 Rm = axisRot(vec3(1., 0., 0.), uSwing * w);
+    p = hip + Rm * (p - hip); n = Rm * n;
+  }`;
+  mat.normalScale && mat.normalScale.setScalar(0.6);
+  patch(mat, 'eagle', { uniforms: EU, vHead: CURL, f: [['#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = max(roughnessFactor, 0.8);']], v: [
+    ['#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(normal); vec3 gDefP = position; curlToes(gDefP, objectNormal); swingLegs(gDefP, objectNormal);'],
+    ['#include <begin_vertex>', 'vec3 transformed = gDefP;']] });
+  const S = 0.85, model = new THREE.Mesh(src.geometry, mat); model.castShadow = model.receiveShadow = true; model.frustumCulled = false;
+  // model body axis runs from the tail (z -0.38, y 0) up to the head: tip it level, centre the body on the group
+  model.scale.setScalar(S); model.rotation.x = 0.83; model.position.set(0, -0.27 * S, -0.295 * S); g.add(model);
+  model.updateMatrix();
+  // where the right foot closes, in the group's frame, for a given leg swing (same rotation as the shader)
+  const TAL_M = V3(0.083, 0.03, 0.13), HIP_M = V3(0.085, 0.24, 0.09);
+  const talon = (swing) => TAL_M.clone().sub(HIP_M).applyAxisAngle(V3(1, 0, 0), swing).add(HIP_M).applyMatrix4(model.matrix);
+  const dark = new THREE.Color(0.06, 0.04, 0.025), mid = new THREE.Color(0.1, 0.065, 0.04);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: dark, roughness: 0.9 });
+  const flightMat = new THREE.MeshStandardMaterial({ map: FT.flight, alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.8 });
+  const wings = [];
+  for (const s of [1, -1]) {
+    const side = new THREE.Group(); side.scale.x = s; g.add(side);
+    const sh = new THREE.Group(); sh.position.set(0.12, 0.02, 0.16); sh.rotation.order = 'YZX'; side.add(sh);
+    const arm = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12).scale(0.22, 0.03, 0.065).translate(0.2, 0, 0.0), bodyMat); arm.castShadow = true; sh.add(arm);
+    const feathers = (n, parent, f) => { const im = new THREE.InstancedMesh(FGEO, flightMat, n), mm = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(); for (let i = 0; i < n; i++) { const [p, a, l, w, col] = f(i / (n - 1)); q.setFromEuler(new THREE.Euler(0.03, -a, 0)); mm.compose(p, q, V3(w, w, l)); im.setMatrixAt(i, mm); im.setColorAt(i, c.copy(col).multiplyScalar(0.85 + 0.3 * R())); } im.castShadow = true; im.frustumCulled = false; parent.add(im); return im; };
+    feathers(16, sh, (k) => [V3(0.03 + k * 0.4, -0.004, 0.0), 0.02 + k * 0.16, 0.3 - k * 0.02, 0.08, mid]);
+    feathers(14, sh, (k) => [V3(0.04 + k * 0.38, 0.01, 0.035), 0.1 + k * 0.12, 0.16, 0.07, dark]);
+    feathers(12, sh, (k) => [V3(0.05 + k * 0.36, 0.018, 0.05), 0.15, 0.09, 0.055, dark]);
+    const hand = new THREE.Group(); hand.position.set(0.42, 0, 0.0); hand.rotation.order = 'YZX'; sh.add(hand);
+    const handBone = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10).scale(0.12, 0.024, 0.045).translate(0.1, 0, 0.0), bodyMat); handBone.castShadow = true; hand.add(handBone);
+    feathers(7, hand, (k) => [V3(0.02 + k * 0.15, -0.006 + k * 0.004, 0.0), lerp(0.3, 1.5, k), lerp(0.38, 0.48, Math.sin(k * 2.6)), 0.075, dark]);
+    feathers(7, hand, (k) => [V3(0.02 + k * 0.14, 0.012, 0.03), lerp(0.3, 1.2, k), 0.14, 0.065, mid]);
+    wings.push({ sh, hand });
+  }
+
+  // ---- one continuous wingbeat cycle through the whole pass: rate (beats/s) and depth by moment
+  const FO0 = 48.3, FO1 = 49.15, KEYS = [[49.35, V3(-1.9, 1.35, -1.7)], [49.8, V3(-0.62, 0.52, -0.62)], [50.1, V3(NC.x - 0.04, 0.3, NC.z - 0.24)], [50.45, V3(0.06, 0.45, 0.18)], [50.85, V3(0.3, 0.9, 0.95)], [51.3, V3(0.7, 1.6, 1.9)]];
+  const T0 = KEYS[0][0], T1 = KEYS[KEYS.length - 1][0];
+  const rate = (t) => t < FO1 ? 2.3 : t < 49.6 ? 0 : t < T_GRAB ? 4.4 : t < T_GRAB + 0.12 ? 0 : 2.9 - 0.4 * smooth(50.6, 51.2, t);
+  const depth = (t) => t < FO1 ? 0.75 : t < 49.6 ? 0 : t < T_GRAB ? 0.85 * bump(49.6, 49.68, T_GRAB - 0.06, T_GRAB, t) : t < T_GRAB + 0.12 ? 0 : 0.95 * smooth(T_GRAB + 0.12, T_GRAB + 0.2, t);
+  const PH = []; { let ph = 0; for (let t = FO0; t <= T1 + 0.01; t += 1 / 240) { PH.push(ph); ph += rate(t) * Math.PI * 2 / 240; } }
+  const phase = (t) => PH[clamp(Math.round((t - FO0) * 240), 0, PH.length - 1)];
+  // pose of the wings for a moment: shoulder (stroke), wrist lagging behind it, the hand folding in on the upstroke
+  function wingPose(t, stroke, bias, sweep, fold) {
+    const ph = phase(t), A = depth(t);
+    const arm = bias + A * Math.sin(ph), hand = 0.45 * A * Math.sin(ph - 0.9), up = Math.max(0, Math.cos(ph)) * A;
+    for (const w of wings) {
+      w.sh.rotation.set(stroke, sweep + 0.12 * up, arm);
+      w.hand.rotation.set(0, fold + 0.7 * up, hand);
+    }
+    return { heave: -0.022 * A * Math.sin(ph), pitch: 0.06 * A * Math.cos(ph) };
+  }
+
+  // ---- the path: it passes over first (only its shadow is seen), then the stoop, the strike, and away past the lens
+  const path = new THREE.CatmullRomCurve3(KEYS.map((k) => k[1]), false, 'centripetal');
+  const rawPos = (t) => { let i = 0; while (i < KEYS.length - 2 && t > KEYS[i + 1][0]) i++; const u = clamp((t - KEYS[i][0]) / (KEYS[i + 1][0] - KEYS[i][0]), 0, 1); return path.getPoint((i + u) / (KEYS.length - 1)); };
+  const flareAt = (t) => bump(49.9, 50.06, T_GRAB + 0.06, 50.45, t);
+  const swingAt = (t) => t < 49.88 ? 0.8 : t < T_GRAB ? lerp(0.8, -0.6, smooth(49.88, 50.07, t)) : lerp(-0.6, 0.3, smooth(T_GRAB + 0.12, 50.6, t));
+  const X = V3(), Y = V3(), Z = V3(), Mb = new THREE.Matrix4();
+  const orient = (t, q) => {
+    Z.copy(rawPos(t + 0.02)).sub(rawPos(t - 0.02)).normalize(); Y.set(0, 1, 0).addScaledVector(Z, -Z.y).normalize();
+    X.crossVectors(Y, Z).normalize();
+    // bank into the turn: sideways acceleration along the path
+    const acc = rawPos(t + 0.05).add(rawPos(t - 0.05)).sub(rawPos(t).multiplyScalar(2)).divideScalar(0.0025);
+    const roll = clamp(-acc.dot(X) * 0.04, -0.6, 0.6);
+    const qf = new THREE.Quaternion().setFromAxisAngle(X, -1.2 * flareAt(t)).multiply(new THREE.Quaternion().setFromAxisAngle(Z, roll));
+    Z.applyQuaternion(qf); Y.applyQuaternion(qf); X.crossVectors(Y, Z).normalize();
+    return q.setFromRotationMatrix(Mb.makeBasis(X, Y, Z));
+  };
+  // nudge the path so the talons arrive exactly on her
+  const fleeSt = robinAt(T_GRAB - 1e-3), target = fleeSt.p.clone().add(V3(0, 0.045, 0));
+  const qg = orient(T_GRAB, new THREE.Quaternion());
+  const corr = target.clone().sub(rawPos(T_GRAB).add(talon(swingAt(T_GRAB)).applyQuaternion(qg)));
+  const posAt = (t) => rawPos(t).addScaledVector(corr, smooth(49.5, 50.05, t) * (1 - smooth(50.35, 50.8, t)));
+  const LS = sunDirAt(hoursAt(48.7)), FH = 1.1, S0 = V3(-0.75, 0, 0.2), S1 = V3(0.75, 0, -0.6), lift = LS.clone().multiplyScalar(FH / LS.y);
+  let swingNow = 0;
+  function update(t) {
+    const fo = t > FO0 && t < FO1;
+    g.visible = fo || (t > T0 && t < T1);
+    if (!g.visible) return;
+    if (fo) {
+      const dir = V3().subVectors(S1, S0).normalize(), Yv = V3(0, 1, 0), Xv = V3().crossVectors(Yv, dir).normalize();
+      const wp = wingPose(t, 0, 0.2, 0.05, 0.15);
+      g.quaternion.setFromRotationMatrix(Mb.makeBasis(Xv, Yv, dir).multiply(new THREE.Matrix4().makeRotationZ(0.12 * Math.sin(t * 1.7))).multiply(new THREE.Matrix4().makeRotationX(wp.pitch)));
+      g.position.lerpVectors(S0, S1, (t - FO0) / (FO1 - FO0)).add(lift); g.position.y += wp.heave;
+      EU.uCurl.value = 0.5; EU.uSwing.value = swingNow = 0.8;
+      return;
+    }
+    orient(t, g.quaternion); g.position.copy(posAt(t));
+    const flare = flareAt(t), stoop = 1 - smooth(49.52, 49.66, t);
+    // stoop: wings half folded and swept back; braking: thrown forward and wide; at the strike: raised high over her
+    const wp = wingPose(t, lerp(0, -0.45, flare), lerp(lerp(0.1, 0.15, stoop), 0.85, flare), lerp(0.9 * stoop, -0.35, flare), lerp(lerp(0.15, 1.2, stoop), -0.15, flare));
+    g.position.y += wp.heave; g.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(V3(1, 0, 0), wp.pitch));
+    EU.uCurl.value = t < T_GRAB - 0.03 ? lerp(0.5, -0.75, smooth(49.8, 50.0, t)) : lerp(-0.75, 1.05, smooth(T_GRAB - 0.03, T_GRAB + 0.05, t));
+    EU.uSwing.value = swingNow = swingAt(t);
+  }
+  // where the catch is held: in the right foot's talons
+  function holdMatrix(out) {
+    g.updateMatrixWorld(true);
+    return out.copy(g.matrixWorld).multiply(new THREE.Matrix4().compose(talon(swingNow), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3 + swingNow * 0.5, 0, 0)), V3(1, 1, 1))).multiply(new THREE.Matrix4().makeTranslation(0, -0.045, -0.005));
+  }
+  const beatTimes = []; { let last = PH[0]; for (let i = 1; i < PH.length; i++) { const t = FO0 + i / 240; if (Math.floor((PH[i] + Math.PI / 2) / (Math.PI * 2)) > Math.floor((last + Math.PI / 2) / (Math.PI * 2)) && depth(t) > 0.2) beatTimes.push({ t, a: depth(t), fo: t < FO1 }); last = PH[i]; } }
+  return { update, holdMatrix, group: g, T0, T1, beatTimes };
+})();
+// ============================================================================ feathers knocked loose, and dust thrown up by the eagle's wings
+// the downwash: each of the eagle's wingbeats near the ground is a push of air outward and down from under it
+const downwash = (() => {
+  const beats = eagle.beatTimes.filter((b) => !b.fo && b.t > 49.8 && b.t < 51.0).map((b) => { eagle.update(b.t); return { ...b, e: eagle.group.position.clone() }; });
+  return (p, t) => {
+    const v = V3();
+    for (const b of beats) {
+      const dt = t - b.t; if (dt < 0 || dt > 0.35) continue;
+      const d = V3().subVectors(p, b.e), dist = d.length();
+      const k = Math.exp(-dt * 9) * 2.4 * b.a / (1 + Math.pow(dist / 0.25, 2));
+      v.addScaledVector(d.normalize(), k); v.y -= k * 0.4;
+    }
+    return v;
+  };
+})();
+const drift = (() => {
+  const list = [], R = mulberry32(404), DT = 1 / 120;
+  const kinds = [['orange', 16, FT.contour, [0.62, 0.2, 0.05], 0.015], ['brown', 9, FT.contour, [0.2, 0.13, 0.07], 0.019], ['grey', 5, FT.contour, [0.34, 0.33, 0.31], 0.014], ['down', 14, FT.down, [0.58, 0.56, 0.52], 0.011]];
+  const at = (ts) => { eagle.update(ts); const m = eagle.holdMatrix(new THREE.Matrix4()); return V3(0, 0.045, 0).applyMatrix4(m); };
+  const spots = [[T_GRAB + 0.01, null], [T_GRAB + 0.28, at(T_GRAB + 0.28)], [T_GRAB + 0.55, at(T_GRAB + 0.55)]];
+  const start0 = robinAt(T_GRAB - 1e-3).p.clone().add(V3(0, 0.045, 0));
+  let n = 0;
+  for (const [kind, count, map, col, size] of kinds) for (let i = 0; i < count; i++, n++) {
+    const mat = new THREE.MeshStandardMaterial({ map, color: new THREE.Color(...col).multiplyScalar(0.85 + 0.3 * R()), alphaTest: 0.3, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95 });
+    const m = new THREE.Mesh(FGEO, mat); m.castShadow = true; m.visible = false; scene.add(m);
+    const [t0, from] = spots[n % 7 === 3 ? 1 : n % 7 === 6 ? 2 : 0];
+    const p = (from || start0).clone().add(V3((R() - 0.5) * 0.02, (R() - 0.5) * 0.015, (R() - 0.5) * 0.02));
+    const v = V3((R() - 0.5) * 0.8, 0.1 + R() * 0.5, (R() - 0.5) * 0.8);
+    const fl = V3(R() - 0.5, 0, R() - 0.5).normalize(), w0 = 6 + R() * 8, ph = R() * 6.28, term = kind === 'down' ? 0.2 : 0.38, k = kind === 'down' ? 24 : 15;
+    const rot = new THREE.Euler(R() * 6, R() * 6, R() * 6), spin = V3((R() - 0.5) * 14, (R() - 0.5) * 10, (R() - 0.5) * 14), track = [];
+    let rest = false; const yawRest = R() * 6.28;
+    for (let t = t0; t < DUR + 1; t += DT) {
+      if (!rest) {
+        const wv = windAt(t), air = V3(WIND_DIR.x * wv * 0.25, 0, WIND_DIR.z * wv * 0.25).add(downwash(p, t)).addScaledVector(fl, Math.sin(t * w0 + ph) * 0.18);
+        v.addScaledVector(V3().subVectors(air, v), Math.min(1, k * DT)); v.y -= term * k * DT;
+        p.addScaledVector(v, DT);
+        const sp = Math.min(1, v.length() * 2.5); rot.x += spin.x * DT * sp; rot.y += spin.y * DT * sp; rot.z += spin.z * DT * sp;
+        const f = heightAt(p.x, p.z, t) + 0.001;
+        if (p.y < f && t > t0 + 0.15) { p.y = f; rest = true; }
+      }
+      track.push({ p: p.clone(), r: rest ? new THREE.Euler(0.05 * Math.sin(ph), yawRest, 0.05 * Math.cos(ph)) : rot.clone() });
+    }
+    list.push({ m, track, t0, size: size * (0.8 + 0.4 * R()), wide: kind === 'down' ? 0.9 : 0.55 });
+  }
+  function update(t) {
+    for (const d of list) {
+      if (t < d.t0) { d.m.visible = false; continue; }
+      const s = d.track[clamp(Math.round((t - d.t0) * 120), 0, d.track.length - 1)];
+      d.m.visible = true; d.m.position.copy(s.p); d.m.rotation.copy(s.r); d.m.scale.set(d.size * d.wide, d.size * d.wide, d.size);
+    }
+  }
+  return { update };
+})();
+
+const dust = (() => {
+  // soft, uneven puffs (several blurred blobs per sprite, not a perfect disc) and grains of grit
+  const puffTex = cv(128, 128, (x, w, h) => { const R = mulberry32(5); for (let i = 0; i < 14; i++) { const cx = 64 + (R() - 0.5) * 50, cy = 64 + (R() - 0.5) * 50, r = 14 + R() * 26; const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, `rgba(255,255,255,${0.18 + R() * 0.15})`); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); } });
+  const gritTex = cv(16, 16, (x) => { x.fillStyle = '#fff'; x.beginPath(); x.arc(8, 8, 5, 0, 7); x.fill(); });
+  const R = mulberry32(606), list = [], DT = 1 / 60, soil = new THREE.Color(0.42, 0.35, 0.27), grit = new THREE.Color(0.2, 0.16, 0.12);
+  const emit = (t0, count, ring, puff) => {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.SpriteMaterial({ map: puff ? puffTex : gritTex, color: (puff ? soil : grit).clone().multiplyScalar(0.8 + 0.4 * R()), transparent: true, depthWrite: false, opacity: 0, rotation: R() * 6.28 });
+      const sp = new THREE.Sprite(mat); sp.visible = false; scene.add(sp);
+      const a = R() * 6.283, r0 = ring * (0.5 + R()), p = V3(NC.x + Math.cos(a) * r0, 0, NC.z + Math.sin(a) * r0); p.y = groundCPU(p.x, p.z) + 0.003;
+      const v = V3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(puff ? 0.3 + R() * 0.5 : 0.4 + R() * 1.0); v.y = puff ? 0.04 + R() * 0.12 : 0.6 + R() * 1.1;
+      const track = [], delay = R() * 0.12;
+      for (let k = 0; k < 200; k++) {
+        track.push(p.clone());
+        if (puff) { v.multiplyScalar(1 - 2.2 * DT); v.x += WIND_DIR.x * 0.06 * DT; v.z += WIND_DIR.z * 0.06 * DT; v.y += 0.02 * DT; }
+        else { v.multiplyScalar(1 - 1.2 * DT); v.y -= 9.8 * DT; }
+        p.addScaledVector(v, DT); const gy = groundCPU(p.x, p.z) + 0.002; if (p.y < gy) { p.y = gy; v.set(0, 0, 0); }
+      }
+      list.push({ sp, track, t0: t0 + delay, puff, size: puff ? 0.03 + R() * 0.045 : 0.0015 + R() * 0.0025, peak: puff ? 0.14 + R() * 0.18 : 0.9 });
+    }
+  };
+  emit(T_GRAB - 0.25, 10, 0.1, true); emit(T_GRAB - 0.1, 26, 0.07, true); emit(T_GRAB - 0.04, 160, 0.05, false);
+  emit(50.4, 10, 0.12, true); emit(50.7, 6, 0.16, true);
+  return { update(t) {
+    for (const d of list) {
+      const tau = t - d.t0, life = d.puff ? 3.2 : 0.9;
+      if (tau < 0 || tau > life) { d.sp.visible = false; continue; }
+      d.sp.visible = true; d.sp.position.copy(d.track[Math.min(d.track.length - 1, Math.round(tau * 60))]);
+      d.sp.scale.setScalar(d.puff ? d.size * (1 + tau * 1.8) : d.size);
+      d.sp.material.opacity = d.peak * smooth(0, d.puff ? 0.15 : 0.02, tau) * (1 - smooth(d.puff ? 0.6 : 0.5, life, tau));
+    }
+  } };
+})();
+
+// ============================================================================ post (from Erosion: a lens with real depth of field, a touch of grain)
+let rtOpq, rtCopy, rtCoc, rtBlur, buf;
+const fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), fsGeo = new THREE.PlaneGeometry(2, 2);
+function fsPass(frag, uniforms) {
+  const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: frag, depthTest: false, depthWrite: false });
+  const s = new THREE.Scene(); s.add(new THREE.Mesh(fsGeo, mat));
+  return { mat, u: mat.uniforms, render(target) { renderer.setRenderTarget(target); renderer.render(s, fsCam); } };
+}
+function makeRTs() {
+  buf = renderer.getDrawingBufferSize(new THREE.Vector2());
+  [rtOpq, rtCopy, rtCoc, rtBlur].forEach((r) => r && r.dispose());
+  rtOpq = new THREE.WebGLRenderTarget(buf.x, buf.y, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(buf.x, buf.y) });
+  rtCopy = new THREE.WebGLRenderTarget(buf.x, buf.y, { type: THREE.FloatType, depthBuffer: false });
+  rtCoc = new THREE.WebGLRenderTarget(buf.x, buf.y, { type: THREE.HalfFloatType, depthBuffer: false });
+  rtBlur = new THREE.WebGLRenderTarget(Math.ceil(buf.x / 2), Math.ceil(buf.y / 2), { type: THREE.HalfFloatType, depthBuffer: false });
+}
+makeRTs();
+const cocPass = fsPass(/* glsl */`
+  uniform sampler2D tC, tD; uniform float uNear, uFar, uFocus, uAp, uH, uMax; varying vec2 vUv;
+  void main() {
+    float z = texture2D(tD, vUv).r * 2. - 1.; float d = 2. * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
+    float coc = uAp * (d - uFocus) / d * uH;
+    coc = coc < 0. ? coc * 0.6 : coc;
+    gl_FragColor = vec4(texture2D(tC, vUv).rgb, clamp(coc, -uMax, uMax));
+  }`, { tC: { value: null }, tD: { value: null }, uNear: { value: camera.near }, uFar: { value: camera.far }, uFocus: { value: 0.3 }, uAp: { value: 0.01 }, uH: { value: 1000 }, uMax: { value: 16 } });
+const gatherPass = fsPass(/* glsl */`
+  uniform sampler2D tC; uniform vec2 uTexel; uniform float uMax; varying vec2 vUv;
+  void main() {
+    vec4 c = texture2D(tC, vUv); float cs = abs(c.a); vec3 col = c.rgb / (1. + max(max(c.r, c.g), c.b) * 0.25); float tot = 1., rad = 1.2;
+    for (int i = 0; i < 160; i++) {
+      if (rad >= uMax) break;
+      float ang = float(i) * 2.39996323;
+      vec4 s = texture2D(tC, vUv + vec2(cos(ang), sin(ang)) * uTexel * rad);
+      s.rgb /= 1. + max(max(s.r, s.g), s.b) * 0.25;
+      float ss = abs(s.a); if (s.a > c.a) ss = clamp(ss, 0., cs * 2.);
+      col += mix(col / tot, s.rgb, smoothstep(rad - 0.8, rad + 0.8, ss)); tot += 1.; rad += 1.5 / rad;
+    }
+    col /= tot; col /= max(1. - max(max(col.r, col.g), col.b) * 0.25, 0.05);
+    gl_FragColor = vec4(col, cs);
+  }`, { tC: { value: null }, uTexel: { value: new THREE.Vector2() }, uMax: { value: 16 } });
+const finalPass = fsPass(/* glsl */`
+  uniform sampler2D tC, tB; uniform float uTime, uAspect, uSat, uContrast; uniform vec2 uRes; uniform vec3 uGain; varying vec2 vUv;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main() {
+    vec4 c = texture2D(tC, vUv); vec3 b = texture2D(tB, vUv).rgb;
+    vec2 px = 1. / uRes;
+    vec3 nb = (texture2D(tC, vUv + vec2(px.x, 0)).rgb + texture2D(tC, vUv - vec2(px.x, 0)).rgb + texture2D(tC, vUv + vec2(0, px.y)).rgb + texture2D(tC, vUv - vec2(0, px.y)).rgb) * 0.25;
+    vec3 dtl = c.rgb - nb;
+    vec3 sharp = max(c.rgb + dtl * 0.3 / (1. + 2. * abs(dtl)), 0.);
+    vec3 col = mix(sharp, b, smoothstep(1.1, 2.8, abs(c.a)));
+    vec2 dc = vUv - 0.5; float r2 = dot(dc, dc);
+    col.r = mix(col.r, texture2D(tC, vUv - dc * 0.0015).r, smoothstep(0.1, 0.3, r2) * 0.3);
+    col.b = mix(col.b, texture2D(tC, vUv + dc * 0.0015).b, smoothstep(0.1, 0.3, r2) * 0.3);
+    col += max(b - 1.2, 0.) * 0.06;
+    col *= uGain;
+    float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = max(mix(vec3(l), col, uSat), 0.);
+    col *= 1. - 0.3 * pow(length(dc * vec2(uAspect, 1.) * 1.05), 2.2);
+    gl_FragColor = vec4(col, 1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    gl_FragColor.rgb = clamp((gl_FragColor.rgb - 0.5) * uContrast + 0.5, 0., 1.);
+    gl_FragColor.rgb += (hash(vUv * uRes + fract(uTime * 7.13) * 100.) - 0.5) * 0.016;
+  }`, { tC: { value: null }, tB: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 }, uRes: { value: new THREE.Vector2() }, uSat: { value: 1 }, uContrast: { value: 1 }, uGain: { value: new THREE.Vector3(1, 1, 1) } });
+finalPass.mat.toneMapped = true;
+
+// ============================================================================ sound: mountain wind, her chirps, and the eagle (all synthesized)
+const audio = {
+  ctx: null, on: false, lastT: -1,
+  start() {
+    if (this.ctx) return;
+    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -12; comp.ratio.value = 3; comp.attack.value = 0.005; comp.release.value = 0.3; comp.connect(ctx.destination);
+    this.master = ctx.createGain(); this.master.gain.value = 0; this.master.connect(comp);
+    const sr = ctx.sampleRate, len = sr * 6, white = ctx.createBuffer(2, len, sr), pink = ctx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const w = white.getChannelData(ch), p = pink.getChannelData(ch); let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) { const x = Math.random() * 2 - 1; w[i] = x; b0 = 0.99765 * b0 + x * 0.099046; b1 = 0.963 * b1 + x * 0.2965164; b2 = 0.57 * b2 + x * 1.0526913; p[i] = (b0 + b1 + b2 + x * 0.1848) * 0.18; }
+    }
+    this.white = white;
+    const bed = (b, type, f, q, rate = 1) => {
+      const s = ctx.createBufferSource(); s.buffer = b; s.loop = true; s.playbackRate.value = rate;
+      const flt = ctx.createBiquadFilter(); flt.type = type; flt.frequency.value = f; flt.Q.value = q;
+      const g = ctx.createGain(); g.gain.value = 0; s.connect(flt).connect(g).connect(this.master); s.start(ctx.currentTime + Math.random());
+      return { g, flt };
+    };
+    // the wind: a deep, slow roar of air over the ridge, a hiss through the grass, and the faint note it sings on the rocks
+    this.windLow = bed(pink, 'lowpass', 320, 0.6, 0.55);
+    this.windMid = bed(pink, 'bandpass', 900, 0.7, 0.9);
+    this.rustle = bed(white, 'bandpass', 4200, 0.6, 1);
+    this.whistle = [bed(white, 'bandpass', 640, 28, 1), bed(white, 'bandpass', 1010, 32, 1.03)];
+    // her wings: a soft whirr
+    this.whirr = bed(pink, 'bandpass', 1100, 0.8, 1.4);
+    { const lfo = ctx.createOscillator(), d = ctx.createGain(), am = ctx.createGain(); lfo.frequency.value = 13; d.gain.value = 0.5; am.gain.value = 0.5; lfo.connect(d).connect(am.gain); lfo.start(); this.whirr.g.disconnect(); this.whirr.g.connect(am).connect(this.master); }
+    // the valley's echo
+    { const L = sr * 3, ir = [new Float32Array(L), new Float32Array(L)], Rn = mulberry32(3);
+      for (const c of ir) { let lp = 0; for (let i = 0; i < L; i++) { lp += ((Rn() * 2 - 1) - lp) * 0.3; c[i] = lp * Math.exp(-i / (sr * 0.7)) * (i < sr * 0.03 ? 0 : 1) * 0.6; }
+        for (const [dt, a] of [[0.42, 0.5], [0.95, 0.3], [1.6, 0.16]]) { const k = (dt * sr) | 0; for (let i = 0; i < sr * 0.08; i++) c[k + i] += (Rn() * 2 - 1) * a * Math.exp(-i / (sr * 0.02)); } }
+      this.verb = ctx.createConvolver(); const b = ctx.createBuffer(2, L, sr); ir.forEach((c, i) => b.copyToChannel(c, i)); this.verb.buffer = b;
+      const vg = ctx.createGain(); vg.gain.value = 0.5; this.verb.connect(vg).connect(this.master); }
+    // real recordings for the raptor: a hawk's scream (the sound films give eagles) and a peregrine's attack cackle
+    this.buf = {};
+    for (const [k, f] of [['scream', 'hawk-scream.mp3'], ['cack', 'falcon-cack.mp3']]) fetch('assets/audio/' + f).then((r) => r.arrayBuffer()).then((a) => ctx.decodeAudioData(a)).then((b) => { this.buf[k] = b; }).catch(() => {});
+    this.lastT = -1;
+  },
+  // play a recording: gain, a pan sweep, a pitch sweep (Doppler), a low-pass for distance, some valley echo
+  sample(name, when, o = {}) {
+    const b = this.buf[name]; if (!b) return;
+    const ctx = this.ctx, src = ctx.createBufferSource(); src.buffer = b;
+    const dur = Math.min(o.dur || b.duration, b.duration - (o.offset || 0));
+    src.playbackRate.setValueAtTime(o.rate0 || 1, when); src.playbackRate.linearRampToValueAtTime(o.rate1 || o.rate0 || 1, when + dur);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(o.lp0 || 16000, when); lp.frequency.exponentialRampToValueAtTime(o.lp1 || o.lp0 || 16000, when + dur);
+    const sh = ctx.createBiquadFilter(); sh.type = 'peaking'; sh.frequency.value = 2800; sh.Q.value = 0.8; sh.gain.value = o.bite || 0;
+    const g = ctx.createGain(); g.gain.setValueAtTime(o.gain ?? 1, when); g.gain.setValueAtTime(o.gain ?? 1, when + dur * 0.8); g.gain.linearRampToValueAtTime(0, when + dur);
+    const pn = ctx.createStereoPanner(); pn.pan.setValueAtTime(o.pan0 || 0, when); pn.pan.linearRampToValueAtTime(o.pan1 ?? o.pan0 ?? 0, when + dur);
+    src.connect(lp).connect(sh).connect(g).connect(pn).connect(this.master);
+    if (o.wet) { const w = ctx.createGain(); w.gain.value = o.wet; pn.connect(w).connect(this.verb); }
+    src.start(when, o.offset || 0, dur + 0.05);
+  },
+  flap(when, gain, pan, big = 1) {
+    const ctx = this.ctx, p = ctx.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); p.connect(this.master);
+    const layer = (type, f, q, a, att, dec, off) => {
+      const s = ctx.createBufferSource(); s.buffer = this.white;
+      const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, when + off); g.gain.exponentialRampToValueAtTime(a, when + off + att); g.gain.exponentialRampToValueAtTime(0.0001, when + off + att + dec);
+      s.connect(fl).connect(g).connect(p); s.start(when + off, Math.random() * 4); s.stop(when + off + att + dec + 0.05);
+    };
+    layer('lowpass', 180 * big, 0.6, gain * 1.1, 0.035, 0.22, 0);          // the push of air
+    layer('bandpass', 520, 0.8, gain * 0.45, 0.03, 0.16, 0.005);           // the wing's body
+    layer('highpass', 3200, 0.5, gain * 0.22, 0.012, 0.09, 0.0);           // feather rustle at the start of the stroke
+    layer('highpass', 2600, 0.5, gain * 0.12, 0.02, 0.12, 0.13);           // and as the feathers reopen
+  },
+  dread(when, dur, gain) {   // a low swell of air and pressure under the dive
+    const ctx = this.ctx, s = ctx.createBufferSource(); s.buffer = this.white; s.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1.5; lp.frequency.setValueAtTime(60, when); lp.frequency.exponentialRampToValueAtTime(320, when + dur);
+    const o = ctx.createOscillator(); o.frequency.setValueAtTime(38, when); o.frequency.exponentialRampToValueAtTime(55, when + dur);
+    const og = ctx.createGain(); og.gain.value = 0.35;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(gain, when + dur * 0.95); g.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.25);
+    s.connect(lp).connect(g); o.connect(og).connect(g); g.connect(this.master);
+    s.start(when, Math.random() * 3); o.start(when); s.stop(when + dur + 0.3); o.stop(when + dur + 0.3);
+  },
+  toggle() {
+    this.start();
+    this.on = !this.on;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+    this.master.gain.setTargetAtTime(this.on ? 1 : 0, this.ctx.currentTime, 0.3);
+    soundBtn.textContent = this.on ? '♪ sound on' : '♪ sound off';
+  },
+  out(pan, gain, wet) {
+    const ctx = this.ctx, g = ctx.createGain(); g.gain.value = gain;
+    const p = ctx.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); g.connect(p).connect(this.master);
+    if (wet) { const w = ctx.createGain(); w.gain.value = wet; p.connect(w).connect(this.verb); }
+    return g;
+  },
+  phrase(notes, when, pan, gain, wet = 0.15) {
+    const ctx = this.ctx, dest = this.out(pan, gain, wet);
+    for (const n of notes) {
+      const t0 = when + n.o, t1 = t0 + n.d;
+      const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain(), g2 = ctx.createGain();
+      for (const [osc, k] of [[o, 1], [o2, 2]]) { osc.frequency.setValueAtTime(n.f0 * k, t0); osc.frequency.linearRampToValueAtTime(n.f1 * k, t0 + n.d * 0.45); osc.frequency.linearRampToValueAtTime(n.f2 * k, t1); }
+      if (n.vib) { const v = ctx.createOscillator(), vd = ctx.createGain(); v.frequency.value = n.vib; vd.gain.value = n.f1 * 0.04; v.connect(vd); vd.connect(o.frequency); v.start(t0); v.stop(t1 + 0.02); }
+      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(n.a, t0 + Math.min(0.006, n.d * 0.3)); g.gain.setValueAtTime(n.a * 0.85, t0 + n.d * 0.7); g.gain.linearRampToValueAtTime(0, t1);
+      g2.gain.value = 0.12;
+      o.connect(g); o2.connect(g2).connect(g); g.connect(dest);
+      o.start(t0); o2.start(t0); o.stop(t1 + 0.02); o2.stop(t1 + 0.02);
+    }
+  },
+  noise(when, dur, f0, f1, q, gain, pan0, pan1, type = 'bandpass', wet = 0) {
+    const ctx = this.ctx, s = ctx.createBufferSource(); s.buffer = this.white;
+    const f = ctx.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, when); f.frequency.exponentialRampToValueAtTime(f1, when + dur);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(gain, when + dur * 0.45); g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    const p = ctx.createStereoPanner(); p.pan.setValueAtTime(pan0, when); p.pan.linearRampToValueAtTime(pan1, when + dur);
+    s.connect(f).connect(g).connect(p).connect(this.master);
+    if (wet) { const w = ctx.createGain(); w.gain.value = wet; p.connect(w).connect(this.verb); }
+    s.start(when, Math.random() * 3); s.stop(when + dur + 0.05);
+  },
+  thump(when, gain) {
+    const ctx = this.ctx, o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(85, when); o.frequency.exponentialRampToValueAtTime(38, when + 0.2);
+    g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(gain, when + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, when + 0.28);
+    o.connect(g).connect(this.master); o.start(when); o.stop(when + 0.3);
+    this.noise(when, 0.25, 500, 180, 0.7, gain * 0.9, 0, 0, 'lowpass');
+  },
+  // a raptor's voice: two detuned saws through a soft clipper, roughened by a noisy flutter, shaped by two formants
+  raptor(when, dur, contour, gain, pan0, pan1, wet, bright = 9000) {
+    const ctx = this.ctx, end = when + dur;
+    const p = ctx.createStereoPanner(); p.pan.setValueAtTime(pan0, when); p.pan.linearRampToValueAtTime(pan1, end);
+    const out = ctx.createGain(); out.gain.value = gain; out.connect(p).connect(this.master);
+    if (wet) { const w = ctx.createGain(); w.gain.value = wet; p.connect(w).connect(this.verb); }
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = bright; lp.connect(out);
+    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 3100; f1.Q.value = 2.2;
+    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 6200; f2.Q.value = 3;
+    const f2g = ctx.createGain(); f2g.gain.value = 0.55; const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1100;
+    hp.connect(f1).connect(lp); hp.connect(f2).connect(f2g).connect(lp);
+    const env = ctx.createGain(); env.connect(hp);
+    env.gain.setValueAtTime(0, when); env.gain.linearRampToValueAtTime(1, when + 0.035);
+    env.gain.setValueAtTime(0.95, when + dur * 0.35); env.gain.linearRampToValueAtTime(0.7, when + dur * 0.8); env.gain.linearRampToValueAtTime(0, end);
+    const shaper = ctx.createWaveShaper(); { const c = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; c[i] = Math.tanh(x * 2.6); } shaper.curve = c; }
+    const am = ctx.createGain(); am.gain.value = 0.6; am.connect(shaper).connect(env);
+    // rasp: a flutter of the syrinx, part regular, part noise
+    const fl = ctx.createOscillator(); fl.frequency.value = 118; const fd = ctx.createGain(); fd.gain.value = 0.28; fl.connect(fd).connect(am.gain);
+    const nz = ctx.createBufferSource(); nz.buffer = this.white; nz.loop = true; const nlp = ctx.createBiquadFilter(); nlp.type = 'lowpass'; nlp.frequency.value = 260; const ng = ctx.createGain(); ng.gain.value = 0.9;
+    nz.connect(nlp).connect(ng).connect(am.gain);
+    // breath through the beak
+    const br = ctx.createBufferSource(); br.buffer = this.white; br.loop = true; const bbp = ctx.createBiquadFilter(); bbp.type = 'bandpass'; bbp.frequency.value = 4200; bbp.Q.value = 1.2; const bg = ctx.createGain(); bg.gain.value = 0.12;
+    br.connect(bbp).connect(bg).connect(env);
+    const vib = ctx.createOscillator(); vib.frequency.value = 9; const vd = ctx.createGain(); vd.gain.value = 0;
+    vd.gain.setValueAtTime(0, when); vd.gain.linearRampToValueAtTime(contour[contour.length - 1][1] * 0.025, when + dur * 0.5); vib.connect(vd);
+    const oscs = [['sawtooth', 1, 1], ['sawtooth', 1.007, 0.8], ['square', 0.5, 0.18]].map(([type, k, g]) => {
+      const o = ctx.createOscillator(); o.type = type; const og = ctx.createGain(); og.gain.value = g;
+      o.frequency.setValueAtTime(contour[0][1] * k, when);
+      for (const [ct, f] of contour.slice(1)) o.frequency.exponentialRampToValueAtTime(f * k, when + ct * dur);
+      vd.connect(o.frequency); o.connect(og).connect(am); return o;
+    });
+    for (const n of [...oscs, fl, nz, br, vib]) { n.start(when); n.stop(end + 0.05); }
+  },
+  scream(when, gain, pan0, pan1 = pan0, wet = 0.4, bright = 9000) {   // "kee-eeeeeerr"
+    this.raptor(when, 1.35, [[0, 2300], [0.06, 3350], [0.25, 3100], [0.7, 2200], [1, 1650]], gain, pan0, pan1, wet, bright);
+  },
+  kek(when, n, gain, pan0, pan1) {   // a falcon's harsh cackle, kek-kek-kek, fading as it goes
+    for (let i = 0; i < n; i++) this.raptor(when + i * 0.14, 0.09, [[0, 2900], [0.3, 3100], [1, 2300]], gain * Math.pow(0.82, i), lerp(pan0, pan1, i / n), lerp(pan0, pan1, (i + 1) / n), 0.6, 7000);
+  },
+  stoopWhistle(when, dur, gain) {   // the stoop: air tearing through stiff primaries, rising as it falls
+    const ctx = this.ctx;
+    for (const [k, g] of [[1, 1], [1.9, 0.4]]) {
+      const s = ctx.createBufferSource(); s.buffer = this.white; s.loop = true;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 7; bp.frequency.setValueAtTime(650 * k, when); bp.frequency.exponentialRampToValueAtTime(2300 * k, when + dur);
+      const e = ctx.createGain(); e.gain.setValueAtTime(0.0001, when); e.gain.exponentialRampToValueAtTime(gain * g, when + dur * 0.92); e.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.12);
+      const p = ctx.createStereoPanner(); p.pan.setValueAtTime(-0.7, when); p.pan.linearRampToValueAtTime(0.1, when + dur);
+      s.connect(bp).connect(e).connect(p).connect(this.master); s.start(when, Math.random() * 2); s.stop(when + dur + 0.2);
+    }
+  },
+  update(t, playing, robinSt) {
+    if (!this.ctx || !this.on) return;
+    const ctx = this.ctx, now = ctx.currentTime, k = 0.25;
+    const w = windAt(t) + gustAt(t) * 0.5, lapse = lapseAt(t);
+    this.windLow.g.gain.setTargetAtTime(0.5 + w * 0.7, now, k);
+    this.windLow.flt.frequency.setTargetAtTime(220 + w * 260, now, k);
+    this.windMid.g.gain.setTargetAtTime(0.03 + w * 0.12 + lapse * 0.06, now, k);
+    this.rustle.g.gain.setTargetAtTime(0.004 + Math.pow(w, 2) * 0.03, now, k);
+    this.whistle.forEach((s, i) => { s.g.gain.setTargetAtTime(Math.pow(smooth(0.45, 0.85, w), 2) * 0.05, now, 0.6); s.flt.frequency.setTargetAtTime([640, 1010][i] * (0.9 + 0.2 * w), now, 0.8); });
+    const air = robinSt && !robinSt.matrix ? (robinSt.air || 0) * (robinSt.spread || 0) + (robinSt.spread || 0) * 0.2 : robinSt && robinSt.matrix ? 1 : 0;
+    this.whirr.g.gain.setTargetAtTime(air * 0.06, now, 0.05);
+    if (!playing) { this.lastT = t; return; }
+    if (this.lastT < 0 || t < this.lastT || t - this.lastT > 0.5) { this.lastT = t; return; }
+    const from = this.lastT, to = t; this.lastT = t;
+    const at = (et) => now + Math.max(0, et - to) + 0.02;
+    for (const e of EVENTS) if (e.t > from && e.t <= to) {
+      const pan = robinSt && robinSt.p ? clamp(robinSt.p.x * 3, -0.7, 0.7) : 0;
+      this.phrase(e.notes, at(e.t), pan, e.gain, e.gain < 0.15 ? 0.4 : 0.12);
+    }
+    // other birds far off across the slope — silent while the eagle is about
+    for (const f of FAR) if (f.t > from && f.t <= to) this.phrase(f.notes, at(f.t), f.pan, f.gain, 0.9);
+    const once = (name, et, fn) => { if (et > from && et <= to) fn(at(et)); };
+    // the eagle makes no call: only its wings, heard as they pass, brake, strike and labour away with her
+    for (const bt of eagle.beatTimes) once('beat', bt.t, (w) => { const near = bt.fo ? 0.35 : bt.t < 50.2 ? 1.0 : clamp(1.1 - (bt.t - 50.2) * 0.55, 0.15, 1); this.flap(w, (bt.fo || bt.t > T_GRAB ? 0.7 : 1.5) * bt.a * near, bt.fo ? -0.5 + (bt.t - 48.3) * 1.1 : bt.t < 50.2 ? -0.2 : 0.3 + (bt.t - 50.2) * 0.5, bt.fo ? 0.8 : 1.1); });
+    once('scream', 49.22, (w) => this.sample('scream', w, { gain: 1.35, bite: 6, pan0: -0.8, pan1: 0.15, rate0: 1.06, rate1: 0.94, wet: 0.2 }));   // the hawk's scream as it drops on her
+    once('rush', 49.45, (w) => this.noise(w, 0.55, 250, 900, 0.7, 0.35, -0.7, 0.0, 'bandpass'));   // air over its body in the stoop
+    once('hit', T_GRAB - 0.01, (w) => { this.noise(w, 0.12, 900, 300, 0.7, 0.5, 0, 0, 'lowpass'); this.noise(w, 0.9, 5000, 1800, 0.4, 0.22, -0.2, 0.3, 'bandpass'); });   // a soft impact, then grit and dust
+  },
+};
+const FAR = (() => {   // a few distant songbirds, until the eagle comes; they come back, cautiously, at the very end
+  const R = mulberry32(71), out = [];
+  for (let t = 1.2; t < DUR; t += 2.2 + R() * 4.5) {
+    if (t > 48.4 && t < 56.5) continue;
+    const kind = R();
+    const notes = kind < 0.5 ? robinPhrase(R, 3 + (R() * 3 | 0)) : [{ o: 0, d: 0.22, f0: 3200, f1: 3600, f2: 2400, a: 0.8 }, { o: 0.3, d: 0.3, f0: 2600, f1: 3300, f2: 2200, a: 0.7 }];
+    out.push({ t, notes, gain: 0.025 + R() * 0.025, pan: (R() - 0.5) * 1.6 });
+  }
+  return out;
+})();
+const soundBtn = document.getElementById('sound');
+soundBtn.addEventListener('click', (e) => { e.stopPropagation(); audio.toggle(); });
+addEventListener('keydown', (e) => { if (e.key === 'm' || e.key === 'M') audio.toggle(); });
+
+// ============================================================================ one moment of the story
+let storyT = 0;
+const holdM = new THREE.Matrix4(), tmpM = new THREE.Matrix4(), pA = V3(), qA = new THREE.Quaternion(), sA = V3(), pB = V3(), qB = new THREE.Quaternion(), sB = V3();
+// after she lets go: a free fall from her beak to where it lands, a small bounce, rolling flat; her pecks jiggle it
+function releaseFrame(c, pl, t) {
+  if (!c.rel) {
+    c.relP = V3(); c.relQ = new THREE.Quaternion(); c.finP = V3(); c.finQ = new THREE.Quaternion();
+    beakWorld(robinAt(pl.tR - 1e-4)).decompose(c.relP, c.relQ, V3()); c.grip.decompose(c.finP, c.finQ, V3()); c.rel = true;
+  }
+  const tau = t - pl.tR, h = Math.max(0.001, c.relP.y - c.finP.y), tf = Math.sqrt(2 * h / 9.8), hb = Math.min(0.002, h * 0.3), tb = 2 * Math.sqrt(2 * hb / 9.8);
+  let f = 1, yb = 0;
+  if (tau < tf) f = (tau / tf) ** 2;
+  else { const s = (tau - tf) / tb; if (s < 1) yb = hb * 4 * s * (1 - s); else if (s < 1.5) { const s2 = (s - 1) / 0.5; yb = hb * 0.2 * 4 * s2 * (1 - s2); } }
+  const p = V3().lerpVectors(c.relP, c.finP, f); p.y += yb;
+  const q = c.relQ.clone().slerp(c.finQ, smooth(0, tf + tb * 1.2, tau));
+  let j = 0; for (const tp of pl.pecks) { const d = t - tp; if (d > 0) j += Math.exp(-d * 16) * Math.sin(d * 50) * 0.07; }
+  q.premultiply(new THREE.Quaternion().setFromAxisAngle(UPV, j)); p.y -= Math.abs(j) * 0.006;
+  return new THREE.Matrix4().compose(p, q, V3(1, 1, 1));
+}
+let lastRobin = null;
+function applyStory(t) {
+  const H = hoursAt(t), lapse = lapseAt(t);
+  U.uTime.value = t; U.uWindT.value = windClock(t); U.uWind.value = windAt(t); U.uGust.value = gustAt(t);
+  U.uGustP.value.copy(NC);
+  U.uCloud.value = lapse * 0.85; U.uCloudT.value = windClock(t) * 0.25;
+  U.uNestAmt.value = smooth(0, 0.5, progressAt(t)) * 0.8 + (t > 8 ? 0.2 : 0);
+  // sun
+  const d = sunDirAt(H); U.uSunDir.value.copy(d);
+  sun.position.copy(sun.target.position).addScaledVector(d, 2.2);
+  sun.color.copy(SUN_MORNING).lerp(SUN_DAY, smooth(7.6, 10.5, H)).lerp(SUN_LATE, smooth(14, 17, H));
+  sun.intensity = lerp(3.6, 5.2, smooth(7.5, 11, H)) * lerp(1, 0.93, smooth(14, 17, H));
+  scene.environmentIntensity = 0.55 + 0.15 * smooth(7.5, 11, H);
+  // moss in the lining
+  for (const m of nestPieces.moss) m.visible = t >= m.userData.tA;
+  // the robin
+  let st = robinAt(t);
+  const birdCenter = (st && st.p ? st.p.clone() : CUP.clone()).add(V3(0, 0.024, 0));
+  eagle.update(t);
+  if (t >= T_GRAB && t < eagle.T1) {
+    const u = t - T_GRAB;
+    st = { matrix: eagle.holdMatrix(holdM), air: 1, spread: 0, flap: Math.sin(u * 95) * 0.8, lean: 0.4, head: { yaw: 0.6 * Math.sin(u * 13), pitch: -0.4, tilt: 0.5 }, beak: beakAt(t), fan: 1, fluff: 1.3, legs: 1 };
+  } else if (t >= eagle.T1) st = null;
+  robin.pose(st, t);
+  lastRobin = st;
+  // the four things she carries in: rigid in her beak until she lets go, then they drop, roll flat and settle
+  carried.forEach((c, i) => {
+    const pl = PLACES[i];
+    if (t < tripStart[i]) { c.m.visible = false; return; }
+    c.m.visible = true; c.m.matrixWorldNeedsUpdate = true;
+    c.Kinv = c.Kinv || c.gripInv.clone().multiply(c.final);
+    const F = t < pl.tR ? (st && !st.matrix && st.carry === i ? beakWorld(st, tmpM) : c.grip) : releaseFrame(c, pl, t);
+    c.m.matrix.multiplyMatrices(F, c.Kinv);
+  });
+  drift.update(t); dust.update(t);
+  // the lens: settings follow the light; a jolt as the eagle goes over
+  const shake = bump(50.0, 50.1, 50.5, 50.9, t) * 0.003;
+  camera.position.copy(CAM_POS).add(V3(Math.sin(t * 61) * shake, Math.sin(t * 47 + 1) * shake, 0));
+  camera.lookAt(CAM_TGT.clone().add(V3(Math.sin(t * 53 + 2) * shake, Math.sin(t * 59) * shake, 0)));
+  if (Q.has('follow') && robin.root.visible) {   // debugging: ?follow=dist,angle frames her head from the side
+    const [fd, fa] = (Q.get('follow') || '0.12,1.57').split(',').map(Number), tip = V3().setFromMatrixPosition(robin.beakTip.matrixWorld);
+    const yaw = Math.atan2(robin.beakTip.matrixWorld.elements[8], robin.beakTip.matrixWorld.elements[10]) + fa;
+    camera.position.copy(tip).add(V3(Math.sin(yaw) * fd, fd * 0.25, Math.cos(yaw) * fd)); camera.lookAt(tip.clone().add(V3(0, -0.01, 0)));
+  }
+  renderer.toneMappingExposure = lerp(0.95, 0.9, smooth(9, 12, H)) * (1 + 0.08 * lapse);
+  const fu = finalPass.u;
+  fu.uSat.value = lerp(0.98, 1.02, smooth(10, 16, H));
+  fu.uContrast.value = 1.04;
+  fu.uGain.value.set(1, 1, 1).lerp(V3(1.05, 1.0, 0.93), 1 - smooth(7.6, 10, H)).lerp(V3(1.06, 1.0, 0.9), smooth(14.5, 17, H));
+}
+function renderFrame() {
+  renderer.setClearColor(0x000000, 1);
+  renderer.setRenderTarget(rtOpq); renderer.render(scene, camera);
+  const focus = camera.position.distanceTo(V3(NC.x, GY0 + 0.025, NC.z));
+  const cu = cocPass.u; cu.tC.value = rtOpq.texture; cu.tD.value = rtOpq.depthTexture; cu.uFocus.value = focus; cu.uH.value = buf.y;
+  cu.uAp.value = +(Q.get('ap') || 0.012) * (33 / camera.fov); cu.uMax.value = buf.y * 0.016;
+  cocPass.render(rtCoc);
+  gatherPass.u.tC.value = rtCoc.texture; gatherPass.u.uTexel.value.set(1 / buf.x, 1 / buf.y); gatherPass.u.uMax.value = buf.y * 0.016;
+  gatherPass.render(rtBlur);
+  const fu = finalPass.u; fu.tC.value = rtCoc.texture; fu.tB.value = rtBlur.texture; fu.uTime.value = storyT; fu.uAspect.value = buf.x / buf.y; fu.uRes.value.copy(buf);
+  finalPass.render(null);
+}
+
+// ============================================================================ HUD + loop
+const playBtn = document.getElementById('play'), dayEl = document.getElementById('day'), capEl = document.getElementById('caption');
+const fillEl = document.getElementById('fill'), knobEl = document.getElementById('knob'), fadeEl = document.getElementById('fade');
+let playing = !SHOT && !Q.has('pause'), lastCap = '', hold = 0, looping = false;
+storyT = Q.has('t') ? +Q.get('t') : Q.has('p') ? +Q.get('p') * DUR : 0;
+function setPlaying(v) { playing = v; playBtn.textContent = v ? '❚❚' : '▶'; playBtn.setAttribute('aria-label', v ? 'Pause' : 'Play'); }
+setPlaying(playing);
+playBtn.addEventListener('click', () => { if (storyT >= DUR) storyT = 0; setPlaying(!playing); });
+function seekTo(t) { storyT = clamp(t, 0, DUR); audio.lastT = -1; }
+{
+  const bar = document.getElementById('bar'); let drag = false;
+  const seek = (e) => { const r = bar.getBoundingClientRect(); seekTo((e.clientX - r.left) / r.width * DUR); };
+  bar.addEventListener('pointerdown', (e) => { drag = true; bar.setPointerCapture(e.pointerId); seek(e); });
+  bar.addEventListener('pointermove', (e) => drag && seek(e));
+  bar.addEventListener('pointerup', () => { drag = false; });
+}
+addEventListener('keydown', (e) => {
+  if (e.code === 'Space') { e.preventDefault(); if (storyT >= DUR) storyT = 0; setPlaying(!playing); }
+  else if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('clean');
+  else if (e.key === 'ArrowRight') seekTo(storyT + 4);
+  else if (e.key === 'ArrowLeft') seekTo(storyT - 4);
+});
+canvas.addEventListener('pointerdown', () => { if (!audio.ctx) audio.toggle(); });
+function onResize() { frameCam(); renderer.setSize(innerWidth, innerHeight, false); makeRTs(); }
+addEventListener('resize', onResize);
+const clockText = (t) => { const H = hoursAt(t), h = Math.floor(H), m = Math.floor((H - h) * 60); return `${h > 12 ? h - 12 : h}:${String(m).padStart(2, '0')} ${h >= 12 ? 'pm' : 'am'}`; };
+const captionAt = (t) => { let cap = CAPTIONS[0][1]; for (const [tt, c] of CAPTIONS) if (t >= tt) cap = c; return cap; };
+function hud() {
+  dayEl.textContent = clockText(storyT);
+  fillEl.style.width = (storyT / DUR * 100) + '%'; knobEl.style.left = (storyT / DUR * 100) + '%';
+  const cap = captionAt(storyT);
+  if (cap !== lastCap) { lastCap = cap; capEl.style.opacity = 0; setTimeout(() => { capEl.textContent = cap; capEl.style.opacity = 1; }, 300); }
+}
+
+say('waiting for the robin…');
+// render each kind of moment once while the loader is up, so no shader compiles mid-story (that was the stall
+// right before the strike: the eagle, its shadow pass, the dust and the loose feathers all compiled on first sight)
+for (const wt of [4.0, 7.3, 13, 31, 48.7, 49.9, T_GRAB + 0.1, 50.5, 52]) { applyStory(wt); renderFrame(); }
+renderer.setRenderTarget(null);
+applyStory(storyT);
+const clock = new THREE.Clock();
+let frameAvg = 16, dprT = 0;
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (playing && !looping) {
+    storyT = Math.min(DUR, storyT + dt);
+    if (storyT >= DUR && (hold += dt) > 3) {
+      looping = true; fadeEl.style.opacity = 1;
+      setTimeout(() => { storyT = 0; hold = 0; audio.lastT = -1; fadeEl.style.opacity = 0; looping = false; }, 1300);
+    }
+  }
+  applyStory(storyT);
+  try { audio.update(storyT, playing && !looping, lastRobin); } catch (e) { console.error(e); }   // sound must never stop the picture
+  hud();
+  renderFrame();
+  frameAvg = frameAvg * 0.95 + dt * 1000 * 0.05; dprT += dt;
+  if (!SHOT && dprT > 2.5) {
+    dprT = 0;
+    const nd = frameAvg > 38 ? Math.max(MIN_DPR, dpr - 0.15) : frameAvg < 18 ? Math.min(MAX_DPR, dpr + 0.1) : dpr;
+    if (Math.abs(nd - dpr) > 0.01) { dpr = nd; renderer.setPixelRatio(dpr); onResize(); }
+  }
+  window.__t = storyT;
+}
+if (!CAPTURE) renderer.setAnimationLoop(frame);
+else {
+  // ?capture: deterministic film, window.__frame(i) renders frame i at 30 fps
+  const capDay = document.getElementById('capDay'), capStage = document.getElementById('capStage');
+  window.__frame = (i) => {
+    storyT = i / 30; applyStory(storyT); renderFrame();
+    capDay.textContent = clockText(storyT); capStage.textContent = captionAt(storyT);
+    return storyT;
+  };
+}
+requestAnimationFrame(() => requestAnimationFrame(() => loadingEl.classList.add('done')));
+window.__ready = true;
+window.__seek = seekTo; window.__story = { DUR, robinAt, SEGS, EVENTS, T_GRAB };
+window.__dbg = { U, scene, camera, renderer, robin, eagle, applyStory, renderFrame, setT: (t) => { storyT = t; applyStory(t); renderFrame(); } };
+</script>
+</body>
+</html>
