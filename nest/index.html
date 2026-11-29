@@ -1041,7 +1041,8 @@ function flyAway(side, dur) {
   const ex = f0.clone().multiplyScalar(-0.2).addScaledVector(sd0, 0.8), yEx = Math.atan2(ex.x, ex.z);
   // birds turn to face their way out on the ground, then go: one pivot hop, a beat, and launch
   const d = wrapA(yEx - B.yaw), dg = clamp(d, -1.1, 1.1);
-  if (Math.abs(dg) > 0.12) { turnTo(B.yaw + dg); pause(0.25 + MR() * 0.15, { landed: 1 }); }
+  // a single pivot hop, the knees soak it up once, and straight down into the launch crouch (no bouncing in between)
+  if (Math.abs(dg) > 0.12) { hop1(B.p, B.yaw + dg, 0.005, 0.15); pause(0.32, { soft: 1 }); }
   const a = wrapA(yEx - B.yaw), p = B.p, pts = [], q = p.clone();
   for (const [k, step, h] of [[0, 0.06, 0.06], [0.25, 0.16, 0.17], [0.65, 0.38, 0.42], [1, 0.7, 0.85]]) {
     q.addScaledVector(V3(Math.sin(B.yaw + a * k), 0, Math.cos(B.yaw + a * k)), step); pts.push(V3(q.x, p.y + h, q.z));
@@ -1240,7 +1241,8 @@ function robinRaw(t) {
     const nxt = SEGS.find((q) => Math.abs(q.a - seg.b) < 1e-6 && q.trip === seg.trip), hopNext = nxt && (nxt.kind === 'hop' || nxt.kind === 'touch' || nxt.kind === 'crouch') ? 1 : 0;
     const left = seg.b - t, crouch = smooth(0.07, 0.0, left) * 0.06 * hopNext;
     // landing: knees absorb and spring back; just before the next hop, they bend again to push
-    const knee = (seg.landed ? 0.7 * Math.exp(-tt * 8) * Math.cos(tt * 14) : 0) + 0.9 * smooth(0.12, 0.0, left) * hopNext;
+    // soft: after the pivot hop she stays low and sinks steadily into the launch crouch, one continuous bend
+    const knee = seg.soft ? lerp(0.4, 0.9, smooth(0, 1, u)) : (seg.landed ? 0.7 * Math.exp(-tt * 8) * Math.cos(tt * 14) : 0) + 0.9 * smooth(0.12, 0.0, left) * hopNext;
     const bob = seg.landed ? 0.16 * Math.exp(-tt * 9) * Math.sin(tt * 15 + 0.3) : 0;
     const flick = seg.landed ? 0.3 * bump(0.03, 0.12, 0.2, 0.55, tt) : 0;
     let look = seg.look ? st.head : { yaw: st.head.yaw * 0.4, pitch: 0, tilt: st.head.tilt * 0.3 };
@@ -1490,18 +1492,23 @@ const drift = (() => {
 const dust = (() => {
   // three kinds: low clouds shoved out along the ground by the downwash, which swirl, sink and thin out; a fine haze of
   // motes that floats down through the sunlight and settles; grains of grit flung out and falling straight back
-  const puffTex = cv(128, 128, (x, w, h) => { const R = mulberry32(5); for (let i = 0; i < 18; i++) { const cx = 64 + (R() - 0.5) * 56, cy = 64 + (R() - 0.5) * 40, r = 10 + R() * 26; const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, `rgba(255,255,255,${0.12 + R() * 0.12})`); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); } });
+  const puffTexs = [5, 17, 29].map((seed) => cv(128, 128, (x, w, h) => { const R = mulberry32(seed); for (let i = 0; i < 18; i++) { const cx = 64 + (R() - 0.5) * 56, cy = 64 + (R() - 0.5) * 40, r = 10 + R() * 26; const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); g.addColorStop(0, `rgba(255,255,255,${0.12 + R() * 0.12})`); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); } }));
   const dotTex = cv(16, 16, (x) => { const g = x.createRadialGradient(8, 8, 0, 8, 8, 7); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 16, 16); });
   const R = mulberry32(606), list = [], DT = 1 / 60, soil = new THREE.Color(0.5, 0.43, 0.34), grit = new THREE.Color(0.2, 0.16, 0.12), mote = new THREE.Color(0.75, 0.66, 0.52);
   const gnd = (p) => groundCPU(p.x, p.z) + 0.002;
+  // the downwash throws dust out to both sides, but never evenly: a heavy lobe one way, a thinner one the other,
+  // and inside each a few clumpy jets where the air found a gap; every puff grows, rolls and fades at its own pace
+  const JETS = [[0.25, 1.0, 1.0], [-0.35, 0.8, 0.85], [0.75, 0.55, 0.6], [Math.PI + 0.15, 0.7, 0.75], [Math.PI - 0.5, 0.45, 0.5], [Math.PI + 0.8, 0.3, 0.4], [1.9, 0.15, 0.35], [-1.6, 0.12, 0.3]];
+  const jetW = JETS.reduce((a, j) => a + j[1], 0);
+  const pickA = () => { let r = R() * jetW, j = JETS[0]; for (const q of JETS) { r -= q[1]; if (r <= 0) { j = q; break; } } const gs = (R() + R() + R() - 1.5) * 0.45; return [j[0] + gs, j[2]]; };
   const emit = (t0, count, kind) => {
     for (let i = 0; i < count; i++) {
-      const map = kind === 'cloud' ? puffTex : dotTex, col = kind === 'cloud' ? soil : kind === 'grit' ? grit : mote;
+      const map = kind === 'cloud' ? puffTexs[i % 3] : dotTex, col = kind === 'cloud' ? soil : kind === 'grit' ? grit : mote;
       const mat = new THREE.SpriteMaterial({ map, color: col.clone().multiplyScalar(0.8 + 0.4 * R()), transparent: true, depthWrite: false, opacity: 0, rotation: R() * 6.28 });
       const sp = new THREE.Sprite(mat); sp.visible = false; scene.add(sp);
-      const a = R() * 6.283, r0 = (kind === 'cloud' ? 0.05 : 0.035) * (0.4 + R()), p = V3(NC.x + Math.cos(a) * r0, 0, NC.z + Math.sin(a) * r0); p.y = gnd(p) + 0.002;
-      const out = V3(Math.cos(a), 0, Math.sin(a));
-      const v = kind === 'cloud' ? out.clone().multiplyScalar(0.5 + R() * 0.7).add(V3(0, 0.06 + R() * 0.1, 0))
+      const [a, jv] = kind === 'grit' ? [R() * 6.283, 1] : pickA(), r0 = (kind === 'cloud' ? 0.05 : 0.035) * (0.3 + R() * 1.1), p = V3(NC.x + 0.012 + Math.cos(a) * r0, 0, NC.z - 0.008 + Math.sin(a) * r0 * 0.8); p.y = gnd(p) + 0.002;
+      const out = V3(Math.cos(a), 0, Math.sin(a) * 0.75);
+      const v = kind === 'cloud' ? out.clone().multiplyScalar((0.25 + R() * 0.9) * jv).add(V3(0, 0.03 + R() * R() * 0.22, 0))
         : kind === 'grit' ? out.clone().multiplyScalar(0.3 + R() * 0.8).add(V3(0, 0.6 + R() * 1.0, 0))
         : out.clone().multiplyScalar(0.2 + R() * 0.5).add(V3(0, 0.4 + R() * 0.9, 0));
       const track = [], delay = R() * 0.15, fall = 0.03 + R() * 0.05, ph = R() * 6.28;
@@ -1520,19 +1527,19 @@ const dust = (() => {
         p.addScaledVector(v, DT);
         if (p.y < gnd(p)) { p.y = gnd(p); v.set(0, 0, 0); if (landed < 0) landed = t; }
       }
-      list.push({ sp, track, t0: t0 + delay, kind, landed, size: kind === 'cloud' ? 0.03 + R() * 0.04 : kind === 'grit' ? 0.002 + R() * 0.003 : 0.0014 + R() * 0.0016, peak: kind === 'cloud' ? 0.3 + R() * 0.25 : kind === 'grit' ? 1 : 0.8 + R() * 0.2 });
+      list.push({ sp, track, t0: t0 + delay, kind, landed, grow: 0.7 + R() * 1.6, asp: 0.6 + R() * 0.5, spin: (R() - 0.5) * 0.5, rot0: mat.rotation, life: 3.2 + R() * 3.2, size: kind === 'cloud' ? 0.018 + R() * R() * 0.07 : kind === 'grit' ? 0.002 + R() * 0.003 : 0.0014 + R() * 0.0016, peak: kind === 'cloud' ? 0.2 + R() * 0.22 : kind === 'grit' ? 1 : 0.8 + R() * 0.2 });
     }
   };
   // the braking beats and the strike throw it up; the first lift-off beats once more
-  emit(T_GRAB - 0.3, 10, 'cloud'); emit(T_GRAB - 0.1, 22, 'cloud'); emit(T_GRAB - 0.04, 120, 'grit'); emit(T_GRAB - 0.08, 220, 'mote');
-  emit(62.4, 10, 'cloud'); emit(62.4, 60, 'mote');
+  emit(T_GRAB - 0.3, 16, 'cloud'); emit(T_GRAB - 0.1, 34, 'cloud'); emit(T_GRAB - 0.04, 120, 'grit'); emit(T_GRAB - 0.08, 220, 'mote');
+  emit(62.4, 14, 'cloud'); emit(62.4, 60, 'mote');
   return { update(t) {
     for (const d of list) {
-      const tau = t - d.t0, life = d.kind === 'cloud' ? 5.0 : 5.5;
+      const tau = t - d.t0, life = d.kind === 'cloud' ? d.life : 5.5;
       if (tau < 0 || tau > life) { d.sp.visible = false; continue; }
       d.sp.visible = true; d.sp.position.copy(d.track[Math.min(d.track.length - 1, Math.round(tau * 60))]);
       let o;
-      if (d.kind === 'cloud') { d.sp.scale.set(d.size * (1 + tau * 1.4) * 1.5, d.size * (1 + tau * 0.9), 1); o = d.peak * smooth(0, 0.2, tau) * (1 - smooth(0.8, life, tau)); }
+      if (d.kind === 'cloud') { const g = 1 + d.grow * (1 - Math.exp(-tau * 1.2)) * 2.2; d.sp.scale.set(d.size * g * 1.5, d.size * g * d.asp * 1.4, 1); d.sp.material.rotation = d.rot0 + d.spin * tau; o = d.peak * smooth(0, 0.15 + d.asp * 0.2, tau) * (1 - smooth(0.6, life, tau)); }
       else { d.sp.scale.setScalar(d.size); o = d.peak * smooth(0, 0.03, tau) * (d.landed >= 0 ? 1 - smooth(d.landed, d.landed + (d.kind === 'grit' ? 0.25 : 0.6), tau) : 1); }
       d.sp.material.opacity = o;
     }
@@ -2018,15 +2025,15 @@ if (!CAPTURE) renderer.setAnimationLoop(frame);
 else {
   // ?capture: deterministic film, window.__frame(i) renders frame i at 30 fps
   const capDay = document.getElementById('capDay'), capStage = document.getElementById('capStage');
-  window.__frame = (i) => {
-    storyT = i / 30; applyStory(storyT); renderFrame();
+  window.__frame = (i, at) => {
+    storyT = at ?? i / 30; applyStory(storyT); renderFrame();
     capDay.textContent = clockText(storyT); capStage.textContent = captionAt(storyT);
     return storyT;
   };
 }
 requestAnimationFrame(() => requestAnimationFrame(() => loadingEl.classList.add('done')));
 window.__ready = true;
-window.__seek = seekTo; window.__story = { DUR, robinAt, SEGS, EVENTS, T_GRAB, PLACES, carried, applyStory };
+window.__audio = audio; window.__seek = seekTo; window.__story = { DUR, robinAt, SEGS, EVENTS, T_GRAB, PLACES, carried, applyStory };
 window.__dbg = { U, scene, camera, renderer, robin, eagle, applyStory, renderFrame, setT: (t) => { storyT = t; applyStory(t); renderFrame(); } };
 </script>
 </body>
