@@ -128,6 +128,8 @@ class Cloth {
       const am = Math.hypot(ax, ay, az) * h, vm = Math.hypot(v[i3], v[i3 + 1], v[i3 + 2]) + 0.05;
       if (am > vm) { const k = vm / am; ax *= k; ay *= k; az *= k; }
       v[i3] = (v[i3] + ax * h) * damp; v[i3 + 1] = (v[i3 + 1] + (ay - g) * h) * damp; v[i3 + 2] = (v[i3 + 2] + az * h) * damp;
+      const sp = v[i3] * v[i3] + v[i3 + 1] * v[i3 + 1] + v[i3 + 2] * v[i3 + 2];
+      if (!(sp < 144)) { const k = sp > 0 ? 12 / Math.sqrt(sp) : 0; v[i3] *= k; v[i3 + 1] *= k; v[i3 + 2] *= k; }   // (and NaN → 0)
       x[i3] += v[i3] * h; x[i3 + 1] += v[i3 + 1] * h; x[i3 + 2] += v[i3 + 2] * h;
     }
     if (this.pinFn) this.pinFn(this);
@@ -236,6 +238,8 @@ const BODY = [   // [frame, ax, ay, az, bx, by, bz, r]   frame 0 = torso, 1 = he
   [0, -0.06, 1.07, -0.01, 0.06, 1.07, -0.01, 0.115],  // waist
   [0, -0.1, 0.9, -0.01, 0.1, 0.9, -0.01, 0.15],     // hips (nothing below: the hem floats)
 ];
+// a deep cowl: a stiffened brim over the brow holds the hood forward, so it frames a void (head colliders come first)
+const BODY_HOOD = [[1, 0, 1.79, 0.02, 0, 1.74, 0.2, 0.07], [1, -0.08, 1.7, 0.1, -0.1, 1.58, 0.17, 0.05], [1, 0.08, 1.7, 0.1, 0.1, 1.58, 0.17, 0.05], [1, 0, 1.665, -0.01, 0, 1.665, -0.01, 0.112], [1, 0, 1.6, 0.06, 0, 1.6, 0.06, 0.075], ...BODY.slice(5)];
 const NB = BODY.length;   // then: upper arm L, forearm L, upper arm R, forearm R, + 2 capsules for the other ghost
 // cloth plane outline: radius from the crown by direction φ in the plane (b > 0 is the front)
 function outlineFor(L) {
@@ -250,8 +254,12 @@ function outlineFor(L) {
 }
 function slitsFor(L, R) {
   const rnd = mulberry32(L.seed * 31 + 5), out = [];
-  for (let i = 0; i < L.slits; i++) {
+  const used = [];
+  for (let i = 0, tries = 0; i < L.slits && tries < 400; tries++) {
     const phi = rnd() * Math.PI * 2, r = R(phi), len = L.slitLen * (0.35 + rnd() * 0.9) * r * 0.6;
+    // keep tears apart: no strip narrower than ~18 cm at the hem (thinner ones crumple at this cloth resolution)
+    if (used.some((q) => { const d = Math.abs(((phi - q + Math.PI * 3) % (Math.PI * 2)) - Math.PI); return d * r < 0.18; })) continue;
+    used.push(phi); i++;
     out.push({ c: Math.cos(phi), s: Math.sin(phi), r0: Math.max(0.5, r - len) });
   }
   return out;
@@ -269,7 +277,7 @@ const slitCross = (a1, b1, a2, b2, slits) => {
 // an open hood: a tapered opening where the face would be (the plane's +b is the front)
 const hoodSD = (a, b, L) => {
   if (!L.hood) return 9;
-  const b0 = 0.1, b1 = 0.44, w = 0.085 + clamp(b - b0, 0, b1 - b0) * 0.28;
+  const b0 = L.deepHood ? 0.13 : 0.1, b1 = L.deepHood ? 0.5 : 0.44, w = (L.deepHood ? 0.1 : 0.085) + clamp(b - b0, 0, b1 - b0) * 0.3;
   return Math.max(Math.abs(a) - w, Math.max(b0 - b, b - b1));
 };
 const slitDist = (a, b, slits) => {   // perpendicular distance to the nearest slit (beyond its start), else big
@@ -286,16 +294,17 @@ function lookTexData(L, Rmax, R, slits) {
   const enc = (x) => Math.round(255 * Math.pow(clamp(x, 0, 1), 1 / 2.2));
   for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
     const a = (2 * (px + 0.5) / N - 1) * Rmax, b = (2 * (py + 0.5) / N - 1) * Rmax;
-    const d = Math.hypot(a, b), phi = Math.atan2(b, a), e = R(phi) - d, sd = slitDist(a, b, slits) - L.s * 0.32 + cut, hd = hoodSD(a, b, L) - L.s * 0.6 + cut;
+    const d = Math.hypot(a, b), phi = Math.atan2(b, a), e = R(phi) - d, sd = slitDist(a, b, slits) - L.s * 0.85 + cut, hd = hoodSD(a, b, L) - L.s * 0.9 + cut;   // (wide enough to hide the sawtooth the cut leaves in the mesh)
     const k = (py * N + px) * 4;
     col[k + 3] = 255; alp[k + 3] = 255;
     const E = Math.min(e, sd, hd) - cut;
     if (E < -0.02) continue;
     const fray = fbm(a * 22 + rs, b * 22, 3) * 0.035 + vnoise(a * 90, b * 90) * 0.006;
-    let al = clamp((E + fray + 0.01) / 0.006, 0, 1);
+    // the torn edges and the rot holes as a signed distance (metres, + inside the cloth), drawn anti-aliased
     const hn = fbm(a * 4.5 + rs, b * 4.5 - rs, 4) * 0.75 + fbm(a * 15, b * 15, 2) * 0.25;
     const th = 0.5 - L.holes * (0.1 + 0.26 * smooth(1.0, 0.05, e));
-    al *= smooth(th, th - 0.015, hn);
+    const sdf = Math.min(E + fray + 0.01, (th - hn) / 5);
+    let al = 1;
     let dens = L.sheer;
     if (L.lace) {
       const band = smooth(0.0, 0.03, e - cut) * smooth(0.5, 0.42, e - cut);
@@ -313,7 +322,7 @@ function lookTexData(L, Rmax, R, slits) {
     const gm = clamp(grime * 0.75, 0, 0.85);
     r = lerp(r, L.grime[0], gm); g = lerp(g, L.grime[1], gm); bb = lerp(bb, L.grime[2], gm);
     col[k] = enc(r); col[k + 1] = enc(g); col[k + 2] = enc(bb);
-    alp[k] = alp[k + 1] = alp[k + 2] = Math.round(al * 255);
+    alp[k] = Math.round(al * 255); alp[k + 1] = Math.round(clamp(0.5 + sdf / 0.04, 0, 1) * 255); alp[k + 2] = 0;
   }
   return { N, col, alp };
 }
@@ -389,6 +398,80 @@ function rotYXZ(yaw, pitch, roll) {   // = Ry · Rx · Rz
 }
 const mat4 = (R, tx, ty, tz, out) => { out[0] = R[0]; out[1] = R[1]; out[2] = R[2]; out[3] = 0; out[4] = R[3]; out[5] = R[4]; out[6] = R[5]; out[7] = 0; out[8] = R[6]; out[9] = R[7]; out[10] = R[8]; out[11] = 0; out[12] = tx; out[13] = ty; out[14] = tz; out[15] = 1; return out; };
 
+
+// ---------------------------------------------------------------- the surface that is drawn: the simulated grid refined 2×
+// by the 4-point interpolating scheme (Dyn, Levin, Gregory) along the grid lines, tensor-product in each cell, falling
+// back to 3-point and linear stencils at the hem and at the tears (nothing interpolates across a cut). Every refined
+// vertex is a fixed weighted sum of simulated particles, so each frame is just a sparse product, plus normals.
+function buildRefine(G, link) {
+  const at = G.at, has = (i, j) => at(i, j) >= 0;
+  const lh = (i, j) => has(i, j) && has(i + 1, j) && link(i, j, i + 1, j);
+  const lv = (i, j) => has(i, j) && has(i, j + 1) && link(i, j, i, j + 1);
+  // 1D stencil at the midpoint of (0,1) given which of the outer points are usable
+  const st = (l, r) => l && r ? [-1 / 16, 9 / 16, 9 / 16, -1 / 16] : l ? [-1 / 8, 3 / 4, 3 / 8, 0] : r ? [0, 3 / 8, 3 / 4, -1 / 8] : [0, 0.5, 0.5, 0];
+  const add = (m, w, s) => { for (const [k, v] of w) m.set(k, (m.get(k) || 0) + v * s); };
+  const pt = (i, j) => new Map([[at(i, j), 1]]);
+  const hmid = (i, j) => { const w = st(lh(i - 1, j), lh(i + 1, j)), m = new Map(); [i - 1, i, i + 1, i + 2].forEach((ii, k) => { if (w[k]) add(m, pt(ii, j), w[k]); }); return m; };
+  const vmid = (i, j) => { const w = st(lv(i, j - 1), lv(i, j + 1)), m = new Map(); [j - 1, j, j + 1, j + 2].forEach((jj, k) => { if (w[k]) add(m, pt(i, jj), w[k]); }); return m; };
+  const full = (i, j) => lh(i, j) && lh(i, j + 1) && lv(i, j) && lv(i + 1, j);
+  const center = (i, j) => {
+    const m = new Map();
+    if (!full(i, j)) { const d = (i + j) & 1 ? [[i, j], [i + 1, j + 1]] : [[i + 1, j], [i, j + 1]]; for (const [a, b] of d) add(m, pt(a, b), 0.5); return m; }
+    // rows of horizontal midpoints above and below, if the strip continues there
+    const rowOK = (jj) => lh(i, jj) && lv(i, jj) && lv(i + 1, jj);
+    const w1 = st(rowOK(j - 1) && lh(i, j - 1), lh(i, j + 2) && lv(i, j + 1) && lv(i + 1, j + 1));
+    [j - 1, j, j + 1, j + 2].forEach((jj, k) => { if (w1[k]) add(m, hmid(i, jj), w1[k] * 0.5); });
+    const colOK = (ii) => lv(ii, j) && lh(ii, j) && lh(ii, j + 1);
+    const w2 = st(colOK(i - 1) && lv(i - 1, j), lv(i + 2, j) && lh(i + 1, j) && lh(i + 1, j + 1));
+    [i - 1, i, i + 1, i + 2].forEach((ii, k) => { if (w2[k]) add(m, vmid(ii, j), w2[k] * 0.5); });
+    return m;
+  };
+  const key = new Map(), recipes = [], gridOf = [];
+  const vtx = (kind, i, j) => {
+    const k = kind + i * 100000 + j; let v = key.get(k);
+    if (v === undefined) { const kk = Math.round(kind / K); v = recipes.length; key.set(k, v); recipes.push(kk === 0 ? pt(i, j) : kk === 1 ? hmid(i, j) : kk === 2 ? vmid(i, j) : center(i, j)); gridOf.push(kk === 0 ? [i, j] : kk === 1 ? [i + 0.5, j] : kk === 2 ? [i, j + 0.5] : [i + 0.5, j + 0.5]); }
+    return v;
+  };
+  const K = 1e9;   // (kinds are spaced so keys don't collide)
+  const gi = (p) => [G.UVg[2 * p], G.UVg[2 * p + 1]];
+  const mid = (a, b) => {
+    const [ia, ja] = gi(a), [ib, jb] = gi(b);
+    if (ja === jb) return vtx(1 * K, Math.min(ia, ib), ja);
+    if (ia === ib) return vtx(2 * K, ia, Math.min(ja, jb));
+    return vtx(3 * K, Math.min(ia, ib), Math.min(ja, jb));
+  };
+  const tris = [];
+  for (let t = 0; t < G.tris.length; t += 3) {
+    const a = G.tris[t], b = G.tris[t + 1], c = G.tris[t + 2];
+    const A = vtx(0, ...gi(a)), B = vtx(0, ...gi(b)), C = vtx(0, ...gi(c)), ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+    tris.push(A, ab, ca, ab, B, bc, ca, bc, C, ab, bc, ca);
+  }
+  // flatten the recipes into a sparse matrix
+  const start = new Uint32Array(recipes.length + 1); let n = 0;
+  recipes.forEach((m, i) => { start[i] = n; n += m.size; }); start[recipes.length] = n;
+  const idx = new Uint32Array(n), w = new Float32Array(n); let q = 0;
+  for (const m of recipes) for (const [k, v] of m) { idx[q] = k * 3; w[q] = v; q++; }
+  const nF = recipes.length, tri = new Uint32Array(tris);
+  return {
+    nF, tris: tri, gridOf,
+    eval(x, P, Nn) {
+      for (let f = 0; f < nF; f++) {
+        let px = 0, py = 0, pz = 0;
+        for (let e = start[f]; e < start[f + 1]; e++) { const k = idx[e], ww = w[e]; px += x[k] * ww; py += x[k + 1] * ww; pz += x[k + 2] * ww; }
+        P[3 * f] = px; P[3 * f + 1] = py; P[3 * f + 2] = pz;
+      }
+      Nn.fill(0);
+      for (let t = 0; t < tri.length; t += 3) {
+        const a = tri[t] * 3, b = tri[t + 1] * 3, c = tri[t + 2] * 3;
+        const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        Nn[a] += nx; Nn[a + 1] += ny; Nn[a + 2] += nz; Nn[b] += nx; Nn[b + 1] += ny; Nn[b + 2] += nz; Nn[c] += nx; Nn[c + 1] += ny; Nn[c + 2] += nz;
+      }
+      for (let f = 0; f < 3 * nF; f += 3) { const l = Math.hypot(Nn[f], Nn[f + 1], Nn[f + 2]) || 1; Nn[f] /= l; Nn[f + 1] /= l; Nn[f + 2] /= l; }
+    },
+  };
+}
+
 // ---------------------------------------------------------------- one ghost: its cloth, its invisible body, its walk
 class SimGhost {
   constructor(L, idx) {
@@ -412,7 +495,11 @@ class SimGhost {
     this.T = new Float32Array(16); this.H = new Float32Array(16);
     this.active = false; this.t0 = 0; this.pose = null;
     const uv = new Float32Array(cl.n * 2); for (let k = 0; k < cl.n; k++) { uv[2 * k] = this.plane[2 * k] / (2 * Rmax) + 0.5; uv[2 * k + 1] = this.plane[2 * k + 1] / (2 * Rmax) + 0.5; }
-    this.built = { n: cl.n, tris: new Uint32Array(G.tris), uv, Rmax, tex: lookTexData(L, Rmax, R, slits) };
+    // the drawn surface: refined 2×; its uv from its place on the grid
+    const RF = this.refine = buildRefine(G, link), half2 = (N - 1) / 2;
+    const fuv = new Float32Array(RF.nF * 2);
+    RF.gridOf.forEach(([i, j], f) => { fuv[2 * f] = (i - half2) * s / (2 * Rmax) + 0.5; fuv[2 * f + 1] = (j - half2) * s / (2 * Rmax) + 0.5; });
+    this.built = { n: RF.nF, tris: RF.tris.slice(), uv: fuv, Rmax, tex: lookTexData(L, Rmax, R, slits) };
   }
   frames(P) {
     const RT = rotYXZ(P.yaw, P.pitch, P.roll), Rh = rotYXZ(P.hYaw, P.hPitch, P.hRoll), RH_ = mul3(RT, Rh), piv = 1.5;
@@ -426,7 +513,7 @@ class SimGhost {
     const T = this.T, H = this.H;
     const tf = (M, x, y, z, out, o) => { out[o] = M[0] * x + M[4] * y + M[8] * z + M[12]; out[o + 1] = M[1] * x + M[5] * y + M[9] * z + M[13]; out[o + 2] = M[2] * x + M[6] * y + M[10] * z + M[14]; };
     let c = 0; const gb = [0];
-    for (const b of BODY) { if (c === 5) gb.push(5); const M = b[0] ? H : T; tf(M, b[1], b[2], b[3], cl.cap, c * 7); tf(M, b[4], b[5], b[6], cl.cap, c * 7 + 3); cl.cap[c * 7 + 6] = b[7]; c++; }
+    for (const b of (this.L.deepHood ? BODY_HOOD : BODY)) { if (c === 5) gb.push(5); const M = b[0] ? H : T; tf(M, b[1], b[2], b[3], cl.cap, c * 7); tf(M, b[4], b[5], b[6], cl.cap, c * 7 + 3); cl.cap[c * 7 + 6] = b[7]; c++; }
     for (const side of [-1, 1]) {
       const A = side < 0 ? P.armL : P.armR;
       const sx = side * 0.2, sy = 1.42, sz = -0.01;
@@ -519,19 +606,19 @@ function makeShow() {
   const state = () => {
     const bufs = [], g = ghosts.map((G) => {
       if (!G.active || !G.pose) return { active: false };
-      const x = G.cloth.x.slice(); bufs.push(x.buffer);
+      const x = new Float32Array(G.refine.nF * 3), nrm = new Float32Array(G.refine.nF * 3);
+      G.refine.eval(G.cloth.x, x, nrm); bufs.push(x.buffer, nrm.buffer);
       const P = G.pose;
-      return { active: true, x, appear: P.appear, t0: G.t0, pose: { x: P.x, y: P.y, z: P.z, yaw: P.yaw, appear: P.appear }, H: Array.from(G.H), T: Array.from(G.T) };
+      return { active: true, x, nrm, appear: P.appear, t0: G.t0, pose: { x: P.x, y: P.y, z: P.z, yaw: P.yaw, appear: P.appear }, H: Array.from(G.H), T: Array.from(G.T) };
     });
     return { type: 'state', t: simT, simMs, g, bufs };
   };
   spawnDue(-1, 0);
   return {
     built: ghosts.map((g) => g.built), transfer: ghosts.flatMap((g) => [g.built.tris.buffer, g.built.uv.buffer, g.built.tex.col.buffer, g.built.tex.alp.buffer]),
-    step(t) {   // advance to t (at most a few frames' worth at once, so a stall can't snowball)
+    step(t) {   // advance toward t, at most a few frames' worth at once (never skipping: the bodies must move continuously)
       const t0 = performance.now(); let n = 0;
       while (simT + h <= t + 1e-9 && n < SUB * 3) { one(); n++; }
-      if (t - simT > 0.25) simT = t;
       simMs = simMs * 0.9 + (performance.now() - t0) * 0.1;
       return state();
     },
@@ -591,14 +678,14 @@ const MOON_DIR = V3(0.86, -0.43, 0.27).normalize();          // the direction mo
 // ============================================================================ the looks, and the simulation worker
 // (started before anything loads: draping the four garments and painting their textures happens while assets download)
 const LOOKS = [
-  { name: 'The Bride', sub: 'ivory silk tulle · 1887', col: [0.93, 0.91, 0.86], sheer: 0.34, lace: true, areal: 0.055, s: 0.064, Rf: 1.7, Rb: 3.3, Rs: 1.9,
+  { name: 'The Bride', sub: 'ivory silk tulle · 1887', fabric: 'tulle', col: [0.93, 0.91, 0.86], sheer: 0.34, lace: true, areal: 0.055, s: 0.064, Rf: 1.7, Rb: 3.3, Rs: 1.9,
     slits: 10, slitLen: 0.25, holes: 0.35, bend: 6e-4, drag: 1.0, transl: 1.1, glow: 0.05, sheen: [1, 1, 1], arms: 'clasp', seed: 3, grime: [0.55, 0.5, 0.42] },
-  { name: 'The Widow', sub: 'mourning crepe, in tatters', col: [0.022, 0.02, 0.024], sheer: 0.86, areal: 0.09, s: 0.052, Rf: 1.7, Rb: 2.25, Rs: 1.78,
-    hood: true, slits: 40, slitLen: 0.6, holes: 0.6, bend: 2e-4, drag: 1.0, transl: 0.3, glow: 0.0, sheen: [0.3, 0.28, 0.34], arms: 'swing', seed: 11, grime: [0.25, 0.24, 0.22] },
-  { name: 'The Shroud', sub: 'burial linen', col: [0.74, 0.7, 0.61], sheer: 1, areal: 0.16, s: 0.05, Rf: 1.68, Rb: 2.05, Rs: 1.74,
-    slits: 22, slitLen: 0.4, holes: 0.75, bend: 4e-5, drag: 1.0, transl: 0.45, glow: 0.015, sheen: [0.6, 0.58, 0.52], arms: 'reach', seed: 23, grime: [0.3, 0.26, 0.2] },
-  { name: 'The Moth', sub: 'grey gauze, moth-eaten', col: [0.6, 0.62, 0.62], sheer: 0.62, areal: 0.06, s: 0.052, Rf: 1.74, Rb: 2.6, Rs: 1.9,
-    hood: true, slits: 56, slitLen: 0.75, holes: 1.0, bend: 4e-4, drag: 1.0, transl: 0.9, glow: 0.03, sheen: [0.8, 0.85, 0.85], arms: 'spread', seed: 37, grime: [0.35, 0.33, 0.3] },
+  { name: 'The Widow', sub: 'heavy black wool, in rags', fabric: 'twill', col: [0.017, 0.016, 0.018], sheer: 1, areal: 0.32, s: 0.054, Rf: 1.74, Rb: 2.6, Rs: 1.86,
+    hood: true, deepHood: true, slits: 24, slitLen: 0.75, holes: 0.45, bend: 2.5e-5, drag: 1.0, transl: 0.04, glow: 0.0, sheen: [0.2, 0.19, 0.21], arms: 'swing', seed: 11, grime: [0.2, 0.19, 0.17] },
+  { name: 'The Shroud', sub: 'burial linen', fabric: 'linen', col: [0.74, 0.7, 0.61], sheer: 1, areal: 0.16, s: 0.05, Rf: 1.68, Rb: 2.05, Rs: 1.74,
+    slits: 16, slitLen: 0.4, holes: 0.75, bend: 4e-5, drag: 1.0, transl: 0.45, glow: 0.015, sheen: [0.6, 0.58, 0.52], arms: 'reach', seed: 23, grime: [0.3, 0.26, 0.2] },
+  { name: 'The Moth', sub: 'grey silk chiffon, moth-eaten', fabric: 'chiffon', col: [0.6, 0.62, 0.62], sheer: 0.62, areal: 0.06, s: 0.052, Rf: 1.74, Rb: 2.6, Rs: 1.9,
+    hood: true, slits: 30, slitLen: 0.75, holes: 0.7, bend: 4e-4, drag: 1.0, transl: 0.9, glow: 0.03, sheen: [0.8, 0.85, 0.85], arms: 'spread', seed: 37, grime: [0.35, 0.33, 0.3] },
 ];
 // the body is invisible: capsules in body space (x right, y up, z forward), feet-less, floating
 const CROWN = 1.79;
@@ -614,6 +701,8 @@ const BODY = [   // [frame, ax, ay, az, bx, by, bz, r]   frame 0 = torso, 1 = he
   [0, -0.06, 1.07, -0.01, 0.06, 1.07, -0.01, 0.115],  // waist
   [0, -0.1, 0.9, -0.01, 0.1, 0.9, -0.01, 0.15],     // hips (nothing below: the hem floats)
 ];
+// a deep cowl: a stiffened brim over the brow holds the hood forward, so it frames a void (head colliders come first)
+const BODY_HOOD = [[1, 0, 1.79, 0.02, 0, 1.74, 0.2, 0.07], [1, -0.08, 1.7, 0.1, -0.1, 1.58, 0.17, 0.05], [1, 0.08, 1.7, 0.1, 0.1, 1.58, 0.17, 0.05], [1, 0, 1.665, -0.01, 0, 1.665, -0.01, 0.112], [1, 0, 1.6, 0.06, 0, 1.6, 0.06, 0.075], ...BODY.slice(5)];
 const NB = BODY.length;   // then: upper arm L, forearm L, upper arm R, forearm R, + 2 capsules for the other ghost
 // cloth plane outline: radius from the crown by direction φ in the plane (b > 0 is the front)
 const MOBILE0 = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -827,7 +916,7 @@ for (const z of BZ) putBox(plasterMat, LB, 0.42, 0.45, 0, HC - 0.21, z);
   }
   for (const z of [-11, -5, 1]) {
     const prof = [[1.0, 0], [0.98, 0.03], [0.92, 0.05], [0.85, 0.05], [0.8, 0.09], [0.72, 0.1], [0.6, 0.08], [0.5, 0.12], [0.38, 0.14], [0.3, 0.12], [0.22, 0.16], [0.12, 0.2], [0.05, 0.22], [0, 0.22]].map(([r, y]) => new THREE.Vector2(r, -y));
-    piece(plasterMat, new THREE.LatheGeometry(prof, 48).translate(0, HC, z));
+    piece(plasterMat, new THREE.LatheGeometry(prof, 128).translate(0, HC, z));
   }
 }
 function box(w, h, d, x, y, z, mat = plasterMat, o) { const m = addMesh(new THREE.BoxGeometry(w, h, d), mat, o); m.position.set(x, y, z); return m; }
@@ -839,12 +928,12 @@ for (const z of WIN_Z) {
   box(0.1, WIN_TOP - WIN_SILL, 0.08, x, (WIN_TOP + WIN_SILL) / 2, z0 + 0.04, woodDark); box(0.1, WIN_TOP - WIN_SILL, 0.08, x, (WIN_TOP + WIN_SILL) / 2, z1 - 0.04, woodDark);
   box(0.1, WIN_TOP + 0.95 - WIN_SILL, 0.06, x, (WIN_TOP + 0.95 + WIN_SILL) / 2, z, woodDark);
   for (const y of [WIN_SILL + 0.04, 2.45, 3.55, 4.6, WIN_TOP]) box(0.1, 0.06, WIN_W, x, y, z, woodDark);
-  const arc = addMesh(new THREE.TorusGeometry(WIN_W / 2 - 0.04, 0.04, 6, 32, Math.PI), woodDark); arc.position.set(x, WIN_TOP, z); arc.rotation.y = Math.PI / 2;
+  const arc = addMesh(new THREE.TorusGeometry(WIN_W / 2 - 0.04, 0.04, 10, 96, Math.PI), woodDark); arc.position.set(x, WIN_TOP, z); arc.rotation.y = Math.PI / 2;
   for (const a of [Math.PI / 4, Math.PI * 3 / 4]) { const b = box(0.08, WIN_W / 2, 0.05, x, WIN_TOP + Math.sin(a) * WIN_W / 4, z - Math.cos(a) * WIN_W / 4, woodDark); b.rotation.x = -(Math.PI / 2 - a); }
   box(0.7, 0.08, WIN_W + 0.2, RX0 - 0.3, WIN_SILL - 0.02, z, panelMat);     // sill
   // glass: one pane per window, a few panes knocked out
   const s = new THREE.Shape(), r = WIN_W / 2, cx = (-z1 - z0) / 2; s.moveTo(-z1, WIN_SILL); s.lineTo(-z0, WIN_SILL); s.lineTo(-z0, WIN_TOP); s.absarc(cx, WIN_TOP, r, 0, Math.PI, false); s.lineTo(-z1, WIN_SILL);
-  const pane = addMesh(new THREE.ShapeGeometry(s, 24), glassMat, { cast: false, receive: false, occluder: false }); pane.rotation.y = Math.PI / 2; pane.position.x = RX0 - 0.38;
+  const pane = addMesh(new THREE.ShapeGeometry(s, 64), glassMat, { cast: false, receive: false, occluder: false }); pane.rotation.y = Math.PI / 2; pane.position.x = RX0 - 0.38;
 }
 // the night outside: an emissive backdrop beyond the windows (sky gradient, fog glow, a tree line)
 {
@@ -946,8 +1035,8 @@ const flameMat = (m) => new THREE.MeshBasicMaterial({ map: m.map, color: new THR
   const marble = new THREE.MeshStandardMaterial({ color: 0x3a3632, roughness: 0.35 });
   for (const z of [-11, -5.5, 0.6]) for (const s of [-1, 1]) {
     const g = new THREE.Group(); g.position.set(s * 1.6, 0, z); world.add(g);
-    const ped = addMesh(new THREE.CylinderGeometry(0.16, 0.2, 1.0, 20), marble, { parent: g }); ped.position.y = 0.5;
-    const cap = addMesh(new THREE.CylinderGeometry(0.22, 0.2, 0.06, 20), marble, { parent: g }); cap.position.y = 1.03;
+    const ped = addMesh(new THREE.CylinderGeometry(0.16, 0.2, 1.0, 64), marble, { parent: g }); ped.position.y = 0.5;
+    const cap = addMesh(new THREE.CylinderGeometry(0.22, 0.2, 0.06, 64), marble, { parent: g }); cap.position.y = 1.03;
     const c = tall.clone(true); c.position.set(tall.position.x - cx, tall.position.y + 1.06 - b.min.y, tall.position.z - cz); g.add(c);   // (the node carries its own offset in the glTF)
     c.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.layers.enable(1); if (/flame/i.test(o.material.name)) { o.material = flameMat(o.material); o.castShadow = false; o.layers.disable(1); } } });
     const L = new THREE.PointLight(0xffa04a, 1.6, 0, 2); L.position.set(s * 1.6, 1.06 + th + 0.05, z); L.userData.radius = 0.1; world.add(L);
@@ -970,7 +1059,7 @@ const flameMat = (m) => new THREE.MeshBasicMaterial({ map: m.map, color: new THR
   };
   for (const o of MIRRORS) {
     const sh = new THREE.Shape(); sh.moveTo(o.uc - o.r, o.y0); sh.lineTo(o.uc + o.r, o.y0); sh.lineTo(o.uc + o.r, o.yTop); sh.absarc(o.uc, o.yTop, o.r, 0, Math.PI, false); sh.lineTo(o.uc - o.r, o.y0);
-    const g = new THREE.ShapeGeometry(sh, 32), pa = g.attributes.position, v = new THREE.Vector3();
+    const g = new THREE.ShapeGeometry(sh, 96), pa = g.attributes.position, v = new THREE.Vector3();
     for (let i = 0; i < pa.count; i++) { FR.at(pa.getX(i), pa.getY(i), 0.025, v); pa.setXYZ(i, v.x, v.y, v.z); }
     g.computeVertexNormals(); addMesh(g, mirMat);
   }
@@ -991,20 +1080,20 @@ function buildChandelier(cx, cy, cz, seed) {
   const g = new THREE.Group(); g.position.set(cx, cy, cz); world.add(g);
   const rnd = mulberry32(seed);
   // chain to the ceiling and the turned central column
-  const chain = addMesh(new THREE.CylinderGeometry(0.012, 0.012, HC - cy, 6), brass, { parent: g }); chain.position.y = (HC - cy) / 2;
+  const chain = addMesh(new THREE.CylinderGeometry(0.012, 0.012, HC - cy, 12), brass, { parent: g }); chain.position.y = (HC - cy) / 2;
   const prof = [[0, -0.55], [0.03, -0.55], [0.06, -0.48], [0.11, -0.4], [0.07, -0.3], [0.05, -0.1], [0.1, -0.02], [0.12, 0.05], [0.05, 0.12], [0.04, 0.4], [0.07, 0.48], [0.02, 0.6], [0, 0.6]].map(([r, y]) => new THREE.Vector2(r, y));
-  addMesh(new THREE.LatheGeometry(prof, 24), brass, { parent: g });
+  addMesh(new THREE.LatheGeometry(prof, 64), brass, { parent: g });
   const crystals = [], beadMs = [], o = new THREE.Object3D();
   const tiers = [[8, 0.85, -0.05], [6, 0.5, 0.32]];
   const tips = [];
   for (const [n, R, y0] of tiers) {
-    const ring = addMesh(new THREE.TorusGeometry(R, 0.016, 8, 64), brass, { parent: g }); ring.rotation.x = Math.PI / 2; ring.position.y = y0 - 0.12;
+    const ring = addMesh(new THREE.TorusGeometry(R, 0.016, 10, 128), brass, { parent: g }); ring.rotation.x = Math.PI / 2; ring.position.y = y0 - 0.12;
     for (let i = 0; i < n; i++) {
       const a = (i + (R < 0.6 ? 0.5 : 0)) / n * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
       const curve = new THREE.CubicBezierCurve3(V3(0.08 * ca, y0, 0.08 * sa), V3(R * 0.3 * ca, y0 - 0.25, R * 0.3 * sa), V3(R * 0.9 * ca, y0 - 0.25, R * 0.9 * sa), V3(R * ca, y0 + 0.05, R * sa));
-      addMesh(new THREE.TubeGeometry(curve, 16, 0.014, 6), brass, { parent: g });
-      const cup = addMesh(new THREE.CylinderGeometry(0.045, 0.025, 0.04, 12), brass, { parent: g }); cup.position.set(R * ca, y0 + 0.07, R * sa);
-      const h = 0.06 + rnd() * 0.1, cn = addMesh(new THREE.CylinderGeometry(0.014, 0.015, h, 10), wax, { parent: g }); cn.position.set(R * ca, y0 + 0.09 + h / 2, R * sa);
+      addMesh(new THREE.TubeGeometry(curve, 32, 0.014, 10), brass, { parent: g });
+      const cup = addMesh(new THREE.CylinderGeometry(0.045, 0.025, 0.04, 28), brass, { parent: g }); cup.position.set(R * ca, y0 + 0.07, R * sa);
+      const h = 0.06 + rnd() * 0.1, cn = addMesh(new THREE.CylinderGeometry(0.014, 0.015, h, 20), wax, { parent: g }); cn.position.set(R * ca, y0 + 0.09 + h / 2, R * sa);
       flameBill.push([cx + R * ca, cy + y0 + 0.1 + h + 0.028, cz + R * sa, rnd() * 100]);
       tips.push(V3(R * ca, y0 + 0.02, R * sa));
       // a pendant drop under every arm
@@ -1037,10 +1126,10 @@ for (const [z, s] of [[-11, 1], [-5, 2], [1, 3]]) buildChandelier(0, 6.2, z, s);
 // sconces on the right wall between mirrors and paintings
 for (const z of [-15.1, -10.1, -5.1, -0.1, 4.9]) {
   const g = new THREE.Group(); g.position.set(RX1 - 0.25, 3.0, z); world.add(g);
-  addMesh(new THREE.CylinderGeometry(0.06, 0.04, 0.25, 12), brass, { parent: g });
+  addMesh(new THREE.CylinderGeometry(0.06, 0.04, 0.25, 32), brass, { parent: g });
   for (const s of [-1, 1]) {
-    const arm = addMesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V3(0, 0, 0), V3(-0.18, -0.12, s * 0.15), V3(-0.22, 0.1, s * 0.22)), 10, 0.012, 6), brass, { parent: g });
-    const cn = addMesh(new THREE.CylinderGeometry(0.013, 0.014, 0.12, 8), wax, { parent: g }); cn.position.set(-0.22, 0.17, s * 0.22);
+    const arm = addMesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V3(0, 0, 0), V3(-0.18, -0.12, s * 0.15), V3(-0.22, 0.1, s * 0.22)), 24, 0.012, 10), brass, { parent: g });
+    const cn = addMesh(new THREE.CylinderGeometry(0.013, 0.014, 0.12, 20), wax, { parent: g }); cn.position.set(-0.22, 0.17, s * 0.22);
     flameBill.push([RX1 - 0.25 - 0.22, 3.0 + 0.26, z + s * 0.22, z * 7 + s]);
   }
   { const L = new THREE.PointLight(0xff9a48, 2.2, 0, 2); L.position.set(RX1 - 0.6, 3.3, z); L.userData.radius = 0.15; L.userData.bakeOnly = true; world.add(L); }
@@ -1139,7 +1228,7 @@ say('drawing the curtains…');
   }
   const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((m, i) => im.setMatrixAt(i, m));
   im.layers.enable(1); world.add(im); CURTAINS = im;
-  const rod = addMesh(new THREE.CylinderGeometry(0.025, 0.025, RZF - RZB - 1, 8), brass); rod.rotation.x = Math.PI / 2; rod.position.set(RX0 + 0.16, rodY + 0.03, (RZB + RZF) / 2);
+  const rod = addMesh(new THREE.CylinderGeometry(0.025, 0.025, RZF - RZB - 1, 16), brass); rod.rotation.x = Math.PI / 2; rod.position.set(RX0 + 0.16, rodY + 0.03, (RZB + RZF) / 2);
 }
 
 // ============================================================================ the moon's depth (static room cached; ghosts added each frame)
@@ -1331,6 +1420,48 @@ renderMoonStatic();
 
 // ============================================================================ the ghosts
 const linenNor = T_LINEN[1];
+// woven normal maps, made here: tileable, a few mm per thread, every thread a little uneven (slubs)
+const FABRICS = {
+  //        threads/tile, weave, thread width, tile (m), normal strength, and the material
+  tulle:   { cells: 20, kind: 'net', tile: 0.04, ns: 0.7, m: { roughness: 0.5, sheenRoughness: 0.35, specularIntensity: 0.5, anisotropy: 0 } },
+  chiffon: { cells: 60, kind: 'plain', tw: 0.8, slub: 0.3, tile: 0.03, ns: 0.35, m: { roughness: 0.36, sheenRoughness: 0.3, specularIntensity: 0.7, anisotropy: 0.55 } },
+  linen:   { cells: 48, kind: 'plain', tw: 0.95, slub: 0.35, tile: 0.085, ns: 1.0, m: { roughness: 0.88, sheenRoughness: 0.6, specularIntensity: 0.3, anisotropy: 0 } },
+  twill:   { cells: 40, kind: 'twill', tw: 1.0, slub: 0.4, fuzz: 1, tile: 0.06, ns: 0.75, m: { roughness: 1.0, sheenRoughness: 0.95, specularIntensity: 0.12, anisotropy: 0 } },
+};
+const weaveCache = {};
+function weaveTex(name) {
+  if (weaveCache[name]) return weaveCache[name];
+  const F = FABRICS[name], N = 480, c = N / F.cells, h = new Float32Array(N * N), rnd = mulberry32(name.length * 131 + 7);
+  const tw = F.tw || 0.9, jw = Array.from({ length: F.cells }, () => 1 + (rnd() - 0.5) * (F.slub || 0.1)), jf = Array.from({ length: F.cells }, () => 1 + (rnd() - 0.5) * (F.slub || 0.1));
+  const up = (i, j) => F.kind === 'twill' ? ((i + j) % 4) < 2 : F.kind === 'satin' ? (i * 2 + j) % 5 !== 0 : ((i + j) & 1) === 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let v;
+    if (F.kind === 'net') {   // a diamond tulle net: thin raised threads along both diagonals
+      const u = (x + y) / c, w = (x - y + N) / c, du = Math.abs(u - Math.round(u)), dw = Math.abs(w - Math.round(w));
+      v = Math.max(Math.exp(-du * du * 60), Math.exp(-dw * dw * 60)) * 0.8;
+    } else {
+      const i = Math.floor(x / c), j = Math.floor(y / c), fx = x / c - i, fy = y / c - j;
+      const prof = (t, k) => { const q = (2 * t - 1) / (tw * k); return q * q < 1 ? Math.sqrt(1 - q * q) : 0; };
+      const wu = up(i, j);
+      // the yarn rises and dips as it goes over and under
+      const hw = prof(fx, jw[i]) * jw[i] * (wu ? 0.75 + 0.25 * Math.sin(Math.PI * fy) : 0.35);
+      const hf = prof(fy, jf[j]) * jf[j] * (wu ? 0.35 : 0.75 + 0.25 * Math.sin(Math.PI * fx));
+      v = Math.max(hw, hf);
+      if (F.crepe) v += 0.25 * Math.sin((x + y * 0.7) * 1.9 + Math.sin(y * 0.37) * 2);   // twisted crepe yarn
+      if (F.fuzz) v = v * 0.55 + 0.45 * (fbm(x * 0.12, y * 0.12, 4) + 0.6 * fbm(x * 0.5, y * 0.5, 3));   // felted, fulled wool: the weave half lost in fuzz
+    }
+    h[y * N + x] = v;
+  }
+  const cv = document.createElement('canvas'); cv.width = cv.height = N; const cx = cv.getContext('2d'), im = cx.createImageData(N, N), k = F.ns * 3.0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const H = (xx, yy) => h[((yy + N) % N) * N + ((xx + N) % N)];
+    let nx = -(H(x + 1, y) - H(x - 1, y)) * k, ny = (H(x, y + 1) - H(x, y - 1)) * k, nz = 1; const l = Math.hypot(nx, ny, nz);
+    const o = (y * N + x) * 4; im.data[o] = (nx / l * 0.5 + 0.5) * 255; im.data[o + 1] = (ny / l * 0.5 + 0.5) * 255; im.data[o + 2] = (nz / l * 0.5 + 0.5) * 255; im.data[o + 3] = 255;
+  }
+  cx.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; t.colorSpace = THREE.NoColorSpace;
+  return (weaveCache[name] = t);
+}
 // the visible garment: a mesh whose vertices the worker moves every frame
 class GhostView {
   constructor(L, idx, B) {
@@ -1340,25 +1471,27 @@ class GhostView {
     geo.setAttribute('position', this.posAttr);
     geo.setAttribute('uv', new THREE.BufferAttribute(B.uv, 2));
     geo.setIndex(new THREE.BufferAttribute(B.tris, 1));
-    geo.computeVertexNormals(); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(B.n * 3), 3)); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
     const mk = (data, srgb) => { const t = new THREE.DataTexture(data, B.tex.N, B.tex.N); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = Math.min(8, ANISO); t.needsUpdate = true; return t; };
     const ct = mk(B.tex.col, true), at = mk(B.tex.alp, false);
-    const nor = linenNor.clone(); nor.repeat.set(2 * B.Rmax / 0.22, 2 * B.Rmax / 0.22); nor.needsUpdate = true;
+    const FAB = FABRICS[L.fabric], nor = weaveTex(L.fabric).clone(); nor.repeat.set(2 * B.Rmax / FAB.tile, 2 * B.Rmax / FAB.tile); nor.needsUpdate = true;
     const sheer = L.sheer < 0.95;
     this.u = { uAppear: { value: 0 }, uTransl: { value: L.transl }, uGlow: { value: L.glow }, uTime: U.uTime };
     // physical fabric with sheen, back-lit translucency, a faint spectral glow, and a dissolve when (de)materialising
     const mat = this.mat = new THREE.MeshPhysicalMaterial({
-      map: ct, alphaMap: at, normalMap: nor, normalScale: new THREE.Vector2(L.lace ? 0.35 : 0.7, L.lace ? 0.35 : 0.7), roughness: 0.82,
-      sheen: 1, sheenColor: new THREE.Color(...L.sheen).multiplyScalar(0.7), sheenRoughness: 0.45, side: THREE.DoubleSide,
-      transparent: sheer, depthWrite: !sheer, alphaTest: sheer ? 0.01 : 0.5, alphaToCoverage: !sheer, envMapIntensity: 0.8, specularIntensity: 0.35,
+      map: ct, alphaMap: at, normalMap: nor, normalScale: new THREE.Vector2(FAB.ns, FAB.ns),
+      sheen: 1, sheenColor: new THREE.Color(...L.sheen).multiplyScalar(0.7), side: THREE.DoubleSide,
+      transparent: sheer, depthWrite: !sheer, alphaTest: sheer ? 0.01 : 0.5, alphaToCoverage: !sheer, envMapIntensity: 0.8, ...FAB.m,
     });
-    mat.customProgramCacheKey = () => 'ghost' + (sheer ? 's' : 'o');
+    mat.customProgramCacheKey = () => 'ghost' + (sheer ? 's' : 'o') + (FAB.m.anisotropy ? 'a' : '');
     const DISS = 'float dn = vn2(vAlphaMapUv * 46.) * 0.55 + vn2(vAlphaMapUv * 140.) * 0.3 + vn2(vAlphaMapUv * 9.) * 0.15;';
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.u, moonU);
       sh.vertexShader = 'varying vec3 vBakeE, vWPb;\n' + rep(sh.vertexShader, '#include <project_vertex>', WPB(''));
       sh.fragmentShader = 'varying vec3 vBakeE, vWPb;\n' + MOONGLSL + MOONPCF + rep(sh.fragmentShader, '#include <lights_fragment_begin>', LFB_LIVE);
       sh.fragmentShader = 'uniform float uAppear, uTransl, uGlow, uTime;\n' + NOISE + sh.fragmentShader;
+      sh.fragmentShader = rep(sh.fragmentShader, '#include <alphamap_fragment>', `{ vec2 am = texture2D(alphaMap, vAlphaMapUv).rg; float fw = max(fwidth(am.g), 1e-4);
+        diffuseColor.a *= am.r * clamp((am.g - 0.5) / fw + 0.5, 0., 1.); }`);
       sh.fragmentShader = rep(sh.fragmentShader, '#include <alphatest_fragment>', `{ ${DISS} if (dn > uAppear * 1.25 - 0.12) discard; }\n#include <alphatest_fragment>`);
       sh.fragmentShader = rep(sh.fragmentShader, '#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
         'vec3 irradiance = dotNL * directLight.color;',
@@ -1376,7 +1509,7 @@ class GhostView {
     dm.onBeforeCompile = (sh) => {
       sh.uniforms.uAppear = this.u.uAppear;
       sh.fragmentShader = 'uniform float uAppear;\n' + NOISE + rep(sh.fragmentShader, '#include <alphatest_fragment>', `
-        { float aH = texture2D(alphaMap, vAlphaMapUv).g;
+        { vec2 am = texture2D(alphaMap, vAlphaMapUv).rg; float aH = am.r * step(0.5, am.g);
           if (aH < h21(gl_FragCoord.xy + fract(vAlphaMapUv * 911.))) discard;
           ${DISS} if (dn > uAppear * 1.25 - 0.12) discard; }`);
     };
@@ -1389,7 +1522,7 @@ class GhostView {
     this.active = st.active; this.mesh.visible = st.active;
     if (!st.active) { this.pose = null; return; }
     this.posAttr.array.set(st.x); this.posAttr.needsUpdate = true;
-    this.geo.computeVertexNormals(); this.geo.attributes.normal.needsUpdate = true;
+    this.geo.attributes.normal.array.set(st.nrm); this.geo.attributes.normal.needsUpdate = true;
     this.u.uAppear.value = st.appear; this.pose = st.pose; this.t0 = st.t0;
     this.frameH.fromArray(st.H); this.frameT.fromArray(st.T);
   }
@@ -1805,7 +1938,7 @@ const clock = new THREE.Clock();
 let frameAvg = 16, dprT = 0, upOK = true;
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
-  if (playing) { showT += dt; requestStep(showT); }
+  if (playing) { showT = Math.min(showT + dt, stateT + 0.08); requestStep(showT); }   // a slow frame slows the show for a moment rather than tearing the cloth
   audio.update(showT);
   hud(showT);
   frameAvg = frameAvg * 0.9 + dt * 1000 * 0.1; dprT += dt;

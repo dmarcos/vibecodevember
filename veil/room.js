@@ -30,7 +30,7 @@ export function panel(F, u0, u1, y0, y1, n = 0, step = 0.3, uvScale = 1) {
 
 // a wall with arched openings {uc, r, y0, yTop} (all sharing r, y0 and yTop): a tensor grid whose levels around each
 // opening follow the arch, with the cells above each opening's spring line replaced by a radial patch round the arch
-export function archWall(F, L, H, openings, step = 0.3, m = 4) {
+export function archWall(F, L, H, openings, step = 0.3, m = 12) {
   const r = openings.length ? openings[0].r : 0, y0 = openings.length ? openings[0].y0 : 0, yT = openings.length ? openings[0].yTop : 0;
   // u levels
   const ops = [...openings].sort((a, b) => a.uc - b.uc), U = [];
@@ -92,7 +92,7 @@ export function reveal(F, o, depth, step = 0.3) {
   // the opening's edge as a path, from the bottom of the right jamb up, over the arch, down the left jamb
   const path = [];
   for (const y of levels(o.y0, o.yTop, step)) path.push([o.uc + o.r, y, -1, 0]);
-  const na = Math.max(8, Math.ceil(Math.PI * o.r / step));
+  const na = Math.max(48, Math.ceil(Math.PI * o.r / 0.05));
   for (let i = 1; i < na; i++) { const t = i / na * Math.PI; path.push([o.uc + o.r * Math.cos(t), o.yTop + o.r * Math.sin(t), -Math.cos(t), -Math.sin(t)]); }
   for (const y of levels(o.y0, o.yTop, step).reverse()) path.push([o.uc - o.r, y, 1, 0]);
   const ds = levels(0, depth, step), W = ds.length;
@@ -167,7 +167,7 @@ export function archPath(F, o, step = 0.3, withBottom = false) {
   const pts = [], v = new THREE.Vector3();
   const add = (u, y, eu, ey) => pts.push({ p: F.at(u, y, 0, v.clone()), a: F.U.clone().multiplyScalar(eu).addScaledVector(F.Y, ey), b: F.N.clone() });
   for (const y of levels(o.y0, o.yTop, step)) add(o.uc + o.r, y, 1, 0);
-  const na = Math.max(12, Math.ceil(Math.PI * o.r / (step * 0.6)));
+  const na = Math.max(48, Math.ceil(Math.PI * o.r / 0.05));
   for (let i = 1; i < na; i++) { const t = i / na * Math.PI; add(o.uc + o.r * Math.cos(t), o.yTop + o.r * Math.sin(t), Math.cos(t), Math.sin(t)); }
   for (const y of levels(o.y0, o.yTop, step).reverse()) add(o.uc - o.r, y, -1, 0);
   return pts;
