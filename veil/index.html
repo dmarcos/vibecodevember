@@ -299,23 +299,13 @@ function lookTexData(L, Rmax, R, slits) {
     col[k + 3] = 255; alp[k + 3] = 255;
     const E = Math.min(e, sd, hd) - cut;
     if (E < -0.02) continue;
-    const fray = fbm(a * 22 + rs, b * 22, 3) * 0.035 + vnoise(a * 90, b * 90) * 0.006;
+    const fray = L.lace ? 0.004 : fbm(a * 22 + rs, b * 22, 3) * 0.035 + vnoise(a * 90, b * 90) * 0.006;   // (the lace makes its own hem)
     // the torn edges and the rot holes as a signed distance (metres, + inside the cloth), drawn anti-aliased
     const hn = fbm(a * 4.5 + rs, b * 4.5 - rs, 4) * 0.75 + fbm(a * 15, b * 15, 2) * 0.25;
     const th = 0.5 - L.holes * (0.1 + 0.26 * smooth(1.0, 0.05, e));
     const sdf = Math.min(E + fray + 0.01, (th - hn) / 5);
     let al = 1;
-    let dens = L.sheer;
-    if (L.lace) {
-      const band = smooth(0.0, 0.03, e - cut) * smooth(0.5, 0.42, e - cut);
-      const u = phi * d * 18, v = (e - cut) * 18;
-      const cxr = u - Math.round(u), cyr = v - Math.round(v), rr = Math.hypot(cxr, cyr);
-      const petal = Math.cos(Math.atan2(cyr, cxr) * 6) * 0.08;
-      const ros = smooth(0.36 + petal, 0.3 + petal, rr) * (1 - smooth(0.1, 0.06, rr) * 0.8);
-      const vine = smooth(0.06, 0.02, Math.abs(Math.sin(u * Math.PI) * 0.2 - cyr));
-      dens = lerp(dens, 0.9, band * clamp(ros + vine * 0.7, 0, 1));
-    }
-    al *= dens;
+    al *= L.sheer;
     const st = fbm(a * 2.2 - rs, b * 2.2 + rs, 4), st2 = fbm(a * 9, b * 9, 3);
     const grime = smooth(0.7, 0.0, e) * (0.6 + 0.4 * st2) + 0.25 * smooth(0.25, 0.55, st);
     let r = L.col[0] * (0.92 + 0.12 * st2), g = L.col[1] * (0.92 + 0.12 * st2), bb = L.col[2] * (0.9 + 0.12 * st2);
@@ -324,7 +314,20 @@ function lookTexData(L, Rmax, R, slits) {
     col[k] = enc(r); col[k + 1] = enc(g); col[k + 2] = enc(bb);
     alp[k] = Math.round(al * 255); alp[k + 1] = Math.round(clamp(0.5 + sdf / 0.04, 0, 1) * 255); alp[k + 2] = 0;
   }
-  return { N, col, alp };
+  // lace: where each texel sits along the hem (in lace tiles, by arc length round the outline) and how far in from it
+  let lc = null, laceTiles = 0, laceCut = cut;
+  if (L.lace) {
+    const NS = 4096, sT = new Float64Array(NS + 1); let acc = 0, pa = R(-Math.PI) ;
+    for (let i = 1; i <= NS; i++) { const p0 = -Math.PI + 2 * Math.PI * (i - 1) / NS, p1 = -Math.PI + 2 * Math.PI * i / NS, r0 = R(p0), r1 = R(p1); acc += Math.hypot(r1 * Math.cos(p1) - r0 * Math.cos(p0), r1 * Math.sin(p1) - r0 * Math.sin(p0)); sT[i] = acc; }
+    laceTiles = Math.round(acc / 0.17);
+    const NL = 768; lc = new Float32Array(NL * NL * 2);
+    for (let py = 0; py < NL; py++) for (let px = 0; px < NL; px++) {
+      const a = (2 * (px + 0.5) / NL - 1) * Rmax, b = (2 * (py + 0.5) / NL - 1) * Rmax, phi = Math.atan2(b, a), f = (phi + Math.PI) / (2 * Math.PI) * NS, i = Math.min(NS - 1, Math.floor(f));
+      const sArc = sT[i] + (sT[i + 1] - sT[i]) * (f - i);
+      lc[(py * NL + px) * 2] = sArc / acc * laceTiles; lc[(py * NL + px) * 2 + 1] = R(phi) - Math.hypot(a, b);
+    }
+  }
+  return { N, col, alp, lc, laceTiles, laceCut };
 }
 // the draft in the room: a slow breeze from the broken windows plus turbulence
 const _w = [0, 0, 0];
@@ -615,7 +618,7 @@ function makeShow() {
   };
   spawnDue(-1, 0);
   return {
-    built: ghosts.map((g) => g.built), transfer: ghosts.flatMap((g) => [g.built.tris.buffer, g.built.uv.buffer, g.built.tex.col.buffer, g.built.tex.alp.buffer]),
+    built: ghosts.map((g) => g.built), transfer: ghosts.flatMap((g) => [g.built.tris.buffer, g.built.uv.buffer, g.built.tex.col.buffer, g.built.tex.alp.buffer, ...(g.built.tex.lc ? [g.built.tex.lc.buffer] : [])]),
     step(t) {   // advance toward t, at most a few frames' worth at once (never skipping: the bodies must move continuously)
       const t0 = performance.now(); let n = 0;
       while (simT + h <= t + 1e-9 && n < SUB * 3) { one(); n++; }
@@ -639,6 +642,9 @@ function makeShow() {
 // strips are actual cuts in the cloth, not textures. Light: moonlight through tall windows and three runway spots,
 // ray-marched through a dusty haze with the moon's own shadow map, so the window mullions and the ghosts cut shafts
 // into the air; the lacquered runway carries a true planar reflection. Thin-lens depth of field, bloom, ACES.
+// Skeletons: "Human Skeleton" by My Segmenter, NIH 3D 3DPX-016838, CC BY 4.0 (re-posed and decimated here).
+// Paintings (public domain, via Wikimedia Commons): Böcklin, Isle of the Dead (1883) and Self-Portrait with Death
+// Playing the Fiddle (1872); Friedrich, The Abbey in the Oakwood (1809-10); Fuseli, The Nightmare (1781).
 // Textures and furniture: Poly Haven (CC0) — decrepit_wallpaper, dark_paneled_wood, herringbone_parquet,
 // velour_velvet, rough_linen, white_plaster_rough_01, dining_chair_02, brass_candleholders, ornate_mirror_01,
 // fancy_picture_frame_01/02, vintage_grandfather_clock_01. Chandeliers, room, cloth and sound are made here.
@@ -746,9 +752,10 @@ const pbr = (name, rx, ry) => Promise.all([tex(`assets/tex/${name}/diff.jpg`, tr
 const gltf = new GLTFLoader();
 const M_ = (n) => gltf.loadAsync(n === 'dining_chair_02' ? `assets/models/${n}/${n}_lod.gltf` : `assets/models/${n}/${n}.gltf`);   // the chair decimated to 4k triangles (meshoptimizer)
 say('opening the ballroom…');
-const [TX, GM] = await Promise.all([
+const [TX, GM, PAINTINGS] = await Promise.all([
   Promise.all([pbr('decrepit_wallpaper', 1, 1), pbr('dark_paneled_wood', 1, 1), pbr('herringbone_parquet', 1, 1), pbr('velour_velvet', 1, 1), pbr('rough_linen', 1, 1), pbr('white_plaster_rough_01', 1, 1)]),
   Promise.all(['dining_chair_02', 'brass_candleholders', 'ornate_mirror_01', 'fancy_picture_frame_01', 'fancy_picture_frame_02', 'vintage_grandfather_clock_01'].map(M_)),
+  Promise.all(['isle', 'abbey', 'nightmare', 'death'].map((n) => tex(`assets/paintings/${n}.jpg`, true).then((t) => { t.flipY = false; t.needsUpdate = true; return t; }))),   // (glTF uv: no flip)
 ]);
 const [T_WALL, T_PANEL, T_FLOOR, T_VELVET, T_LINEN, T_PLASTER] = TX;
 const [G_CHAIR, G_CANDLE, G_MIRROR, G_FRAME1, G_FRAME2, G_CLOCK] = GM;
@@ -759,6 +766,7 @@ const retile = (set, rx, ry = rx) => set.map((t) => { const c = t.clone(); c.rep
 // layer 0: everything the eye sees; 1: occluders for the moon's volumetric shadow map; 2: the runway top (not in its own reflection)
 const scene = new THREE.Scene();
 const BG = new THREE.Color(0); scene.background = BG;
+const U = { uTime: { value: 0 } };
 const world = new THREE.Group(); scene.add(world);
 const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 80);
 camera.layers.enable(2); camera.layers.enable(4);
@@ -779,6 +787,22 @@ float vn3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
              mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), f.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
 `;
 function rep(s, a, b) { if (!s.includes(a)) console.warn('patch miss:', a.slice(0, 70)); return s.replace(a, b); }
+
+// ============================================================================ the storm: lightning now and then (a pure function of time)
+const FLASH_P = 19;
+const hashF = (n) => { const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
+function flashAt(t) {
+  let f = 0;
+  for (const k of [Math.floor(t / FLASH_P) - 1, Math.floor(t / FLASH_P)]) {
+    const h = hashF(k), t0 = k * FLASH_P + 5 + h * 9, d = t - t0;
+    if (d < -0.1 || d > 2.5) continue;
+    for (const [o, a] of [[0, 1], [0.09 + 0.06 * h, 0.55], [0.3 + 0.1 * h, h > 0.35 ? 0.85 : 0], [0.42 + 0.1 * h, h > 0.7 ? 0.4 : 0]]) f += a * Math.exp(-Math.pow((d - o) / 0.035, 2));
+    if (d > 0) f += 0.12 * Math.exp(-d / 0.45);
+  }
+  return f;
+}
+const boltZAt = (t) => -26 + 30 * hashF(Math.floor(t / FLASH_P) * 3.7);
+U.uFlash = { value: 0 }; U.uBoltZ = { value: -10 };
 
 // ============================================================================ the room
 say('hanging the wallpaper…');
@@ -851,8 +875,8 @@ piece(floorMat, panel(new Frame(V3(RX0, 0, RZF), V3(1, 0, 0), V3(0, 1, 0)), 0, L
 piece(plasterMat, panel(new Frame(V3(RX0, HC, RZB), V3(1, 0, 0), V3(0, -1, 0)), 0, LB, 0, LL));
 // the corridor beyond the archway: a black, velvet-hung tunnel the ghosts glide out of
 { const cor = addMesh(new THREE.BoxGeometry(DOOR_W + 0.2, DOOR_H + 0.4, 6, 4, 6, 12), new THREE.MeshStandardMaterial({ color: 0x0a0809, roughness: 1, side: THREE.BackSide }), { cast: false }); cor.position.set(0, (DOOR_H + 0.4) / 2, RZB - 0.9 - 3); }
-// black backing round the outside so the moon can't leak in at the seams
-for (const [w, h, d, x, y, z] of [[0.5, HC + 2, LL + 3, RX0 - 1.0, HC / 2, (RZB + RZF) / 2], [0.5, HC + 2, LL + 3, RX1 + 0.3, HC / 2, (RZB + RZF) / 2], [LB + 3, HC + 2, 0.5, 0, HC / 2, RZF + 0.3], [LB + 3, 0.6, LL + 3, 0, HC + 0.35, (RZB + RZF) / 2]]) {
+// black backing round the outside so the moon can't leak in at the seams (not on the window wall: its surface and reveals close it)
+for (const [w, h, d, x, y, z] of [[0.5, HC + 2, LL + 3, RX1 + 0.3, HC / 2, (RZB + RZF) / 2], [LB + 3, HC + 2, 0.5, 0, HC / 2, RZF + 0.3], [LB + 3, 0.6, LL + 3, 0, HC + 0.35, (RZB + RZF) / 2]]) {
   const b = addMesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: 0 }), { receive: false }); b.position.set(x, y, z);
 }
 // back wall's outer face beside the archway (behind the wall surface; blocks the moon)
@@ -922,7 +946,75 @@ for (const z of BZ) putBox(plasterMat, LB, 0.42, 0.45, 0, HC - 0.21, z);
 function box(w, h, d, x, y, z, mat = plasterMat, o) { const m = addMesh(new THREE.BoxGeometry(w, h, d), mat, o); m.position.set(x, y, z); return m; }
 // window joinery: frame, mullions, arched head, dirty and partly broken glass
 const woodDark = new THREE.MeshStandardMaterial({ color: 0x1c1612, roughness: 0.75 });
-const glassMat = new THREE.MeshStandardMaterial({ color: 0x8d9aa2, roughness: 0.25, metalness: 0, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+// stained glass, painted here: leaded clear quarries below (the forest shows through), a ruby-and-cobalt border,
+// a quatrefoil in the upper light and a rose in the arched head. rgb = glass colour, alpha: lead 1, coloured 0.92, clear 0.18
+const GW = WIN_W, GH = WIN_TOP + WIN_W / 2 - WIN_SILL, GSPRING = WIN_TOP - WIN_SILL;
+const glassTex = (() => {
+  const NW = 512, NH = Math.round(NW * GH / GW), cv = document.createElement('canvas'); cv.width = NW; cv.height = NH;
+  const cx = cv.getContext('2d'), im = cx.createImageData(NW, NH), rnd = mulberry32(5);
+  const PAL = { ruby: [150, 18, 28], cobalt: [22, 44, 150], amber: [215, 140, 30], emerald: [25, 115, 60], violet: [85, 30, 120], gold: [230, 180, 70], pale: [205, 215, 200] };
+  const lead = 0.011;
+  const put = (o, c, a) => { im.data[o] = c[0]; im.data[o + 1] = c[1]; im.data[o + 2] = c[2]; im.data[o + 3] = a; };
+  for (let py = 0; py < NH; py++) for (let px = 0; px < NW; px++) {
+    const x = (px + 0.5) / NW * GW, y = (1 - (py + 0.5) / NH) * GH, o = (py * NW + px) * 4;
+    // distance inside the window outline
+    const inArch = y > GSPRING, dOut = inArch ? GW / 2 - Math.hypot(x - GW / 2, y - GSPRING) : Math.min(x, GW - x, y);
+    if (dOut < 0) { put(o, [0, 0, 0], 255); continue; }
+    const streak = 0.82 + 0.18 * vnoise(x * 3, y * 40) + 0.08 * vnoise(x * 30, y * 30);
+    const col = (c) => [c[0] * streak, c[1] * streak, c[2] * streak];
+    // border band
+    const B = 0.11;
+    if (dOut < B) {
+      const along = inArch ? Math.atan2(y - GSPRING, x - GW / 2) * GW / 2 : (x < B ? y : x > GW - B ? GH * 3 - y : x + GH);
+      const seg = Math.floor(along / 0.2), fr = along / 0.2 - seg;
+      if (dOut < lead * 0.6 || Math.abs(dOut - B) < lead * 0.5 || fr < lead / 0.2 * 0.6) { put(o, [8, 8, 8], 255); continue; }
+      const pearl = Math.hypot((fr - 0.5) * 0.2, dOut - B / 2) < 0.028;
+      put(o, col(pearl ? PAL.pale : [PAL.ruby, PAL.cobalt, PAL.amber, PAL.cobalt][seg & 3]), 235); continue;
+    }
+    // the rose in the arched head
+    const rc = [GW / 2, GSPRING + 0.44], rr = Math.hypot(x - rc[0], y - rc[1]), ra = Math.atan2(y - rc[1], x - rc[0]);
+    if (inArch || y > GSPRING - 0.02) {
+      if (rr < 0.36) {
+        const petal = 0.12 + 0.22 * Math.abs(Math.cos(ra * 4));
+        if (Math.abs(rr - 0.36) < lead || Math.abs(rr - 0.1) < lead || (rr > 0.1 && Math.abs(((ra / (Math.PI / 4)) % 1 + 1) % 1 - 0.5) > 0.5 - lead / Math.max(rr, 0.05) * 0.9)) { put(o, [8, 8, 8], 255); continue; }
+        put(o, col(rr < 0.1 ? PAL.gold : rr < petal + 0.1 ? (Math.floor((ra + 7) / (Math.PI / 4)) & 1 ? PAL.ruby : PAL.violet) : PAL.cobalt), 235); continue;
+      }
+      if (Math.abs(y - GSPRING) < lead) { put(o, [8, 8, 8], 255); continue; }
+      const leafy = vnoise(x * 9, y * 9) > 0.15;
+      put(o, col(leafy ? PAL.emerald : PAL.cobalt), 235); continue;
+    }
+    // a quatrefoil medallion in the upper light
+    const qc = [GW / 2, GSPRING - 0.55], qx = x - qc[0], qy = y - qc[1], qr = Math.hypot(qx, qy), qa = Math.atan2(qy, qx);
+    const lobe = 0.26 + 0.07 * Math.cos(qa * 4);
+    if (qr < lobe + lead) {
+      if (Math.abs(qr - lobe) < lead || Math.abs(qr - 0.12) < lead) { put(o, [8, 8, 8], 255); continue; }
+      put(o, col(qr < 0.12 ? PAL.gold : PAL.violet), 235); continue;
+    }
+    // clear diamond quarries, leaded; old glass, a few panes missing
+    const du = x / 0.17 + y / 0.26, dv = x / 0.17 - y / 0.26, fu = du - Math.floor(du), fv = dv - Math.floor(dv);
+    if (Math.min(fu, 1 - fu) * 0.17 < lead * 0.7 || Math.min(fv, 1 - fv) * 0.17 < lead * 0.7) { put(o, [8, 8, 8], 255); continue; }
+    const cell = Math.floor(du) * 31 + Math.floor(dv) * 17, hc = hashF(cell);
+    if (hc > 0.965) { put(o, [0, 0, 0], 0); continue; }   // broken out
+    const tint = [200 + 30 * hashF(cell + 1), 215 + 20 * hashF(cell + 2), 195 + 25 * hashF(cell + 3)];
+    put(o, tint, 46);
+  }
+  cx.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, ANISO); return t;
+})();
+const glassMat = new THREE.ShaderMaterial({
+  uniforms: { tGlass: { value: glassTex }, uFlash: U.uFlash, uTime: U.uTime },
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform sampler2D tGlass; uniform float uFlash; varying vec2 vUv;
+    void main(){
+      vec4 g = texture2D(tGlass, vUv);
+      float lead = step(0.97, g.a), coloured = step(0.5, g.a) * (1. - lead);
+      // the night behind the glass, and the lightning
+      vec3 back = vec3(0.16, 0.2, 0.3) * (0.7 + 0.5 * vUv.y) + uFlash * vec3(2.4, 2.6, 3.2);
+      vec3 c = coloured * g.rgb * back * 1.5 + (1. - coloured - lead) * g.rgb * 0.02 * (1. + uFlash * 2.);
+      gl_FragColor = vec4(c, lead > 0.5 ? 1. : coloured > 0.5 ? 0.94 : g.a * 0.7);
+    }`,
+});
 for (const z of WIN_Z) {
   const x = RX0 - 0.35, z0 = z - WIN_W / 2, z1 = z + WIN_W / 2;
   box(0.1, WIN_TOP - WIN_SILL, 0.08, x, (WIN_TOP + WIN_SILL) / 2, z0 + 0.04, woodDark); box(0.1, WIN_TOP - WIN_SILL, 0.08, x, (WIN_TOP + WIN_SILL) / 2, z1 - 0.04, woodDark);
@@ -933,27 +1025,70 @@ for (const z of WIN_Z) {
   box(0.7, 0.08, WIN_W + 0.2, RX0 - 0.3, WIN_SILL - 0.02, z, panelMat);     // sill
   // glass: one pane per window, a few panes knocked out
   const s = new THREE.Shape(), r = WIN_W / 2, cx = (-z1 - z0) / 2; s.moveTo(-z1, WIN_SILL); s.lineTo(-z0, WIN_SILL); s.lineTo(-z0, WIN_TOP); s.absarc(cx, WIN_TOP, r, 0, Math.PI, false); s.lineTo(-z1, WIN_SILL);
-  const pane = addMesh(new THREE.ShapeGeometry(s, 64), glassMat, { cast: false, receive: false, occluder: false }); pane.rotation.y = Math.PI / 2; pane.position.x = RX0 - 0.38;
+  const pg = new THREE.ShapeGeometry(s, 64), pu = pg.attributes.uv, pp = pg.attributes.position;
+  for (let i = 0; i < pu.count; i++) pu.setXY(i, (pp.getX(i) + z1) / WIN_W, (pp.getY(i) - WIN_SILL) / GH);   // the same mapping the moon's light uses
+  const pane = addMesh(pg, glassMat, { cast: false, receive: false, occluder: false }); pane.rotation.y = Math.PI / 2; pane.position.x = RX0 - 0.38; pane.renderOrder = 3;
 }
-// the night outside: an emissive backdrop beyond the windows (sky gradient, fog glow, a tree line)
+// the night outside: a dead forest in three layers of mist, under a storm sky with the moon in it
 {
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {}, depthWrite: true,
-    vertexShader: 'varying vec3 vP; void main(){ vP = (modelMatrix*vec4(position,1.)).xyz; gl_Position = projectionMatrix*viewMatrix*vec4(vP,1.); }',
-    fragmentShader: NOISE + `varying vec3 vP;
-      void main(){
-        float y = vP.y, z = vP.z;
-        vec3 sky = mix(vec3(0.050, 0.075, 0.13), vec3(0.010, 0.016, 0.035), smoothstep(2., 18., y));
-        float cl = vn2(vec2(z * 0.08, y * 0.25)) * 0.6 + vn2(vec2(z * 0.2, y * 0.6)) * 0.4;
-        sky += vec3(0.05, 0.06, 0.08) * smoothstep(0.5, 0.9, cl) * smoothstep(4., 10., y);
-        float tl = 3.2 + 2.2 * vn2(vec2(z * 0.35, 1.)) + 1.2 * vn2(vec2(z * 1.4, 4.)) + 0.4 * vn2(vec2(z * 5., 7.));
-        float tree = smoothstep(tl + 0.05, tl - 0.05, y);
-        vec3 col = mix(sky, vec3(0.006, 0.008, 0.012), tree);
-        col += vec3(0.07, 0.085, 0.11) * exp(-max(y - 0.5, 0.) * 0.45) * 0.8;   // ground fog
-        gl_FragColor = vec4(col * 1.4, 1.);
-      }`,
-  });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(120, 50), mat); m.position.set(RX0 - 26, 18, -4); m.rotation.y = Math.PI / 2; world.add(m);
+  const MOON_SKY = V3(0, 2, -4).addScaledVector(MOON_DIR, -(Math.abs(RX0 - 40) / MOON_DIR.x) * 0.9);
+  const FOREST = NOISE + `
+    uniform float uLayer, uFlash, uBoltZ, uTime; uniform vec3 uMoonSky; varying vec3 vP;
+    float hh(float n) { return fract(sin(n * 127.1 + uLayer * 31.7) * 43758.5453); }
+    float trees(vec2 p, float W) {
+      float m = 0., c0 = floor(p.x / W);
+      for (int k = -1; k <= 1; k++) {
+        float c = c0 + float(k);
+        if (hh(c) < 0.08) continue;
+        float zc = (c + 0.2 + 0.6 * hh(c * 1.7 + 3.)) * W, H = W * (4.5 + 3.5 * hh(c + 9.));
+        float x = p.x - zc - (hh(c + 5.) - 0.5) * 0.22 * p.y, yy = p.y, yh = clamp(yy / H, 0., 1.);
+        float tw = W * 0.06 * (1.15 - 0.85 * yh) + W * 0.04 * exp(-yy / W * 3.);
+        float trunk = smoothstep(tw, tw * 0.6, abs(x)) * step(yy, H);
+        vec2 q = vec2(x, yy) / W;
+        float crown = smoothstep(0.28, 0.7, yh) * step(yy, H * 1.12) * smoothstep(0.95, 0.15, abs(q.x) / (0.15 + 0.7 * yh));
+        float r1 = 1. - abs(2. * vn2(q * vec2(5., 3.2) + c * 3.1) - 1.), r2 = 1. - abs(2. * vn2(q * vec2(13., 8.) + c * 7.3) - 1.);
+        float br = max(smoothstep(0.9, 0.975, r1), 0.75 * smoothstep(0.93, 0.985, r2));
+        m = max(m, max(trunk, crown * br));
+      }
+      return m;
+    }
+    void main() {
+      float z = vP.z, y = vP.y;
+      vec3 fogC = vec3(0.035, 0.045, 0.065) * (1. + uFlash * 6.);
+      if (uLayer < 0.5) {
+        // sky: storm clouds lit from within by the moon, the moon itself, and the bolt
+        vec2 sp = vec2(z, y) * 0.05 + vec2(uTime * 0.01, 0.);
+        float cl = vn2(sp) * 0.55 + vn2(sp * 2.3 + 3.) * 0.3 + vn2(sp * 5.1 + 7.) * 0.15;
+        vec3 sky = mix(vec3(0.03, 0.04, 0.065), vec3(0.008, 0.011, 0.02), smoothstep(5., 40., y));
+        float md = length(vec2(z, y) - uMoonSky.zy);
+        float halo = exp(-md * 0.12) * 0.25 + exp(-md * 0.5) * 0.4;
+        sky += vec3(0.5, 0.58, 0.7) * halo * (0.4 + 0.6 * smoothstep(0.45, 0.75, cl));
+        sky = mix(sky, vec3(0.045, 0.05, 0.065) * (1. + 4. * halo), smoothstep(0.4, 0.8, cl) * 0.8);
+        sky += vec3(2.2, 2.3, 2.6) * smoothstep(1.4, 1.2, md) * (1. - smoothstep(0.55, 0.8, cl) * 0.8);   // the moon's disc, veiled by cloud
+        sky += vec3(0.5, 0.55, 0.7) * uFlash * (0.4 + 1.2 * cl);
+        // the bolt: a jagged line down from the clouds
+        float by = clamp((y - 2.) / 30., 0., 1.), bx = uBoltZ + 5. * (vn2(vec2(y * 0.25, uBoltZ)) - 0.5) + 1.5 * (vn2(vec2(y * 1.3, uBoltZ * 2.)) - 0.5);
+        float bolt = exp(-abs(z - bx) * 9.) + 0.25 * exp(-abs(z - bx) * 1.5);
+        sky += vec3(3., 3.2, 4.) * bolt * step(0.25, uFlash) * uFlash * step(2., y);
+        float far = trees(vec2(z, y + 1.), 2.2);
+        vec3 col = mix(sky, fogC * 0.9, far);
+        col = mix(col, fogC * 1.3, exp(-max(y, 0.) * 0.35));   // ground mist
+        gl_FragColor = vec4(col, 1.);
+        return;
+      }
+      float W = uLayer < 1.5 ? 1.9 : 2.4;
+      float t = trees(vec2(z + uLayer * 17., y + 0.3), W);
+      float mist = exp(-max(y - 0.5, 0.) * (uLayer < 1.5 ? 0.45 : 0.7));
+      vec3 col = mix(vec3(0.002, 0.0025, 0.004), fogC, (uLayer < 1.5 ? 0.4 : 0.08) + mist * 0.5);
+      // a mist bank in front, and moonlight on the trunk edges facing the moon
+      gl_FragColor = vec4(col, clamp(t + mist * (uLayer < 1.5 ? 0.3 : 0.15), 0., 1.));
+    }`;
+  const layer = (n, x, w, h) => {
+    const mat = new THREE.ShaderMaterial({ uniforms: { uLayer: { value: n }, uFlash: U.uFlash, uBoltZ: U.uBoltZ, uTime: U.uTime, uMoonSky: { value: MOON_SKY } }, transparent: n > 0, depthWrite: n === 0,
+      vertexShader: 'varying vec3 vP; void main(){ vP = (modelMatrix*vec4(position,1.)).xyz; gl_Position = projectionMatrix*viewMatrix*vec4(vP,1.); }', fragmentShader: FOREST });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, h / 2 - 2, -4); m.rotation.y = Math.PI / 2; m.renderOrder = -3 + n; world.add(m);
+  };
+  layer(0, RX0 - 40, 220, 90); layer(1, RX0 - 18, 130, 50); layer(2, RX0 - 7, 80, 40);
 }
 // merge the architecture: one mesh per material
 for (const [mat, list] of PIECES) {
@@ -1025,6 +1160,67 @@ let CHAIRS = null, CURTAINS = null;
   const im = new THREE.InstancedMesh(geo, mat, ms.length); ms.forEach((m, i) => im.setMatrixAt(i, m));
   im.layers.set(4); im.layers.enable(1); world.add(im); CHAIRS = im;   // layer 4: not in the runway's mirror
 }
+// the dead audience: seated skeletons (CT-scanned: "Human Skeleton" by My Segmenter, NIH 3D 3DPX-016838, CC BY 4.0;
+// split into bones, sat down and slumped, the jaw fallen, decimated). Only the lightning shows them; and each time it
+// does, their skulls have turned a little further toward whoever is watching.
+const SKEL = { heads: null, body: null, list: [], pivot: null };
+{
+  const buf = await fetch('assets/models/skeleton/skeleton_seated.bin').then((r) => r.arrayBuffer());
+  const hl = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)).trim());
+  let off = 4 + hl;
+  const geo = (h) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, off, h.nv * 3), 3)); off += h.nv * 12; g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(buf, off, h.nv * 3), 3)); off += h.nv * 12; g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, off, h.ni), 1)); off += h.ni * 4; return g; };
+  const gb = geo(head.body), gh = geo(head.head);
+  SKEL.pivot = V3(...head.pivot);
+  // old bone: ivory gone brown in the pores, dust settled on everything facing up
+  const bone = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.3, 0.25, 0.18), roughness: 0.82 });
+  bone.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vWPs, vNs;\n' + rep(sh.vertexShader, '#include <project_vertex>', `#include <project_vertex>
+      { vec4 w = vec4(transformed, 1.); w = instanceMatrix * w; vWPs = (modelMatrix * w).xyz; vNs = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal); }`);
+    sh.fragmentShader = 'varying vec3 vWPs, vNs;\n' + NOISE + rep(sh.fragmentShader, '#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      { float n = vn3(vWPs * 40.) * 0.6 + vn3(vWPs * 150.) * 0.4, stain = smoothstep(0.35, 0.75, vn3(vWPs * 9.) * 0.7 + vn3(vWPs * 31.) * 0.3);
+        diffuseColor.rgb *= mix(vec3(1.), vec3(0.22, 0.15, 0.1), stain) * (0.7 + 0.4 * n);   // decay: tannin-brown, black in the pores
+        float dust = smoothstep(0.2, 0.9, vNs.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.4, 0.37), dust * 0.6);
+        roughnessFactor = mix(roughnessFactor, 0.95, dust); }`);
+  };
+  // which seats: upright chairs near the runway, scattered
+  const m4 = new THREE.Matrix4(), rnd = mulberry32(13), pick = [];
+  for (let i = 0; i < CHAIRS.count; i++) {
+    CHAIRS.getMatrixAt(i, m4); const e = m4.elements;
+    if (Math.abs(e[5] - 1) > 0.01) continue;                       // (not the ones lying on their sides)
+    const x = e[12], z = e[14];
+    if (Math.abs(x) < 3.2 && z > -12 && z < 2.5 && rnd() < 0.24) pick.push(m4.clone());
+  }
+  SKEL.body = new THREE.InstancedMesh(gb, bone, pick.length); SKEL.heads = new THREE.InstancedMesh(gh, bone, pick.length);
+  // what is left of their clothes: a shawl rotted to rags, dropped once over the seated bones (the cloth solver,
+  // capsules standing in for ribs, pelvis, arms, thighs and shins), then frozen
+  {
+    const { Cloth, gridCloth } = SIM, NX = 22, NY = 21, sp = 0.043;
+    const G = gridCloth(NX, NY, (i, j) => [(i - (NX - 1) / 2) * sp + 0.01 * Math.sin(j), 0.74, -0.08 + j * sp], () => true, { cs: 0, csh: 1e-6, cb: 3e-5 });
+    const cl = new Cloth(G.P, G.tris, G.cons, { areal: 0.25, drag: 1, damp: 2.0, thick: 0.008 }); cl.mu = 0.7;
+    const caps = [[0, 0.78, 0.02, 0, 1.02, 0.1, 0.135], [-0.17, 1.07, 0.08, 0.17, 1.07, 0.08, 0.055], [-0.1, 0.6, 0, 0.1, 0.6, 0, 0.095],
+      [-0.09, 0.53, 0, -0.09, 0.52, 0.42, 0.065], [0.09, 0.53, 0, 0.09, 0.52, 0.42, 0.065], [-0.09, 0.48, 0.47, -0.09, 0.08, 0.45, 0.05], [0.09, 0.48, 0.47, 0.09, 0.08, 0.45, 0.05],
+      [-0.13, 0.66, 0.24, -0.06, 0.62, 0.36, 0.05], [0.13, 0.66, 0.24, 0.06, 0.62, 0.36, 0.05], [-0.22, 0.45, -0.2, 0.22, 0.45, -0.2, 0.03], [-0.22, 0.45, 0.2, 0.22, 0.45, 0.2, 0.03]];
+    caps.forEach((c, k) => cl.cap.set(c, k * 7)); cl.capPrev.set(cl.cap); cl.nc = caps.length; cl.nOwn = 0;
+    for (let k = 0; k < 1100; k++) cl.substep(1 / 240, 0);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(cl.x.slice(), 3));
+    const uv = new Float32Array(G.UVg.length); for (let i = 0; i < uv.length; i += 2) { uv[i] = G.UVg[i] / (NX - 1); uv[i + 1] = G.UVg[i + 1] / (NY - 1); }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(Array.from(G.tris)); g.computeVertexNormals();
+    const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const cx = cv.getContext('2d'), im = cx.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const u = x / N, v = 1 - y / N, edge = Math.min(u, 1 - u, 1 - v) , rag = 0.05 + 0.25 * Math.max(0, fbm(u * 5, 4)) + 0.4 * v * Math.max(0, fbm(u * 9 + 3, 2));
+      let a = v < 1 - rag && edge > 0.02 + 0.04 * fbm(v * 9, u * 3) ? 1 : 0; if (fbm(u * 11, v * 11, 3) > 0.25) a = 0;
+      const o = (y * N + x) * 4; im.data[o] = im.data[o + 1] = im.data[o + 2] = a * 255; im.data[o + 3] = 255;
+    }
+    cx.putImageData(im, 0, 0);
+    const rags = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.075, 0.065, 0.055), roughness: 1, side: THREE.DoubleSide, alphaMap: new THREE.CanvasTexture(cv), alphaTest: 0.5, alphaToCoverage: true });
+    const which = pick.map((m, i) => i).filter((i) => rnd() < 0.65);
+    SKEL.rags = new THREE.InstancedMesh(g, rags, which.length); which.forEach((i, k) => SKEL.rags.setMatrixAt(k, pick[i]));
+    SKEL.rags.layers.enable(3); SKEL.rags.frustumCulled = false; SKEL.rags.visible = false; world.add(SKEL.rags);
+  }
+  pick.forEach((m, i) => { SKEL.body.setMatrixAt(i, m); SKEL.list.push({ m, yaw0: (rnd() - 0.5) * 0.5, roll: (rnd() - 0.5) * 0.4 }); });
+  for (const im of [SKEL.body, SKEL.heads]) { im.layers.set(0); im.layers.enable(3); im.frustumCulled = false; im.visible = false; world.add(im); }
+}
 // candelabra on pedestals along the runway: the tallest of the three holders; their flames glow and light the room
 const candlelights = [];
 const flameMat = (m) => new THREE.MeshBasicMaterial({ map: m.map, color: new THREE.Color(9, 5.2, 2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -1063,8 +1259,18 @@ const flameMat = (m) => new THREE.MeshBasicMaterial({ map: m.map, color: new THR
     for (let i = 0; i < pa.count; i++) { FR.at(pa.getX(i), pa.getY(i), 0.025, v); pa.setXYZ(i, v.x, v.y, v.z); }
     g.computeVertexNormals(); addMesh(g, mirMat);
   }
-  const p1 = place(G_FRAME2, 2.3, RX1 - 0.06, 3.95, WIN_Z[1], -Math.PI / 2), p2 = place(G_FRAME1, 2.5, RX1 - 0.06, 3.95, WIN_Z[3], -Math.PI / 2);
-  for (const p of [p1, p2]) p.traverse((c) => { if (c.isMesh && /canvas/i.test(c.material.name)) c.material.color.setScalar(0.4); });
+  // paintings (public domain, Wikimedia Commons): each frame stretched to its canvas, the varnish gone yellow
+  const hang = (g, tx, aspect, w, x, y, z, ry) => {
+    const o = g.scene.clone(true); o.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(o), fw = bb.max.x - bb.min.x, fh = bb.max.y - bb.min.y;
+    o.scale.set(w / fw, w / aspect / fh, w / fw); o.position.set(x, y, z); o.rotation.y = ry;
+    o.traverse((c) => { if (!c.isMesh) return; c.layers.enable(1); if (/canvas/i.test(c.material.name)) c.material = new THREE.MeshStandardMaterial({ map: tx, color: 0xcbb98e, roughness: 0.42, name: 'painting' }); });
+    world.add(o);
+  };
+  const [P_ISLE, P_ABBEY, P_NIGHT, P_DEATH] = PAINTINGS;
+  hang(G_FRAME1, P_ISLE, 1.877, 2.7, RX1 - 0.06, 3.95, WIN_Z[1], -Math.PI / 2);
+  hang(G_FRAME1, P_NIGHT, 1.249, 2.2, RX1 - 0.06, 3.95, WIN_Z[3], -Math.PI / 2);
+  hang(G_FRAME1, P_ABBEY, 1.561, 2.05, -4.85, 4.0, RZB + 0.05, 0);
+  hang(G_FRAME2, P_DEATH, 0.789, 1.55, 4.85, 4.0, RZB + 0.05, 0);
   place(G_CLOCK, 1.15, RX1 - 0.6, 0, RZB + 0.6, -Math.PI / 4);
   const clk = place(G_CLOCK, 1.15, RX0 + 0.55, 0, RZF - 0.6, Math.PI * 0.8);
 }
@@ -1135,7 +1341,7 @@ for (const z of [-15.1, -10.1, -5.1, -0.1, 4.9]) {
   { const L = new THREE.PointLight(0xff9a48, 2.2, 0, 2); L.position.set(RX1 - 0.6, 3.3, z); L.userData.radius = 0.15; L.userData.bakeOnly = true; world.add(L); }
 }
 // candle flames: camera-facing billboards with a flickering teardrop (HDR so they bloom)
-const U = { uTime: { value: 0 } };
+
 {
   const n = flameBill.length, geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3)); geo.setIndex([0, 1, 2, 0, 2, 3]);
@@ -1241,29 +1447,45 @@ const moonDepthMat = new THREE.ShaderMaterial({
   vertexShader: '#include <common>\nvarying float vZ;\nvoid main(){\n#include <begin_vertex>\n#include <project_vertex>\nvZ = -mvPosition.z; }',
   fragmentShader: 'varying float vZ; void main(){ gl_FragColor = vec4(vZ, 0., 0., 1.); }', side: THREE.DoubleSide,
 });
+// light from the moon arrives through the windows' glass: follow it back to the glass and take its colour
 const MOONGLSL = /* glsl */`
-uniform sampler2D tMoon; uniform mat4 uMoonVP; uniform vec3 uMoonO, uMoonF;
-float moonVis(vec3 p) {
+uniform sampler2D tMoon, tGlass; uniform mat4 uMoonVP; uniform vec3 uMoonO, uMoonF; uniform float uWinZ[${WIN_Z.length}];
+vec3 glassT(vec3 p) {
+  const vec3 L = vec3(${(-MOON_DIR.x).toFixed(5)}, ${(-MOON_DIR.y).toFixed(5)}, ${(-MOON_DIR.z).toFixed(5)});
+  const float XG = ${(RX0 - 0.38).toFixed(3)};
+  if (p.x <= XG + 0.01) return vec3(1.);
+  vec3 q = p + L * ((XG - p.x) / L.x);
+  float v = (q.y - ${WIN_SILL.toFixed(3)}) / ${GH.toFixed(4)};
+  for (int i = 0; i < ${WIN_Z.length}; i++) {
+    float u = (uWinZ[i] + ${(WIN_W / 2).toFixed(3)} - q.z) / ${WIN_W.toFixed(3)};
+    if (u >= 0. && u <= 1. && v >= 0. && v <= 1.) {
+      vec4 g = texture2D(tGlass, vec2(u, v));
+      return g.a > 0.97 ? vec3(0.) : g.a > 0.5 ? min(g.rgb * 1.25, vec3(1.)) : vec3(0.88);
+    }
+  }
+  return vec3(1.);
+}
+vec3 moonVis(vec3 p) {
   vec4 c = uMoonVP * vec4(p, 1.); vec2 uv = c.xy / c.w * 0.5 + 0.5;
-  if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return 0.;
+  if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec3(0.);
   float d = dot(p - uMoonO, uMoonF);
-  return step(d - 0.06, texture2D(tMoon, uv).r);
+  return step(d - 0.06, texture2D(tMoon, uv).r) * glassT(p);
 }`;
-const moonU = { tMoon: { value: moonRT.texture }, uMoonVP: { value: moonVP }, uMoonO: { value: moonCam.position }, uMoonF: { value: moonFwd } };
+const moonU = { tMoon: { value: moonRT.texture }, tGlass: { value: glassTex }, uWinZ: { value: WIN_Z.slice() }, uMoonVP: { value: moonVP }, uMoonO: { value: moonCam.position }, uMoonF: { value: moonFwd } };
 const moonStaticRT = new THREE.WebGLRenderTarget(moonRT.width, moonRT.height, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
 // the ghosts go into the moon's depth on top of the cached room: a min blend, no depth buffer needed
 const moonDepthMinMat = moonDepthMat.clone();
 Object.assign(moonDepthMinMat, { blending: THREE.CustomBlending, blendEquation: THREE.MinEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthTest: false, depthWrite: false });
 // soft-edged moon shadow for surfaces: the four nearest texels, compared, then interpolated
 const MOONPCF = /* glsl */`
-float moonVisPCF(vec3 p) {
+vec3 moonVisPCF(vec3 p) {
   vec4 c = uMoonVP * vec4(p, 1.); vec2 uv = c.xy / c.w * 0.5 + 0.5;
-  if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return 0.;
+  if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec3(0.);
   float d = dot(p - uMoonO, uMoonF) - 0.04;
   vec2 ts = vec2(textureSize(tMoon, 0)), f = uv * ts - 0.5, i = floor(f), w = f - i;
   float a = step(d, texture2D(tMoon, (i + vec2(0.5, 0.5)) / ts).r), b = step(d, texture2D(tMoon, (i + vec2(1.5, 0.5)) / ts).r);
   float e = step(d, texture2D(tMoon, (i + vec2(0.5, 1.5)) / ts).r), g = step(d, texture2D(tMoon, (i + vec2(1.5, 1.5)) / ts).r);
-  return mix(mix(a, b, w.x), mix(e, g, w.x), w.y);
+  return mix(mix(a, b, w.x), mix(e, g, w.x), w.y) * glassT(p);
 }
 `;
 
@@ -1415,7 +1637,8 @@ world.traverse((o) => { if (o.isInstancedMesh && o.material.isMeshStandardMateri
 // lamps that only exist for the bake (the sconces light the walls, nothing that moves)
 for (const L of bakeLights) if (L.userData.bakeOnly) L.parent.remove(L);
 for (const s of spots) s.intensity *= 0.45;   // the static room has the spots baked in; live, they only light the ghosts
-for (const c of candlelights) c.L.parent.remove(c.L);   // the candelabra are baked into the room too; the ghosts take the chandeliers and spots
+for (const c of candlelights) c.L.parent.remove(c.L);
+world.traverse((o) => { if (o.isLight) o.layers.enable(5); });   // (the lights must be visible to the sheer ghosts' own pass)   // the candelabra are baked into the room too; the ghosts take the chandeliers and spots
 renderMoonStatic();
 
 // ============================================================================ the ghosts
@@ -1423,10 +1646,13 @@ const linenNor = T_LINEN[1];
 // woven normal maps, made here: tileable, a few mm per thread, every thread a little uneven (slubs)
 const FABRICS = {
   //        threads/tile, weave, thread width, tile (m), normal strength, and the material
-  tulle:   { cells: 20, kind: 'net', tile: 0.04, ns: 0.7, m: { roughness: 0.5, sheenRoughness: 0.35, specularIntensity: 0.5, anisotropy: 0 } },
-  chiffon: { cells: 60, kind: 'plain', tw: 0.8, slub: 0.3, tile: 0.03, ns: 0.35, m: { roughness: 0.36, sheenRoughness: 0.3, specularIntensity: 0.7, anisotropy: 0.55 } },
+  // silk: two Kajiya-Kay-style lobes, one along each thread family (after Irawan & Marschner's woven-cloth model), the
+  // warp's and the weft's in their own colours (shot silk). wool: asperity scattering at grazing angles and fibres
+  // breaking the silhouette. Everything also keeps three's Charlie sheen.
+  tulle:   { cells: 20, kind: 'net', tile: 0.04, ns: 0.7, silk: [0.35, 0.25, 90], m: { roughness: 0.55, sheenRoughness: 0.35, specularIntensity: 0.35, anisotropy: 0 } },
+  chiffon: { cells: 60, kind: 'plain', tw: 0.8, slub: 0.3, tile: 0.03, ns: 0.35, silk: [0.6, 0.45, 140], shot: [[1.02, 0.94, 1.08], [0.9, 1.04, 0.98]], m: { roughness: 0.5, sheenRoughness: 0.3, specularIntensity: 0.3, anisotropy: 0 } },
   linen:   { cells: 48, kind: 'plain', tw: 0.95, slub: 0.35, tile: 0.085, ns: 1.0, m: { roughness: 0.88, sheenRoughness: 0.6, specularIntensity: 0.3, anisotropy: 0 } },
-  twill:   { cells: 40, kind: 'twill', tw: 1.0, slub: 0.4, fuzz: 1, tile: 0.06, ns: 0.75, m: { roughness: 1.0, sheenRoughness: 0.95, specularIntensity: 0.12, anisotropy: 0 } },
+  twill:   { cells: 40, kind: 'twill', tw: 1.0, slub: 0.4, fuzz: 1, fibres: 1, tile: 0.06, ns: 0.75, wool: [0.035, 0.032, 0.038], m: { roughness: 1.0, sheenRoughness: 0.95, specularIntensity: 0.12, anisotropy: 0 } },
 };
 const weaveCache = {};
 function weaveTex(name) {
@@ -1452,6 +1678,12 @@ function weaveTex(name) {
     }
     h[y * N + x] = v;
   }
+  if (F.fibres) {   // loose fibres lying across the surface: short curved strokes, raised
+    for (let f = 0; f < 2600; f++) {
+      let x = rnd() * N, y = rnd() * N, a = rnd() * Math.PI * 2; const len = 12 + rnd() * 40, k = (rnd() - 0.5) * 0.08, hgt = 0.25 + rnd() * 0.35;
+      for (let s = 0; s < len; s++) { a += k; x += Math.cos(a); y += Math.sin(a); const xi = ((Math.round(x) % N) + N) % N, yi = ((Math.round(y) % N) + N) % N; h[yi * N + xi] = Math.max(h[yi * N + xi], hgt + h[yi * N + xi] * 0.5); }
+    }
+  }
   const cv = document.createElement('canvas'); cv.width = cv.height = N; const cx = cv.getContext('2d'), im = cx.createImageData(N, N), k = F.ns * 3.0;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const H = (xx, yy) => h[((yy + N) % N) * N + ((xx + N) % N)];
@@ -1462,6 +1694,85 @@ function weaveTex(name) {
   const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; t.colorSpace = THREE.NoColorSpace;
   return (weaveCache[name] = t);
 }
+// bobbin lace for the bride's hem (one tile, 17 cm wide, 42 cm deep, ~0.33 mm a pixel): a hexagonal réseau ground,
+// a rosette and leafy vine in dense cloth stitch, every motif outlined in a raised cord (cordonnet), scalloped
+// edge with picots. r: relief height, g: thread coverage as a signed distance, b: inside the lace (above the scallops)
+const LACE_W = 0.17, LACE_H = 0.42;
+const laceTex = (() => {
+  const NW = 512, NH = Math.round(NW * LACE_H / LACE_W), px = LACE_W / NW, data = new Uint8Array(NW * NH * 4);
+  const seg = (x, y, ax, ay, bx, by) => { const ex = bx - ax, ey = by - ay, t = clamp(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey), 0, 1); return Math.hypot(x - ax - ex * t, y - ay - ey * t); };
+  const hexD = (x, y, c) => {   // distance to the edges of a hexagonal net of cell c
+    const sx = c * Math.sqrt(3), sy = c * 3, gx = ((x % sx) + sx) % sx, gy = ((y % sy) + sy) % sy;
+    let best = 9; for (const [ox, oy] of [[0, 0], [sx, 0], [0, sy], [sx, sy], [sx / 2, sy / 2]]) { const dx = gx - ox, dy = gy - oy; best = Math.min(best, Math.hypot(dx, dy)); }
+    // distance from the nearest cell centre → distance to the cell's edge
+    return Math.abs(c - best);
+  };
+  for (let j = 0; j < NH; j++) for (let i = 0; i < NW; i++) {
+    const x = (i + 0.5) * px, y = (j + 0.5) * px, o = (j * NW + i) * 4;
+    // scalloped hem: three arcs a tile, the edge cord along them, picot loops hanging below
+    const sw = LACE_W / 3, fx = ((x % sw) + sw) % sw / sw, yb = 0.012 + 0.026 * (1 - Math.sin(Math.PI * fx));
+    const inside = y > yb;
+    let sd = 9, hgt = 0, fill = 0;
+    const cord = (d, r) => { if (d - r < sd) sd = d - r; const hh = d < r ? Math.sqrt(1 - (d / r) * (d / r)) : 0; hgt = Math.max(hgt, hh); };
+    cord(Math.abs(y - yb) * 0.9, 0.0013);
+    { const k = Math.round(x / 0.008), xk = k * 0.008, fk = ((xk % sw) + sw) % sw / sw, ybk = 0.012 + 0.026 * (1 - Math.sin(Math.PI * fk)); cord(Math.abs(Math.hypot(x - xk, y - (ybk - 0.0026)) - 0.0018), 0.00035); }
+    if (inside) {
+      // the ground
+      const nd = hexD(x, y, 0.0016); if (nd - 0.00022 < sd) { sd = Math.min(sd, nd - 0.00022); hgt = Math.max(hgt, 0.3 * (nd < 0.00022 ? 1 : 0)); }
+      // the rosette: six petals in cloth stitch round an open centre
+      const rx = x - LACE_W / 2, ry = y - 0.13, rr = Math.hypot(rx, ry), ra = Math.atan2(ry, rx), pet = 0.047 + 0.017 * Math.cos(ra * 6);
+      if (rr < pet && rr > 0.013) { const inner = Math.min(pet - rr, rr - 0.013); sd = Math.min(sd, -inner); fill = 1; }
+      cord(Math.abs(rr - pet) * 0.85, 0.0012); cord(Math.abs(rr - 0.013), 0.0011);
+      cord(Math.abs(Math.sin(ra * 3)) * rr * 0.9 + (rr > 0.013 ? 0 : 9), 0.0005);   // spokes in the open centre
+      for (let p = 0; p < 6; p++) { const t = p / 6 * Math.PI * 2; cord(seg(x, y, LACE_W / 2 + Math.cos(t) * 0.016, 0.13 + Math.sin(t) * 0.016, LACE_W / 2 + Math.cos(t) * 0.05, 0.13 + Math.sin(t) * 0.05), 0.0006); }
+      // the vine and its leaves
+      const vy = 0.28 + 0.032 * Math.sin(2 * Math.PI * x / LACE_W), slope = 0.032 * 2 * Math.PI / LACE_W * Math.cos(2 * Math.PI * x / LACE_W);
+      cord(Math.abs(y - vy) / Math.sqrt(1 + slope * slope), 0.0012);
+      for (let l = 0; l < 4; l++) {
+        const lx = (l + 0.5) * LACE_W / 4, ly = 0.28 + 0.032 * Math.sin(2 * Math.PI * lx / LACE_W), up = l & 1 ? 1 : -1;
+        const ang = Math.atan(0.032 * 2 * Math.PI / LACE_W * Math.cos(2 * Math.PI * lx / LACE_W)) + up * 0.9, cx = lx + Math.cos(ang) * 0.02, cy = ly + Math.sin(ang) * 0.02;
+        const qx = (x - cx) * Math.cos(-ang) - (y - cy) * Math.sin(-ang), qy = (x - cx) * Math.sin(-ang) + (y - cy) * Math.cos(-ang);
+        const el = Math.hypot(qx / 0.019, qy / 0.0085) - 1;
+        if (el < 0) { sd = Math.min(sd, el * 0.0085); fill = 1; }
+        cord(Math.abs(el) * 0.0085, 0.001); cord(Math.abs(qy) + (Math.abs(qx) < 0.017 ? 0 : 9), 0.0004);
+      }
+      // little dots, and the footing cords along the top
+      for (const [dx, dy] of [[0.025, 0.06], [0.145, 0.06], [0.04, 0.2], [0.13, 0.2], [0.085, 0.36]]) { const dd = Math.hypot(x - dx, y - dy) - 0.0042; if (dd < 0) { sd = Math.min(sd, dd); fill = 1; } cord(Math.abs(dd + 0.0042 - 0.0042), 0.0009); }
+      cord(Math.abs(y - 0.4), 0.001); cord(Math.abs(y - 0.408), 0.0006);
+    }
+    if (fill) hgt = Math.max(hgt, 0.5 + 0.12 * Math.sin((x + y) / 0.0007) * Math.sin((x - y) / 0.0007));   // cloth stitch: a fine woven relief
+    data[o] = Math.round(clamp(hgt, 0, 1) * 255); data[o + 1] = Math.round(clamp(0.5 - sd / 0.003, 0, 1) * 255); data[o + 2] = inside ? 255 : 0; data[o + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, NW, NH); t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = ANISO; t.needsUpdate = true;
+  return t;
+})();
+const FLOAT_LINEAR = renderer.extensions.has('OES_texture_float_linear');
+// the coverage of a ghost's fabric at a point: tulle/weave density × torn edges (anti-aliased signed distance) × the
+// lace where there is lace × wool fibres at the silhouette. Shared by the lit material and the transparency pass.
+const GHOST_ALPHA = /* glsl */`
+uniform sampler2D tLaceC, tLace; uniform float uLaceTiles, uLaceCut;
+float laceH = 0., laceCov = 0.;
+float ghostAlpha(vec2 uv, vec3 nG, vec3 vDir) {
+  vec2 am = texture2D(alphaMap, uv).rg;
+  float a = am.r * clamp((am.g - 0.5) / max(fwidth(am.g), 1e-4) + 0.5, 0., 1.);
+  #ifdef LACE
+  vec2 lc = texture2D(tLaceC, uv).rg;
+  float lv = (lc.y - uLaceCut) / ${LACE_H.toFixed(3)};
+  if (lv <= 0.) a = 0.;   // (the lace is the hem: no tulle below it)
+  else if (lv < 1.) {
+    vec4 l = texture2D(tLace, vec2(lc.x, clamp(lv, 0., 1.)));
+    laceCov = clamp((l.g - 0.5) / max(fwidth(l.g), 1e-4) + 0.5, 0., 1.);
+    laceH = l.r;
+    a = mix(laceCov * 0.97, max(a, laceCov * 0.97), l.b);
+  }
+  #endif
+  #ifdef FUZZ
+  float ndv = abs(dot(normalize(nG), vDir));
+  a *= 1. - smoothstep(0.4, 0.04, ndv) * step(0.45, vn2(uv * 3000.)) * 0.95;
+  #endif
+  return a;
+}
+`;
 // the visible garment: a mesh whose vertices the worker moves every frame
 class GhostView {
   constructor(L, idx, B) {
@@ -1475,45 +1786,102 @@ class GhostView {
     const mk = (data, srgb) => { const t = new THREE.DataTexture(data, B.tex.N, B.tex.N); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = Math.min(8, ANISO); t.needsUpdate = true; return t; };
     const ct = mk(B.tex.col, true), at = mk(B.tex.alp, false);
     const FAB = FABRICS[L.fabric], nor = weaveTex(L.fabric).clone(); nor.repeat.set(2 * B.Rmax / FAB.tile, 2 * B.Rmax / FAB.tile); nor.needsUpdate = true;
-    const sheer = L.sheer < 0.95;
-    this.u = { uAppear: { value: 0 }, uTransl: { value: L.transl }, uGlow: { value: L.glow }, uTime: U.uTime };
-    // physical fabric with sheen, back-lit translucency, a faint spectral glow, and a dissolve when (de)materialising
-    const mat = this.mat = new THREE.MeshPhysicalMaterial({
-      map: ct, alphaMap: at, normalMap: nor, normalScale: new THREE.Vector2(FAB.ns, FAB.ns),
-      sheen: 1, sheenColor: new THREE.Color(...L.sheen).multiplyScalar(0.7), side: THREE.DoubleSide,
-      transparent: sheer, depthWrite: !sheer, alphaTest: sheer ? 0.01 : 0.5, alphaToCoverage: !sheer, envMapIntensity: 0.8, ...FAB.m,
-    });
-    mat.customProgramCacheKey = () => 'ghost' + (sheer ? 's' : 'o') + (FAB.m.anisotropy ? 'a' : '');
+    const sheer = this.sheer = L.sheer < 0.95;
+    let laceC = null;
+    if (B.tex.lc) {   // (float, so the coordinate along the hem stays exact; half float if float can't be filtered)
+      const NL = Math.round(Math.sqrt(B.tex.lc.length / 2));
+      laceC = FLOAT_LINEAR ? new THREE.DataTexture(B.tex.lc, NL, NL, THREE.RGFormat, THREE.FloatType) : new THREE.DataTexture(Uint16Array.from(B.tex.lc, THREE.DataUtils.toHalfFloat), NL, NL, THREE.RGFormat, THREE.HalfFloatType);
+      laceC.minFilter = laceC.magFilter = THREE.LinearFilter; laceC.needsUpdate = true;
+    }
+    this.u = { uAppear: { value: 0 }, uTransl: { value: L.transl }, uGlow: { value: L.glow }, uTime: U.uTime,
+      tLaceC: { value: laceC }, tLace: { value: laceTex }, uLaceTiles: { value: B.tex.laceTiles || 1 }, uLaceCut: { value: B.tex.laceCut || 0 },
+      uSilk: { value: new THREE.Vector3(...(FAB.silk || [0, 0, 1])) }, uShotA: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[0] : [1, 1, 1])) }, uShotB: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[1] : [1, 1, 1])) },
+      uWool: { value: new THREE.Vector3(...(FAB.wool || [0, 0, 0])) }, tSceneDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) } };
+    const defs = {}; if (B.tex.lc) defs.LACE = ''; if (FAB.silk) defs.SILK = ''; if (FAB.shot) defs.SHOT = ''; if (FAB.wool) defs.FUZZ = '';
     const DISS = 'float dn = vn2(vAlphaMapUv * 46.) * 0.55 + vn2(vAlphaMapUv * 140.) * 0.3 + vn2(vAlphaMapUv * 9.) * 0.15;';
-    mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, this.u, moonU);
-      sh.vertexShader = 'varying vec3 vBakeE, vWPb;\n' + rep(sh.vertexShader, '#include <project_vertex>', WPB(''));
-      sh.fragmentShader = 'varying vec3 vBakeE, vWPb;\n' + MOONGLSL + MOONPCF + rep(sh.fragmentShader, '#include <lights_fragment_begin>', LFB_LIVE);
-      sh.fragmentShader = 'uniform float uAppear, uTransl, uGlow, uTime;\n' + NOISE + sh.fragmentShader;
-      sh.fragmentShader = rep(sh.fragmentShader, '#include <alphamap_fragment>', `{ vec2 am = texture2D(alphaMap, vAlphaMapUv).rg; float fw = max(fwidth(am.g), 1e-4);
-        diffuseColor.a *= am.r * clamp((am.g - 0.5) / fw + 0.5, 0., 1.); }`);
-      sh.fragmentShader = rep(sh.fragmentShader, '#include <alphatest_fragment>', `{ ${DISS} if (dn > uAppear * 1.25 - 0.12) discard; }\n#include <alphatest_fragment>`);
-      sh.fragmentShader = rep(sh.fragmentShader, '#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
-        'vec3 irradiance = dotNL * directLight.color;',
-        'vec3 irradiance = dotNL * directLight.color;\n\treflectedLight.directDiffuse += uTransl * saturate( dot( -geometryNormal, directLight.direction ) ) * directLight.color * BRDF_Lambert( material.diffuseColor );'));
-      sh.fragmentShader = rep(sh.fragmentShader, '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        { ${DISS}
-          float edge = smoothstep(0.08, 0.0, uAppear * 1.25 - 0.12 - dn) * step(uAppear, 0.995);
-          float pulse = 0.7 + 0.3 * vn2(vAlphaMapUv * 6. + uTime * 0.25);
-          totalEmissiveRadiance += diffuseColor.rgb * uGlow * pulse + vec3(0.55, 0.75, 1.0) * edge * 2.0; }`);
+    // the same bump trick three uses for bump maps (Mikkelsen), on the lace's relief
+    const BUMP = `vec3 laceBump(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDir) {
+      vec3 vSigmaX = normalize(dFdx(surf_pos.xyz)), vSigmaY = normalize(dFdy(surf_pos.xyz)), vN = surf_norm;
+      vec3 R1 = cross(vSigmaY, vN), R2 = cross(vN, vSigmaX); float fDet = dot(vSigmaX, R1) * faceDir;
+      vec3 vGrad = sign(fDet) * (dHdxy.x * R1 + dHdxy.y * R2); return normalize(abs(fDet) * surf_norm - vGrad); }
+      vec3 gT = vec3(1., 0., 0.), gB = vec3(0., 1., 0.);
+    `;
+    const make = (variant) => {   // 'lit': the lit fabric; 'oit': lit, weighted for blended transparency; 'reveal': coverage only
+      const lit = variant !== 'reveal';
+      const m = lit ? new THREE.MeshPhysicalMaterial({
+        map: ct, alphaMap: at, normalMap: nor, normalScale: new THREE.Vector2(FAB.ns, FAB.ns),
+        sheen: 1, sheenColor: new THREE.Color(...L.sheen).multiplyScalar(0.7), side: THREE.DoubleSide, envMapIntensity: 0.8, ...FAB.m,
+        transparent: sheer, depthWrite: !sheer, alphaTest: sheer ? 0.004 : 0.5, alphaToCoverage: !sheer,
+      }) : new THREE.MeshBasicMaterial({ alphaMap: at, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false });
+      m.defines = { ...defs, ...(variant === 'oit' ? { OIT: '' } : {}) };
+      if (variant === 'oit') Object.assign(m, { transparent: true, depthWrite: false, depthTest: false, forceSinglePass: true, alphaToCoverage: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
+      if (variant === 'reveal') Object.assign(m, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
+      m.customProgramCacheKey = () => 'ghost-' + variant + (sheer ? 's' : 'o') + Object.keys(defs).join('');
+      m.onBeforeCompile = (sh) => {
+        Object.assign(sh.uniforms, this.u, moonU);
+        const head = 'uniform float uAppear, uTransl, uGlow, uTime; uniform vec3 uSilk, uShotA, uShotB, uWool; uniform sampler2D tSceneDepth; uniform vec2 uRes;\n' + NOISE;
+        if (lit) {
+          sh.vertexShader = 'varying vec3 vBakeE, vWPb;\n' + rep(sh.vertexShader, '#include <project_vertex>', WPB(''));
+          sh.fragmentShader = 'varying vec3 vBakeE, vWPb;\n' + MOONGLSL + MOONPCF + rep(sh.fragmentShader, '#include <lights_fragment_begin>', LFB_LIVE);
+          sh.fragmentShader = head + BUMP + sh.fragmentShader;
+          sh.fragmentShader = rep(sh.fragmentShader, '#include <alphamap_fragment>', 'diffuseColor.a *= ghostAlpha(vAlphaMapUv, vNormal, normalize(vViewPosition));');
+          // the lace: thread colour, darker in its hollows, and its relief in the shading normal; silk's thread directions
+          sh.fragmentShader = rep(sh.fragmentShader, '#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            #ifdef LACE
+            if (laceCov > 0.) { normal = laceBump(-vViewPosition, normal, vec2(dFdx(laceH), dFdy(laceH)) * 1.6, faceDirection); }
+            #endif
+            #ifdef USE_NORMALMAP_TANGENTSPACE
+            gT = normalize(tbn[0]); gB = normalize(tbn[1]);
+            #endif`);
+          sh.fragmentShader = rep(sh.fragmentShader, '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            #ifdef LACE
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.02, 0.98, 0.9) * (0.62 + 0.38 * laceH), laceCov);
+            #endif
+            #ifdef SHOT
+            { float g = pow(1. - abs(dot(normal, normalize(vViewPosition))), 1.4); diffuseColor.rgb *= mix(uShotA, uShotB, g); }
+            #endif
+            #ifdef FUZZ
+            { float g = pow(1. - abs(dot(normal, normalize(vViewPosition))), 3.); totalEmissiveRadiance += uWool * g * 0.05; }
+            #endif
+            { ${DISS}
+              float edge = smoothstep(0.08, 0.0, uAppear * 1.25 - 0.12 - dn) * step(uAppear, 0.995);
+              float pulse = 0.7 + 0.3 * vn2(vAlphaMapUv * 6. + uTime * 0.25);
+              totalEmissiveRadiance += diffuseColor.rgb * uGlow * pulse + vec3(0.55, 0.75, 1.0) * edge * 2.0; }`);
+          sh.fragmentShader = rep(sh.fragmentShader, '#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+            'vec3 irradiance = dotNL * directLight.color;',
+            `vec3 irradiance = dotNL * directLight.color;
+            reflectedLight.directDiffuse += uTransl * saturate( dot( -geometryNormal, directLight.direction ) ) * directLight.color * BRDF_Lambert( material.diffuseColor );
+            #ifdef SILK
+            { vec3 Hh = normalize(directLight.direction + geometryViewDir); float tH = dot(gT, Hh), bH = dot(gB, Hh);
+              float lw = pow(max(0., 1. - tH * tH), uSilk.z), lf = pow(max(0., 1. - bH * bH), uSilk.z * 0.6);
+              reflectedLight.directSpecular += irradiance * (uSilk.x * lw * uShotA + uSilk.y * lf * uShotB) * 0.5; }
+            #endif
+            #ifdef FUZZ
+            { float g = pow(1. - saturate(dot(geometryNormal, geometryViewDir)), 3.);
+              reflectedLight.directDiffuse += directLight.color * saturate((dot(geometryNormal, directLight.direction) + 0.6) / 1.6) * uWool * g; }
+            #endif`));
+        } else {
+          sh.fragmentShader = head + rep(sh.fragmentShader, '#include <alphamap_fragment>', 'diffuseColor.a *= ghostAlpha(vAlphaMapUv, vec3(0., 0., 1.), vec3(0., 0., 1.));');
+        }
+        sh.fragmentShader = rep(sh.fragmentShader, '#include <alphamap_pars_fragment>', '#include <alphamap_pars_fragment>\n' + GHOST_ALPHA);
+        sh.fragmentShader = rep(sh.fragmentShader, '#include <alphatest_fragment>', `{ ${DISS} if (dn > uAppear * 1.25 - 0.12) discard; }
+          #if defined(OIT) || !defined(STANDARD)
+          if (gl_FragCoord.z > texture2D(tSceneDepth, gl_FragCoord.xy / uRes).x + 1e-6) discard;   // depth test against the room by hand
+          #endif
+          #include <alphatest_fragment>`);
+        // weighted blended OIT (McGuire & Bavoil 2013, eq. 9): premultiplied colour and coverage, weighted by depth
+        if (variant === 'oit') sh.fragmentShader = rep(sh.fragmentShader, '#include <opaque_fragment>', `{
+            float a = clamp(diffuseColor.a, 0., 1.), z = vViewPosition.z;
+            float w = a * clamp(10. / (1e-5 + pow(z / 5., 2.) + pow(z / 200., 6.)), 1e-2, 3e3);
+            gl_FragColor = vec4(outgoingLight * a, a) * w; }`);
+        if (variant === 'reveal') sh.fragmentShader = rep(sh.fragmentShader, '#include <opaque_fragment>', 'gl_FragColor = vec4(clamp(diffuseColor.a, 0., 1.));');
+      };
+      return m;
     };
+    const mat = this.mat = make('lit');
+    if (sheer) { this.matOIT = make('oit'); this.matReveal = make('reveal'); }
     const mesh = this.mesh = new THREE.Mesh(geo, mat);
-    mesh.frustumCulled = false; mesh.layers.enable(3); mesh.renderOrder = 2;
-    // shadow caster: dithered by the fabric's own density, so sheer veils cast thin shadows
-    const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaMap: at, alphaTest: 0.001 });
-    dm.onBeforeCompile = (sh) => {
-      sh.uniforms.uAppear = this.u.uAppear;
-      sh.fragmentShader = 'uniform float uAppear;\n' + NOISE + rep(sh.fragmentShader, '#include <alphatest_fragment>', `
-        { vec2 am = texture2D(alphaMap, vAlphaMapUv).rg; float aH = am.r * step(0.5, am.g);
-          if (aH < h21(gl_FragCoord.xy + fract(vAlphaMapUv * 911.))) discard;
-          ${DISS} if (dn > uAppear * 1.25 - 0.12) discard; }`);
-    };
-    mesh.customDepthMaterial = dm;
+    mesh.frustumCulled = false; mesh.layers.set(sheer ? 5 : 0); mesh.layers.enable(3); mesh.renderOrder = 2;   // (sheer ones: layer 5, drawn by the transparency pass)
     mesh.visible = false; world.add(mesh);
     this.active = false; this.pose = null; this.t0 = 0;
     this.frameH = new THREE.Matrix4(); this.frameT = new THREE.Matrix4();
@@ -1544,7 +1912,7 @@ const MOTES = LITE ? 2500 : 7000;
         vec3 p = position; float s = aS * 50.;
         p += vec3(sin(uTime * 0.05 + s) * 0.6, sin(uTime * 0.031 + s * 1.7) * 0.4 + uTime * 0.004, cos(uTime * 0.043 + s * 1.3) * 0.6);
         p.y = mod(p.y, ${HC.toFixed(1)});
-        float m = moonVis(p);
+        float m = dot(moonVis(p), vec3(0.333));
         vB = m * (0.6 + 0.4 * sin(uTime * 2. + s * 9.)) + 0.03;
         vec4 mv = viewMatrix * vec4(p, 1.);
         gl_Position = projectionMatrix * mv;
@@ -1579,12 +1947,14 @@ const copyU = { tSrc: { value: null } };
 const copyMat = fsMat(copyU, 'uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tSrc, vUv); }');
 function pass(mat, target) { fsMesh.material = mat; renderer.setRenderTarget(target); renderer.render(fsScene, fsCam); }
 const HF = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
-let W = 1, H = 1, hdrRT, compRT, dofRT, volRT, volRT2, bloomRTs = [];
+let W = 1, H = 1, hdrRT, compRT, dofRT, volRT, volRT2, bloomRTs = [], accRT, revRT, oitRT, taaRT = [], taaValid = false;
 function makeRTs() {
   W = Math.max(1, Math.floor(innerWidth * dpr)); H = Math.max(1, Math.floor(innerHeight * dpr));
-  for (const r of [hdrRT, compRT, dofRT, volRT, volRT2, ...bloomRTs]) r && r.dispose();
+  for (const r of [hdrRT, compRT, dofRT, volRT, volRT2, ...bloomRTs, accRT, revRT, oitRT, ...taaRT]) r && r.dispose();
   hdrRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: LITE ? 0 : 4, depthBuffer: true, depthTexture: new THREE.DepthTexture(W, H, THREE.FloatType) });
   compRT = new THREE.WebGLRenderTarget(W, H, HF); dofRT = new THREE.WebGLRenderTarget(W, H, HF);
+  accRT = new THREE.WebGLRenderTarget(W, H, HF); revRT = new THREE.WebGLRenderTarget(W, H, HF); oitRT = new THREE.WebGLRenderTarget(W, H, HF);
+  taaRT = [new THREE.WebGLRenderTarget(W, H, HF), new THREE.WebGLRenderTarget(W, H, HF)]; taaValid = false;
   const vw = Math.ceil(W / 4), vh = Math.ceil(H / 4);
   volRT = new THREE.WebGLRenderTarget(vw, vh, HF); volRT2 = new THREE.WebGLRenderTarget(vw, vh, HF);
   reflRT.setSize(Math.ceil(W / 2), Math.ceil(H / 2));
@@ -1622,9 +1992,12 @@ const volMat = fsMat(volU, NOISE + DEPTHGLSL + MOONGLSL + `
   void main() {
     float d = texture2D(tDepth, vUv).x;
     vec3 wp = worldAt(vUv, d), ro = uCamPos, rd = wp - ro; float tMax = min(length(rd), 45.); rd = normalize(rd);
+    // the haze is inside the ballroom only: stop where the ray leaves the room (through a window, say)
+    { vec3 bmin = vec3(${(RX0 - 0.4).toFixed(2)}, -0.1, ${(RZB - 1.2).toFixed(2)}), bmax = vec3(${RX1.toFixed(2)}, ${HC.toFixed(2)}, ${RZF.toFixed(2)});
+      vec3 t1 = (bmin - ro) / rd, t2 = (bmax - ro) / rd, tf = max(t1, t2); tMax = min(tMax, min(min(tf.x, tf.y), tf.z)); }
     float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * vec2(5.588, 3.17), vec2(0.06711056, 0.00583715))));
     float dt = tMax / float(uSteps), T = 1.; vec3 L = vec3(0.);
-    float pm = hg(dot(rd, uMoonDir), 0.55) + 0.25 * hg(dot(rd, uMoonDir), -0.2);
+    float pm = hg(dot(rd, uMoonDir), 0.4) + 0.25 * hg(dot(rd, uMoonDir), -0.2);
     for (int i = 0; i < 64; i++) {
       if (i >= uSteps) break;
       vec3 p = ro + rd * (float(i) + jit) * dt;
@@ -1656,21 +2029,62 @@ const blurMat = fsMat(blurU, DEPTHGLSL + `uniform sampler2D tVol; uniform vec2 u
   }`);
 // composite the haze over the scene
 const compU = { tScene: { value: null }, tVol: { value: null } };
+// the sheer ghosts over the room: average weighted colour × (1 − revealage) + room × revealage
+const oitU = { tBg: { value: null }, tAcc: { value: null }, tRev: { value: null } };
+const oitMat = fsMat(oitU, `uniform sampler2D tBg, tAcc, tRev; varying vec2 vUv;
+  void main(){ vec4 a = texture2D(tAcc, vUv); float r = texture2D(tRev, vUv).r; vec3 bg = texture2D(tBg, vUv).rgb;
+    gl_FragColor = vec4(a.rgb / clamp(a.a, 1e-4, 5e4) * (1. - r) + bg * r, 1.); }`);
+const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); WHITE.needsUpdate = true;
+// temporal anti-aliasing: the camera is jittered by a sub-pixel Halton offset every frame; each pixel is reprojected
+// into the last frame (from its depth, the camera's motion), the history clipped to the neighbourhood's colour box
+// (variance clipping, in YCoCg, on tonemapped values) and blended in. Ghosts have no motion vectors; the clip handles them.
+const taaU = { ...camU, tCur: { value: null }, tHist: { value: null }, uPrevVP: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uValid: { value: 0 } };
+const taaMat = fsMat(taaU, DEPTHGLSL + `uniform sampler2D tCur, tHist; uniform mat4 uPrevVP; uniform vec2 uPx; uniform float uValid; varying vec2 vUv;
+  vec3 tm(vec3 c) { return c / (1. + max(c.r, max(c.g, c.b))); }
+  vec3 itm(vec3 c) { return c / max(1e-4, 1. - max(c.r, max(c.g, c.b))); }
+  vec3 toY(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
+  vec3 fromY(vec3 y) { return vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z); }
+  vec3 hist(vec2 uv) {   // Catmull-Rom history fetch, five bilinear taps (keeps it sharp)
+    vec2 ts = 1. / uPx, sp = uv * ts, tp = floor(sp - 0.5) + 0.5, f = sp - tp;
+    vec2 w0 = f * (-0.5 + f * (1. - 0.5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2. - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2, t0 = (tp - 1.) * uPx, t3 = (tp + 2.) * uPx, t12 = (tp + w2 / w12) * uPx;
+    vec3 r = texture2D(tHist, vec2(t12.x, t0.y)).rgb * w12.x * w0.y + texture2D(tHist, vec2(t0.x, t12.y)).rgb * w0.x * w12.y + texture2D(tHist, t12).rgb * w12.x * w12.y
+           + texture2D(tHist, vec2(t3.x, t12.y)).rgb * w3.x * w12.y + texture2D(tHist, vec2(t12.x, t3.y)).rgb * w12.x * w3.y;
+    float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(r / wsum, 0.);
+  }
+  void main(){
+    vec3 c = texture2D(tCur, vUv).rgb, m1 = vec3(0.), m2 = vec3(0.); float dmin = 1.;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      vec2 o = vec2(float(i), float(j)) * uPx; vec3 y = toY(tm(texture2D(tCur, vUv + o).rgb)); m1 += y; m2 += y * y;
+      dmin = min(dmin, texture2D(tDepth, vUv + o).x);
+    }
+    vec3 mu = m1 / 9., sg = sqrt(max(m2 / 9. - mu * mu, 0.));
+    vec4 pc = uPrevVP * vec4(worldAt(vUv, dmin), 1.); vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
+    float ok = uValid * step(0., puv.x) * step(puv.x, 1.) * step(0., puv.y) * step(puv.y, 1.);
+    vec3 cy = toY(tm(c)), hy = toY(tm(hist(puv)));
+    // clip the history toward the current colour, into the neighbourhood's box
+    vec3 lo = mu - 1.1 * sg, hi = mu + 1.1 * sg, ctr = 0.5 * (lo + hi), ext = 0.5 * (hi - lo) + 1e-5, v = hy - ctr, ua = abs(v / ext);
+    float mx = max(ua.x, max(ua.y, ua.z)); if (mx > 1.) hy = ctr + v / mx;
+    vec3 outY = mix(cy, hy, 0.9 * ok);
+    gl_FragColor = vec4(itm(clamp(fromY(outY), 0., 0.999)), 1.);
+  }`);
 const compMat = fsMat(compU, `uniform sampler2D tScene, tVol; varying vec2 vUv;
   void main(){ vec4 v = texture2D(tVol, vUv); vec3 c = texture2D(tScene, vUv).rgb; gl_FragColor = vec4(c * v.a + v.rgb, 1.); }`);
 // thin-lens depth of field: a golden-angle gather that respects foreground/background
-const dofU = { ...camU, tColor: { value: null }, uFocus: { value: 5 }, uK: { value: 6 }, uMax: { value: 14 }, uPx: { value: new THREE.Vector2() } };
-const dofMat = fsMat(dofU, DEPTHGLSL + `uniform sampler2D tColor; uniform float uFocus, uK, uMax; uniform vec2 uPx; varying vec2 vUv;
+const dofU = { ...camU, tColor: { value: null }, tRev: { value: null }, uFocus: { value: 5 }, uK: { value: 6 }, uMax: { value: 14 }, uPx: { value: new THREE.Vector2() } };
+const dofMat = fsMat(dofU, DEPTHGLSL + `uniform sampler2D tColor, tRev; uniform float uFocus, uK, uMax; uniform vec2 uPx; varying vec2 vUv;
+  float zAt(vec2 uv) { float z = linZ(texture2D(tDepth, uv).x); return texture2D(tRev, uv).r < 0.75 ? min(z, uFocus) : z; }
   float coc(float z) { return clamp(abs(1. / uFocus - 1. / z) * uK, 0., uMax); }
   void main(){
-    float zc = linZ(texture2D(tDepth, vUv).x), cc = coc(zc);
+    float zc = zAt(vUv), cc = coc(zc);
     vec3 col = texture2D(tColor, vUv).rgb; float tot = 1.;
     float r = 0.6;
     for (int i = 0; i < 64; i++) {
       if (r >= uMax) break;
       float ang = float(i) * 2.39996;
       vec2 uv = vUv + vec2(cos(ang), sin(ang)) * uPx * r;
-      vec3 sc = texture2D(tColor, uv).rgb; float zs = linZ(texture2D(tDepth, uv).x), cs = coc(zs);
+      vec3 sc = texture2D(tColor, uv).rgb; float zs = zAt(uv), cs = coc(zs);
       if (zs > zc) cs = clamp(cs, 0., cc * 2.);
       float m = smoothstep(r - 0.5, r + 0.5, cs);
       col += mix(col / tot, sc, m); tot += 1.;
@@ -1707,6 +2121,8 @@ const finMat = fsMat(finU, `uniform sampler2D tColor, tBloom; uniform float uExp
   void main(){
     vec2 q = vUv - 0.5;
     vec3 c = texture2D(tColor, vUv).rgb;
+    vec2 px = 1. / uRes; vec3 nb = texture2D(tColor, vUv + vec2(px.x, 0.)).rgb + texture2D(tColor, vUv - vec2(px.x, 0.)).rgb + texture2D(tColor, vUv + vec2(0., px.y)).rgb + texture2D(tColor, vUv - vec2(0., px.y)).rgb;
+    c = max(c + (c - nb * 0.25) * 0.35, 0.);   // undo a little of the temporal filter's softness
     c += texture2D(tBloom, vUv).rgb * uBloom;
     c *= uExp;
     c *= 1. - 0.55 * smoothstep(0.25, 0.95, length(q * vec2(uRes.x / uRes.y, 1.) * 0.85));
@@ -1748,7 +2164,8 @@ canvas.addEventListener('pointerup', () => { drag = null; });
 canvas.addEventListener('wheel', (e) => { if (camState.mode === 'free') camState.dist = clamp(camState.dist * Math.exp(e.deltaY * 0.001), 2.5, 18); }, { passive: true });
 function placeCamera(t) {
   let s;
-  if (camState.mode === 'wide') s = { pos: V3(0.0, 1.9, 7.6), tgt: V3(0, 1.5, -8), fov: 34, focus: 9, k: 6 };
+  if (Q.has('look')) { const v = Q.get('look').split(',').map(Number); s = { pos: V3(v[0], v[1], v[2]), tgt: V3(v[3], v[4], v[5]), fov: v[6] || 40, focus: 4, k: 2 }; }   // debugging: ?look=px,py,pz,tx,ty,tz,fov
+  else if (camState.mode === 'wide') s = { pos: V3(0.0, 1.9, 7.6), tgt: V3(0, 1.5, -8), fov: 34, focus: 9, k: 6 };
   else if (camState.mode === 'free') {
     const c = V3(0, 1.6, -4);
     s = { pos: V3(c.x + Math.sin(camState.yaw) * Math.cos(camState.pitch) * camState.dist, c.y - Math.sin(camState.pitch) * camState.dist, c.z + Math.cos(camState.yaw) * Math.cos(camState.pitch) * camState.dist), tgt: c, fov: 38, focus: camState.dist, k: 4 };
@@ -1760,7 +2177,16 @@ function placeCamera(t) {
   camera.lookAt(look);
   frameFov(s.fov);
   dofU.uFocus.value = s.focus; dofU.uK.value = (s.k || 6) * (H / 1080) * (s.fov < 20 ? 1.5 : 1);
+  // a camera cut (or a jump in time) starts the temporal filter afresh
+  if (lastCamPos.distanceToSquared(camera.position) > 0.04 || Math.abs(lastFov - camera.fov) > 0.5 || Math.abs(t - lastCamT) > 0.25) taaValid = false;
+  lastCamPos.copy(camera.position); lastFov = camera.fov; lastCamT = t;
+  // sub-pixel jitter (Halton 2,3)
+  projUn.copy(camera.projectionMatrix);
+  const k = (taaFrame++ % 16) + 1, hal = (b, n) => { let f = 1, r = 0; while (n > 0) { f /= b; r += f * (n % b); n = Math.floor(n / b); } return r; };
+  camera.projectionMatrix.elements[8] += (hal(2, k) - 0.5) * 2 / W; camera.projectionMatrix.elements[9] += (hal(3, k) - 0.5) * 2 / H;
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
+const projUn = new THREE.Matrix4(), prevVP = new THREE.Matrix4(), lastCamPos = V3(1e9, 0, 0); let lastFov = 0, lastCamT = -1e9, taaFrame = 0;
 function frameFov(fov) {
   const a = innerWidth / innerHeight;
   let f = fov;
@@ -1775,8 +2201,25 @@ function lightsAt(t) {
   for (const c of chandeliers) c.L.intensity = 16 * (0.9 + 0.06 * Math.sin(t * 9 + c.seed) * Math.sin(t * 5.1 + c.seed * 3));
   // the moon behind passing cloud, now and then
   const cloud = 0.75 + 0.25 * smooth(-0.3, 0.6, Math.sin(t * 0.06) + 0.4 * Math.sin(t * 0.17 + 1));
-  moon.intensity = 1.9 * cloud;
-  volU.uMoonCol.value.set(moonCol.r, moonCol.g, moonCol.b).multiplyScalar(moon.intensity * 24);
+  const fl = flashAt(t); U.uFlash.value = fl; U.uBoltZ.value = boltZAt(t);
+  const seen = fl > 0.04;
+  SKEL.body.visible = SKEL.heads.visible = SKEL.rags.visible = seen;
+  if (seen) {
+    const strikes = Math.floor(t / FLASH_P), turn = Math.min(1, 0.25 + strikes * 0.22), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pv = SKEL.pivot;
+    const inv = new THREE.Matrix4(), cl = new THREE.Vector3();
+    SKEL.list.forEach((sk, i) => {
+      // the camera in the chair's own frame: the yaw that would face it
+      inv.copy(sk.m).invert(); cl.copy(camera.position).applyMatrix4(inv).sub(pv);
+      const yaw = clamp(Math.atan2(cl.x, cl.z), -1.3, 1.3), pitch = clamp(-Math.atan2(cl.y, Math.hypot(cl.x, cl.z)), -0.5, 0.6);
+      e.set(lerp(0.45, pitch * 0.6, turn), lerp(sk.yaw0, yaw, turn), sk.roll * (1 - turn * 0.5), 'YXZ'); q.setFromEuler(e);
+      m.makeTranslation(pv.x, pv.y, pv.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-pv.x, -pv.y, -pv.z));
+      SKEL.heads.setMatrixAt(i, sk.m.clone().multiply(m));
+    });
+    SKEL.heads.instanceMatrix.needsUpdate = true;
+  }
+  moon.intensity = 1.9 * cloud + fl * 16;   // lightning comes in through the same windows, colour and all
+  moon.color.copy(moonCol).lerp(new THREE.Color(0.85, 0.9, 1.0), fl / (1 + fl));
+  volU.uMoonCol.value.set(moon.color.r, moon.color.g, moon.color.b).multiplyScalar(1.9 * cloud * 24 + fl * 110);
   spots.forEach((s, i) => {
     volU.uSpP.value[i].copy(s.position); volU.uSpD.value[i].copy(s.target.position).sub(s.position).normalize();
     volU.uSpC.value[i].set(s.color.r, s.color.g, s.color.b).multiplyScalar(s.intensity * [1.1, 2.4, 1.8][i]);
@@ -1804,7 +2247,7 @@ const reflCam = new THREE.PerspectiveCamera();
 const _v = V3(), _t = V3();
 function renderReflection() {
   // mirror the camera in the runway plane; oblique near plane clips everything below it
-  reflCam.copy(camera); reflCam.layers.set(0);
+  reflCam.copy(camera); reflCam.layers.set(0); reflCam.layers.enable(5);
   _v.copy(camera.position); _v.y = 2 * RH - _v.y; reflCam.position.copy(_v);
   camera.getWorldDirection(_t); _t.add(camera.position); _t.y = 2 * RH - _t.y;
   reflCam.up.set(0, -1, 0); const up = V3(0, 1, 0).applyQuaternion(camera.quaternion); up.y = -up.y; reflCam.up.copy(up);
@@ -1848,8 +2291,30 @@ function renderFrame(t) {
   blurU.tVol.value = volRT2.texture; blurU.uDir.value.set(0, 1.0 / volRT.height); pass(blurMat, volRT);
   compU.tScene.value = hdrRT.texture; compU.tVol.value = volRT.texture; pass(compMat, compRT);
   mark('blur+comp');
+  // the sheer ghosts: weighted blended order-independent transparency, depth-tested by hand against the room
+  let colour = compRT, rev = WHITE;
+  const sheerOn = ghosts.filter((g) => g.sheer && g.mesh.visible);
+  if (sheerOn.length) {
+    const lm = camera.layers.mask; camera.layers.set(5); scene.background = null;
+    for (const g of sheerOn) { g.u.tSceneDepth.value = hdrRT.depthTexture; g.u.uRes.value.set(W, H); g.mesh.material = g.matOIT; }
+    renderer.setRenderTarget(accRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+    for (const g of sheerOn) g.mesh.material = g.matReveal;
+    renderer.setRenderTarget(revRT); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scene, camera);
+    for (const g of sheerOn) g.mesh.material = g.mat;
+    renderer.setClearColor(0x000000, 1); camera.layers.mask = lm; scene.background = BG;
+    oitU.tBg.value = compRT.texture; oitU.tAcc.value = accRT.texture; oitU.tRev.value = revRT.texture; pass(oitMat, oitRT);
+    colour = oitRT; rev = revRT.texture;
+  }
+  mark('ghosts');
+  // temporal anti-aliasing
+  const tw = taaRT[taaFrame & 1], th = taaRT[(taaFrame + 1) & 1];
+  taaU.tCur.value = colour.texture; taaU.tHist.value = th.texture; taaU.uPx.value.set(1 / W, 1 / H); taaU.uValid.value = taaValid ? 1 : 0;
+  taaU.uPrevVP.value.copy(prevVP); pass(taaMat, tw); taaValid = !Q.has('notaa');
+  prevVP.multiplyMatrices(projUn, camera.matrixWorldInverse);
+  colour = tw;
+  mark('taa');
   // depth of field
-  dofU.tColor.value = compRT.texture; dofU.uPx.value.set(1 / W, 1 / H); dofU.uMax.value = 14 * H / 1080; if (!SKIP.dof) pass(dofMat, dofRT);
+  dofU.tRev.value = rev; dofU.tColor.value = colour.texture; dofU.uPx.value.set(1 / W, 1 / H); dofU.uMax.value = 14 * H / 1080; if (!SKIP.dof) pass(dofMat, dofRT);
   mark('dof');
   // bloom
   let src = dofRT;
@@ -1870,7 +2335,7 @@ const audio = {
     // a long hall reverb from decaying noise
     const ir = ctx.createBuffer(2, ctx.sampleRate * 5, ctx.sampleRate);
     for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3.2); }
-    const rev = ctx.createConvolver(); rev.buffer = ir; const rg = ctx.createGain(); rg.gain.value = 0.55; rev.connect(rg).connect(master);
+    const rev = this.rev = ctx.createConvolver(); rev.buffer = ir; const rg = ctx.createGain(); rg.gain.value = 0.55; rev.connect(rg).connect(master);
     // wind: filtered noise with a slowly moving band
     const nb = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate); const nd = nb.getChannelData(0); let b = 0; for (let i = 0; i < nd.length; i++) { b = b * 0.98 + (Math.random() * 2 - 1) * 0.2; nd[i] = b; }
     const ns = ctx.createBufferSource(); ns.buffer = nb; ns.loop = true;
@@ -1906,6 +2371,17 @@ const audio = {
   update(t) {
     if (!this.ctx || !this.on) return;
     const now = this.ctx.currentTime;
+    // thunder: a crack and a long rumble a second or two after each strike
+    const k = Math.floor(t / FLASH_P);
+    if (flashAt(t) > 0.5 && this.lastK !== k) {
+      this.lastK = k; const ctx = this.ctx, at = now + 0.6 + 1.6 * hashF(k * 1.3);
+      const len = 6, nb = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = nb.getChannelData(0); let br = 0;
+      for (let i = 0; i < d.length; i++) { br = br * 0.995 + (Math.random() * 2 - 1) * 0.05; d[i] = br * (1 + 0.6 * Math.sin(i / ctx.sampleRate * 9) * Math.sin(i / ctx.sampleRate * 2.3)); }
+      const src = ctx.createBufferSource(); src.buffer = nb;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 220;
+      const g = ctx.createGain(); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(2.2, at + 0.08); g.gain.exponentialRampToValueAtTime(0.001, at + len);
+      src.connect(lp).connect(g); g.connect(this.master); g.connect(this.rev); src.start(at); src.stop(at + len);
+    }
     this.wind.bp.frequency.setTargetAtTime(320 + 260 * (0.5 + 0.5 * Math.sin(t * 0.21) * Math.sin(t * 0.077)), now, 0.5);
     this.wind.wg.gain.setTargetAtTime(0.25 + 0.2 * Math.max(0, Math.sin(t * 0.13 + 1)), now, 0.8);
   },
@@ -1955,7 +2431,7 @@ if (CAPTURE) window.__frame = async (i) => { const t = i / 30; while (stateT < t
 requestAnimationFrame(() => requestAnimationFrame(() => loadingEl.classList.add('done')));
 window.__ready = true;
 window.__dbg = {
-  scene, camera, renderer, ghosts, camState, SIM,
+  scene, camera, renderer, ghosts, camState, SIM, THREE,
   moonRT, moonStaticRT, moonCam,
   readRT: (rt, x, y) => { const b = new Uint16Array(4); renderer.readRenderTargetPixels(rt, x, y, 1, 1, b); return Array.from(b, THREE.DataUtils.fromHalfFloat); },
   prof: () => { PROF = []; sync(); PROF.t = performance.now(); renderFrame(showT); const r = PROF; PROF = null; return r.map(([a, b]) => a + ' ' + b.toFixed(1)).join(', '); },
@@ -1964,7 +2440,7 @@ window.__dbg = {
   texPNG: (i, which = 'alp') => { const t = BUILT[i].tex, N = t.N, c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'), im = x.createImageData(512, 512);
     for (let y = 0; y < 512; y++) for (let q = 0; q < 512; q++) { const k = (Math.floor((511 - y) * N / 512) * N + Math.floor(q * N / 512)) * 4, o = (y * 512 + q) * 4; for (let j = 0; j < 4; j++) im.data[o + j] = t[which][k + j]; }
     x.putImageData(im, 0, 0); return c.toDataURL(); },
-  setT: async (t) => { if (Math.abs(t - stateT) > 0.05) await jump(t); showT = t; renderFrame(t); },
+  setT: async (t) => { if (Math.abs(t - stateT) > 0.05) await jump(t); showT = t; for (let i = 0; i < 12; i++) renderFrame(t); },   // (several frames: let the temporal filter settle)
   perf: async () => { await stepAndWait(stateT + 1 / 60); const t1 = performance.now(); renderFrame(showT); renderer.getContext().finish(); return { sim: simMs, render: performance.now() - t1 }; },
 };
 </script>
