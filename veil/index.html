@@ -283,6 +283,10 @@ const hoodSD = (a, b, L) => {
     const t = clamp((b - 0.1) / 0.42, 0, 1), w = 0.135 * Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.75))));
     return Math.max(Math.abs(a) - w, Math.max(0.1 - b, b - 0.52));
   }
+  if (L.hoodW) {   // a small hemmed teardrop: pointed at the brow, round at the chin
+    const t = clamp((b - 0.15) / 0.22, 0, 1), w = L.hoodW * Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.65))));
+    return Math.max(Math.abs(a) - w, Math.max(0.15 - b, b - 0.37));
+  }
   // a smaller teardrop: pointed at the brow, round at the chin
   const t = clamp((b - 0.11) / 0.31, 0, 1), w = 0.115 * Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.7))));
   return Math.max(Math.abs(a) - w, Math.max(0.11 - b, b - 0.42));
@@ -301,36 +305,43 @@ function lookTexData(L, Rmax, R, slits) {
   const enc = (x) => Math.round(255 * Math.pow(clamp(x, 0, 1), 1 / 2.2));
   for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
     const a = (2 * (px + 0.5) / N - 1) * Rmax, b = (2 * (py + 0.5) / N - 1) * Rmax;
-    const d = Math.hypot(a, b), phi = Math.atan2(b, a), e = R(phi) - d, sd = slitDist(a, b, slits) - L.s * 1.1 + cut + fbm(a * 5 + 9, b * 5, 3) * L.s * 0.4, hd = hoodSD(a, b, L) - L.s * 0.9 + cut + fbm(a * 9 + 4, b * 9, 3) * 0.03;   // (wide enough to hide the sawtooth the cut leaves in the mesh)
+    const d = Math.hypot(a, b), phi = Math.atan2(b, a), e = R(phi) - d, sd = slitDist(a, b, slits) - L.s * 1.1 + cut + fbm(a * 5 + 9, b * 5, 3) * L.s * 0.4, hd = hoodSD(a, b, L) - L.s * 0.9 + cut + fbm(a * 9 + 4, b * 9, 3) * (L.hoodW ? 0.006 : 0.03);   // (wide enough to hide the sawtooth the cut leaves in the mesh)
     const k = (py * N + px) * 4;
     col[k + 3] = 255; alp[k + 3] = 255;
     const E = Math.min(e, sd, hd, L.neck ? d - L.neck - L.s * 1.2 + cut : 9) - cut;
     if (E < -0.02) continue;
-    const fray = L.lace ? 0.004 : L.thick ? fbm(a * 7 + rs, b * 7, 3) * 0.05 + fbm(a * 30, b * 30, 2) * 0.012 : fbm(a * 22 + rs, b * 22, 3) * 0.035 + vnoise(a * 90, b * 90) * 0.006;   // (the lace makes its own hem)
+    // the outline is hemmed: a smooth edge that sways a little. Here and there the hem has worn through and the edge
+    // has torn back and unravelled. (The lace makes its own hem.)
+    const worn = L.lace ? 0 : smooth(0.12, 0.4, fbm(a * 1.4 + rs, b * 1.4 - rs, 3));
+    const fray = L.lace ? 0.004 : fbm(a * 2.5 + rs, b * 2.5, 3) * 0.02 + worn * (fbm(a * 16 + rs, b * 16, 3) * 0.035 - 0.012) + vnoise(a * 90, b * 90) * 0.003 * worn;
     // the torn edges and the rot holes as a signed distance (metres, + inside the cloth), drawn anti-aliased
     // moth holes: small, ragged, more of them toward the hem, each in a halo of worn-thin cloth
     let holeD = 9, thin = 0;
     const HCELL = 0.075, ci = Math.floor(a / HCELL), cj = Math.floor(b / HCELL);
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-      const I = ci + di, J = cj + dj, h1 = hash2(I * 1.3 + rs, J * 2.1), p = L.holes * (0.1 + 0.55 * smooth(0.9, 0.05, e));
+      const I = ci + di, J = cj + dj, h1 = hash2(I * 1.3 + rs, J * 2.1), p = L.holes * (0.1 + 0.55 * smooth(0.9, 0.05, e)) * (L.hoodW ? smooth(0.45, 0.6, d) : 1);   // (a hemmed hood: no holes round the face)
       if (h1 > p) continue;
       const hx = (I + 0.2 + 0.6 * hash2(I, J + 7.7)) * HCELL, hy = (J + 0.2 + 0.6 * hash2(I + 3.1, J)) * HCELL;
       const r = (0.004 + 0.022 * Math.pow(hash2(I + 9.2, J - 4.4), 2.2)) * (1 + 1.2 * smooth(0.5, 0.0, e));
       const dx = a - hx, dy = b - hy, ang = Math.atan2(dy, dx);
-      const dd = Math.hypot(dx, dy) * (1 + 0.3 * Math.sin(ang * 3 + h1 * 40) + 0.18 * Math.sin(ang * 7 + h1 * 90)) + 0.004 * vnoise(a * 300, b * 300);
+      const dd = Math.hypot(dx, dy) * (1 + 0.16 * Math.sin(ang * 2 + h1 * 40) + 0.07 * Math.sin(ang * 5 + h1 * 90) + 0.25 * fbm(a * 70, b * 70, 2)) + 0.003 * vnoise(a * 60, b * 60);   // (no wobble finer than the texture can hold)
       holeD = Math.min(holeD, dd - r); thin = Math.max(thin, Math.exp(-Math.max(dd - r, 0) / (r * 0.9 + 0.004)));
     }
-    const hn = fbm(a * 4.5 + rs, b * 4.5 - rs, 4) * 0.75 + fbm(a * 15, b * 15, 2) * 0.25, th = 0.62 - L.holes * 0.35 * smooth(0.35, 0.0, e);
+    const hn = fbm(a * 4.5 + rs, b * 4.5 - rs, 4) * 0.88 + fbm(a * 13, b * 13, 2) * 0.12, th = 0.62 - L.holes * 0.18 * smooth(0.3, 0.06, e);   // (rot thins the cloth toward the hem, but leaves the hem itself)
     const sdf = Math.min(E + fray + 0.01, holeD, (th - hn) / 5);
-    let al = 1 - 0.55 * thin;
+    // worn thin round a hole: a sheer cloth lets more through; an opaque one stays solid (dithered part-coverage
+    // reads as grain) and shows it as the brown tide-mark rot leaves instead
+    let al = L.sheer < 0.95 ? 1 - 0.55 * thin : 1;
     al *= L.sheer;
+    if (L.hoodW) al = lerp(1 - (1 - al) * (1 - al), al, smooth(0.42, 0.52, d));   // the hood is lined: two plies of chiffon
     const st = fbm(a * 2.2 - rs, b * 2.2 + rs, 4), st2 = fbm(a * 9, b * 9, 3);
     const grime = smooth(0.7, 0.0, e) * (0.6 + 0.4 * st2) + 0.25 * smooth(0.25, 0.55, st);
     let r = L.col[0] * (0.92 + 0.12 * st2), g = L.col[1] * (0.92 + 0.12 * st2), bb = L.col[2] * (0.9 + 0.12 * st2);
-    const gm = clamp(grime * 0.75, 0, 0.85);
+    const gm = clamp(grime * 0.75 + (L.sheer < 0.95 ? 0 : 0.22 * thin), 0, 0.85);
     r = lerp(r, L.grime[0], gm); g = lerp(g, L.grime[1], gm); bb = lerp(bb, L.grime[2], gm);
     col[k] = enc(r); col[k + 1] = enc(g); col[k + 2] = enc(bb);
-    alp[k] = Math.round(al * 255); alp[k + 1] = Math.round(clamp(0.5 + sdf / 0.04, 0, 1) * 255); alp[k + 2] = 0;
+    const hem = L.lace ? 0 : (1 - worn) * smooth(0.02, 0.014, e - cut + fray) * smooth(0.004, 0.0, Math.abs(Math.min(E + fray + 0.01, holeD) - (e - cut + fray + 0.01)));   // (only along the outline: not the tears or holes)
+    alp[k] = Math.round(al * 255); alp[k + 1] = Math.round(clamp(0.5 + sdf / 0.04, 0, 1) * 255); alp[k + 2] = Math.round(hem * 255);
   }
   // lace: where each texel sits along the hem (in lace tiles, by arc length round the outline) and how far in from it
   let lc = null, laceTiles = 0, laceCut = cut;
@@ -495,16 +506,18 @@ function buildRefine(G, link) {
 
 // ---------------------------------------------------------------- one ghost: its cloth, its invisible body, its walk
 class SimGhost {
-  constructor(L, idx) {
+  constructor(L, idx, dens = 1) {
     this.L = L; this.idx = idx;
-    const R = outlineFor(L), Rmax = Math.max(L.Rf, L.Rb, L.Rs) + 0.15, s = L.s;
+    const R = outlineFor(L), Rmax = Math.max(L.Rf, L.Rb, L.Rs) + 0.15, s = L.s / dens;
     const slits = slitsFor(L, R);
     const N = Math.ceil(2 * Rmax / s) + 1, half = (N - 1) / 2;
     const plane = (i, j) => [(i - half) * s, (j - half) * s];
-    const keep = (i, j) => { const [a, b] = plane(i, j), d = Math.hypot(a, b); return d <= R(Math.atan2(b, a)) && hoodSD(a, b, L) > 0 && d >= (L.neck || 0); };
+    const keep = (i, j) => { const [a, b] = plane(i, j), d = Math.hypot(a, b); return d <= R(Math.atan2(b, a)) && (L.hoodW || hoodSD(a, b, L) > 0) && d >= (L.neck || 0); };   // (a small hemmed opening is cut by the coverage alone, so no mesh edge can show)
     const link = (i1, j1, i2, j2) => { const [a1, b1] = plane(i1, j1), [a2, b2] = plane(i2, j2); return !slitCross(a1, b1, a2, b2, slits); };
     const G = gridCloth(N, N, (i, j) => { const [a, b] = plane(i, j); return [a, CROWN + 0.02, b]; }, keep, { cs: 0, csh: 1e-6, cb: L.bend }, link);
-    this.Rmax = Rmax;
+    this.Rmax = Rmax; this.G = G;
+    // (the GPU solver's springs and contacts: stretch stiffness, contact stiffness and distance, strain limit)
+    this.kStretch = 1e6; this.kScale = 1; this.kContact = 5e5; this.Dc = 0.5 * s; this.strain = 1.08;
     const n = G.P.length / 3;
     this.plane = new Float32Array(n * 2);
     for (let k = 0; k < n; k++) { this.plane[2 * k] = G.P[3 * k]; this.plane[2 * k + 1] = G.P[3 * k + 2]; }
@@ -522,6 +535,10 @@ class SimGhost {
     this.T = new Float32Array(16); this.H = new Float32Array(16);
     this.active = false; this.t0 = 0; this.pose = null;
     const uv = new Float32Array(cl.n * 2); for (let k = 0; k < cl.n; k++) { uv[2 * k] = this.plane[2 * k] / (2 * Rmax) + 0.5; uv[2 * k + 1] = this.plane[2 * k + 1] / (2 * Rmax) + 0.5; }
+    if (dens > 1) {   // fine enough to draw as simulated
+      this.built = { n: cl.n, tris: cl.tris.slice(), uv, Rmax, tex: lookTexData(L, Rmax, R, slits) };
+      return;
+    }
     // the drawn surface: refined 2×; its uv from its place on the grid
     const RF = this.refine = buildRefine(G, link), half2 = (N - 1) / 2;
     const fuv = new Float32Array(RF.nF * 2);
@@ -659,6 +676,430 @@ function makeShow() {
     },
   };
 }
+
+// ---------------------------------------------------------------- the GPU solver (WebGPU compute, in the worker)
+// Vertex Block Descent (Chen, Macklin et al., SIGGRAPH 2024) on the same spring network as the XPBD solver: every
+// vertex in turn takes one Newton step on its own local energy (inertia + its springs + its contacts), vertices of
+// one colour (no shared spring) in parallel, colour after colour (parallel Gauss-Seidel). A Jacobi strain limit
+// keeps the weave from stretching. Self-collision: the cloth's own vertices go into a spatial hash every substep;
+// pairs closer than the cloth can be (and not neighbours in the uncut cloth) push apart through a contact energy in
+// the same local solves, so layers slide over each other instead of passing through. Capsules, runway, floor,
+// drag and the room's draught are the XPBD solver's, ported. Positions come back to the worker once a frame.
+const GPU_K = 8, GPU_SLOTS = 8, GPU_STRIDE = 2560, GPU_MAXSLOT = 96, GPU_COLORS = 4;
+const GPU_WGSL = /* wgsl */`
+struct Params {
+  a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<u32>, e: vec4<u32>, f: vec4<u32>, g: vec4<f32>,
+  bnd0: vec4<f32>, bnd1: vec4<f32>, pin: mat4x4<f32>,
+  grp: array<vec4<f32>, 16>, cap: array<vec4<f32>, 64>, capPrev: array<vec4<f32>, 64>,
+}
+// a: h, t, damp, g   b: areal, drag, thick, mu   c: floorMu, kContact, D (contact distance), hash cell
+// d: n, nc, nOwn, ng   e: springOff, springs, triOff, triIdx (offsets into A)   f: tris, colour order, flags, hash mask
+// g: RH, RW, RZ1, strain limit
+struct Col { start: u32, count: u32, p0: u32, p1: u32 }
+@group(0) @binding(0) var<storage, read_write> S: array<vec4<f32>>;    // X | P | V | Y | T, n each
+@group(0) @binding(1) var<storage, read> ST: array<vec4<f32>>;         // (vertex area, pinned, plane a, plane b) | pin location | (anchor, its rest distance)
+@group(0) @binding(2) var<storage, read> A: array<u32>;                // topology
+@group(0) @binding(3) var<storage, read_write> HS: array<atomic<u32>>; // hash: counts | slots
+@group(0) @binding(4) var<storage, read_write> CT: array<u32>;         // contacts, ${GPU_K} a vertex
+@group(1) @binding(0) var<uniform> p: Params;
+@group(2) @binding(0) var<uniform> col: Col;
+
+fn wind(x: vec3<f32>, t: f32) -> vec3<f32> {
+  let s = 0.08 + 0.06 * sin(t * 0.13) * sin(t * 0.07 + 1.0);
+  return vec3<f32>(s + 0.12 * sin(t * 0.9 + x.z * 0.7 + x.y * 1.3) * sin(t * 0.37 + x.x),
+                   0.02 + 0.07 * sin(t * 0.71 + x.x * 1.1 + x.z * 0.4),
+                   s * 0.3 + 0.12 * sin(t * 0.83 + x.x * 0.9 + x.y * 0.8 + 2.0));
+}
+fn outerp(v: vec3<f32>) -> mat3x3<f32> { return mat3x3<f32>(v * v.x, v * v.y, v * v.z); }
+
+@compute @workgroup_size(64) fn predict(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let n = p.d.x; let i = gid.x; if (i >= n) { return; }
+  let st = ST[i];
+  if (st.y > 0.5) { let q = (p.pin * vec4<f32>(ST[n + i].xyz, 1.0)).xyz; S[i] = vec4<f32>(q, 0.0); S[3u * n + i] = vec4<f32>(q, 0.0); return; }
+  let x = S[n + i].xyz; var v = S[2u * n + i].xyz; let h = p.a.x;
+  // drag on each triangle round the vertex, a third of it here: F = -½ρ Cd A (v_rel·n)|v_rel·n| n
+  var f = vec3<f32>(0.0); let K = 0.5 * 1.2 * 1.1 * p.b.y;
+  let o0 = A[p.e.z + i]; let o1 = A[p.e.z + i + 1u];
+  for (var k = o0; k < o1; k++) {
+    let tr = A[p.e.w + k] * 3u; let ia = A[p.f.x + tr]; let ib = A[p.f.x + tr + 1u]; let ic = A[p.f.x + tr + 2u];
+    let xa = S[n + ia].xyz; let nn = cross(S[n + ib].xyz - xa, S[n + ic].xyz - xa); let nl = length(nn);
+    if (nl < 1e-9) { continue; }
+    var vr = (S[2u * n + ia].xyz + S[2u * n + ib].xyz + S[2u * n + ic].xyz) / 3.0;
+    if ((p.f.z & 2u) != 0u) { vr -= wind(xa, p.a.y); }
+    let vn = dot(vr, nn) / nl;
+    f += (-K * vn * abs(vn) * 0.5 / 3.0) * nn;
+  }
+  var acc = f / (p.b.x * st.x);
+  let am = length(acc) * h; let vm = length(v) + 0.05;
+  if (am > vm) { acc *= vm / am; }   // (drag can't reverse the motion within one step)
+  v = (v + (acc + vec3<f32>(0.0, -p.a.w, 0.0)) * h) * max(0.0, 1.0 - p.a.z * h);
+  let sp = dot(v, v); if (!(sp < 144.0)) { v = select(vec3<f32>(0.0), v * (12.0 / sqrt(sp)), sp > 0.0 && sp < 1e30); }
+  let y = x + v * h;
+  S[i] = vec4<f32>(y, 0.0); S[3u * n + i] = vec4<f32>(y, 0.0);
+}
+
+fn hashOf(c: vec3<i32>) -> u32 { return ((bitcast<u32>(c.x) * 73856093u) ^ (bitcast<u32>(c.y) * 19349663u) ^ (bitcast<u32>(c.z) * 83492791u)) & p.f.w; }
+@compute @workgroup_size(64) fn hashInsert(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let n = p.d.x; let i = gid.x; if (i >= n) { return; }
+  let b = hashOf(vec3<i32>(floor(S[i].xyz / p.c.w)));
+  let s = atomicAdd(&HS[b], 1u);
+  if (s < ${GPU_SLOTS}u) { atomicStore(&HS[p.f.w + 1u + b * ${GPU_SLOTS}u + s], i); }
+}
+@compute @workgroup_size(64) fn contacts(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let n = p.d.x; let i = gid.x; if (i >= n) { return; }
+  let x = S[i].xyz; let c0 = vec3<i32>(floor(x / p.c.w)); let pa = ST[i].zw; let D = p.c.z; let r2 = D * D * 2.25;
+  var m = 0u;
+  for (var dz = -1; dz <= 1; dz++) { for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+    let b = hashOf(c0 + vec3<i32>(dx, dy, dz)); let cnt = min(atomicLoad(&HS[b]), ${GPU_SLOTS}u);
+    for (var s = 0u; s < cnt; s++) {
+      let j = atomicLoad(&HS[p.f.w + 1u + b * ${GPU_SLOTS}u + s]);
+      if (j == i || m >= ${GPU_K}u) { continue; }
+      let d = S[j].xyz - x; if (dot(d, d) > r2) { continue; }
+      if (distance(ST[j].zw, pa) < D * 2.5) { continue; }   // (neighbours in the cloth itself)
+      var dup = false; for (var q = 0u; q < m; q++) { if (CT[i * ${GPU_K}u + q] == j) { dup = true; } }
+      if (!dup) { CT[i * ${GPU_K}u + m] = j; m++; }
+    }
+  } } }
+  for (var q = m; q < ${GPU_K}u; q++) { CT[i * ${GPU_K}u + q] = 0xffffffffu; }
+}
+
+// one VBD step for one vertex of the current colour
+@compute @workgroup_size(64) fn solve(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= col.count) { return; }
+  let n = p.d.x; let i = A[p.f.y + col.start + gid.x];
+  if (ST[i].y > 0.5) { return; }
+  let x = S[i].xyz; let h = p.a.x; let ih2 = 1.0 / (h * h);
+  var f = (S[3u * n + i].xyz - x) * ih2;
+  var H = mat3x3<f32>(vec3<f32>(ih2, 0.0, 0.0), vec3<f32>(0.0, ih2, 0.0), vec3<f32>(0.0, 0.0, ih2));
+  let I3 = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+  let o0 = A[p.e.x + i]; let o1 = A[p.e.x + i + 1u];
+  for (var k = o0; k < o1; k++) {
+    let e = p.e.y + k * 4u; let j = A[e]; let L = bitcast<f32>(A[e + 1u]); let ks = bitcast<f32>(A[e + 2u]);
+    let d = x - S[j].xyz; let l = length(d); if (l < 1e-9) { continue; }
+    let nn = d / l; let nnT = outerp(nn);
+    f -= ks * (l - L) * nn;
+    H += ks * nnT + (ks * max(0.0, 1.0 - L / l)) * (I3 - nnT);   // (the spring's Hessian, its indefinite part clamped)
+  }
+  let D = p.c.z; let kc = p.c.y;
+  for (var q = 0u; q < ${GPU_K}u; q++) {
+    let j = CT[i * ${GPU_K}u + q]; if (j == 0xffffffffu) { break; }
+    let d = x - S[j].xyz; let l = length(d); if (l >= D || l < 1e-7) { continue; }
+    let nn = d / l; f += kc * (D - l) * nn; H += kc * outerp(nn);
+  }
+  let det = determinant(H); if (abs(det) < 1e-20) { return; }
+  let c0 = H[0]; let c1 = H[1]; let c2 = H[2];
+  let inv = mat3x3<f32>(cross(c1, c2), cross(c2, c0), cross(c0, c1));   // rows of the inverse × det
+  let dx = (transpose(inv) * f) / det;
+  let dl = length(dx);
+  S[i] = vec4<f32>(x + select(dx, dx * (0.05 / dl), dl > 0.05), 0.0);
+}
+
+// strain limit (Jacobi): stretch springs longer than the limit pull their ends together, averaged
+@compute @workgroup_size(64) fn strainA(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let n = p.d.x; let i = gid.x; if (i >= n) { return; }
+  let x = S[i].xyz;
+  if (ST[i].y > 0.5) { S[4u * n + i] = vec4<f32>(x, 0.0); return; }
+  var c = vec3<f32>(0.0); var m = 0.0;
+  let o0 = A[p.e.x + i]; let o1 = A[p.e.x + i + 1u];
+  for (var k = o0; k < o1; k++) {
+    let e = p.e.y + k * 4u; if (A[e + 3u] != 0u) { continue; }
+    let j = A[e]; let L = bitcast<f32>(A[e + 1u]) * p.g.w; let d = S[j].xyz - x; let l = length(d);
+    if (l > L) { c += d * ((l - L) / l * select(0.5, 1.0, ST[j].y > 0.5)); m += 1.0; }
+  }
+  S[4u * n + i] = vec4<f32>(x + c / max(m, 1.0), 0.0);
+}
+@compute @workgroup_size(64) fn strainB(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let n = p.d.x; let i = gid.x; if (i >= n) { return; }
+  S[i] = S[4u * n + i];
+}
+
+// capsules (friction relative to the collider's own motion this substep), then the runway and the floor
+@compute @workgroup_size(64) fn collide(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let n = p.d.x; let i = gid.x; if (i >= n) { return; }
+  let x0 = S[n + i].xyz; var q = S[i].xyz;
+  if (ST[i].y > 0.5) { S[2u * n + i] = vec4<f32>((q - x0) / p.a.x, 0.0); S[n + i] = vec4<f32>(q, 0.0); return; }
+  // long-range attachment (Kim, Chentanez & Müller 2012): never farther from the nearest pinned point than the cloth between them
+  { let an = ST[2u * n + i]; let ax = S[bitcast<u32>(an.x)].xyz; let d = q - ax; let l = length(d); let lm = an.y * p.g.w;
+    if (l > lm) { q = ax + d * (lm / l); } }
+  let thick = p.b.z; let mu = p.b.w; let fr = p.c.x;
+  let BA = p.bnd0.xyz; let BE = p.bnd1.xyz - BA; let bt = clamp(dot(q - BA, BE) / max(dot(BE, BE), 1e-9), 0.0, 1.0);
+  let inBody = length(q - BA - BE * bt) <= p.bnd0.w;
+  let ng = p.d.w;
+  var gi = select(ng, 0u, inBody);
+  loop {
+    if (gi > ng) { break; }
+    var c = 0u; var cEnd = 0u;
+    if (gi < ng) {
+      let g0 = p.grp[gi * 2u]; let g1 = p.grp[gi * 2u + 1u];
+      if (q.x < g0.z || q.y < g0.w || q.z < g1.x || q.x > g1.y || q.y > g1.z || q.z > g1.w) { gi++; continue; }
+      c = u32(g0.x); cEnd = u32(g0.y);
+    } else { c = p.d.z; cEnd = p.d.y; }
+    for (; c < cEnd; c++) {
+      let ca = p.cap[c * 2u]; let cb = p.cap[c * 2u + 1u]; let r = ca.w + thick;
+      let e = cb.xyz - ca.xyz; let ee = dot(e, e);
+      var t = 0.0; if (ee > 0.0) { t = clamp(dot(q - ca.xyz, e) / ee, 0.0, 1.0); }
+      let cp = ca.xyz + e * t; var d = q - cp; let d2 = dot(d, d);
+      if (d2 >= r * r) { continue; }
+      let dl = sqrt(d2); var nn = vec3<f32>(0.0, 1.0, 0.0); if (dl > 1e-6) { nn = d / dl; }
+      q = cp + nn * r;
+      let pa = p.capPrev[c * 2u].xyz; let pb = p.capPrev[c * 2u + 1u].xyz; let qc = pa + (pb - pa) * t;
+      var sl = (q - x0) - (cp - qc); sl -= dot(sl, nn) * nn;
+      q -= sl * mu;
+    }
+    gi++;
+  }
+  let RH = p.g.x; let RW = p.g.y; let RZ1 = p.g.z;
+  if ((p.f.z & 1u) != 0u && abs(q.x) < RW && q.z < RZ1 && q.y < RH + thick) {
+    if (x0.y >= RH - 0.03) { q.y = RH + thick; q.x -= (q.x - x0.x) * fr; q.z -= (q.z - x0.z) * fr; }
+    else { let sx = RW - abs(q.x); let sz = RZ1 - q.z; if (sx < sz) { q.x = sign(q.x) * (RW + thick); } else { q.z = RZ1 + thick; } }
+  } else if (q.y < thick) { q.y = thick; q.x -= (q.x - x0.x) * fr; q.z -= (q.z - x0.z) * fr; }
+  // the new velocity, and this position as the next substep's start
+  S[i] = vec4<f32>(q, 0.0); S[2u * n + i] = vec4<f32>((q - x0) / p.a.x, 0.0); S[n + i] = vec4<f32>(q, 0.0);
+}
+@compute @workgroup_size(64) fn hashClear(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x <= p.f.w) { atomicStore(&HS[gid.x], 0u); }
+}
+`;
+
+class GPUSim {
+  static async create() {
+    if (!globalThis.navigator?.gpu || !CONST.GPU) return null;   // (opt-in, ?gpu: on GPUs the renderer already keeps busy, the CPU worker is faster)
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); if (!adapter) return null;
+    const device = await adapter.requestDevice();
+    const g = new GPUSim(); g.device = device;
+    const module = device.createShaderModule({ code: GPU_WGSL });
+    const info = await module.getCompilationInfo(); const errs = info.messages.filter((m) => m.type === 'error');
+    if (errs.length) throw new Error('cloth shader: ' + errs.map((m) => m.lineNum + ': ' + m.message).join('; '));
+    const S = GPUShaderStage.COMPUTE;
+    g.bgl0 = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: S, buffer: { type: 'storage' } }, { binding: 1, visibility: S, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: S, buffer: { type: 'read-only-storage' } }, { binding: 3, visibility: S, buffer: { type: 'storage' } },
+      { binding: 4, visibility: S, buffer: { type: 'storage' } }] });
+    g.bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: S, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: GPU_STRIDE } }] });
+    g.bgl2 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: S, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 } }] });
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [g.bgl0, g.bgl1, g.bgl2] });
+    g.pl = {};
+    for (const e of ['predict', 'hashClear', 'hashInsert', 'contacts', 'solve', 'strainA', 'strainB', 'collide']) g.pl[e] = device.createComputePipeline({ layout, compute: { module, entryPoint: e } });
+    g.params = device.createBuffer({ size: GPU_STRIDE * GPU_MAXSLOT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    g.pData = new ArrayBuffer(GPU_STRIDE * GPU_MAXSLOT); g.pF = new Float32Array(g.pData); g.pU = new Uint32Array(g.pData);
+    g.bg1 = device.createBindGroup({ layout: g.bgl1, entries: [{ binding: 0, resource: { buffer: g.params, size: GPU_STRIDE } }] });
+    g.slot = 0; g.enc = null; g.ITERS = +(CONST.ITERS || 6);
+    return g;
+  }
+  // per ghost: buffers, topology, colours
+  addGhost(SG, G) {
+    const device = this.device, cl = SG.cloth, n = cl.n;
+    // springs per vertex (j, rest, stiffness, kind 0 = stretch), triangles per vertex, colours from the grid
+    const sp = Array.from({ length: n }, () => []);
+    const KS = SG.kStretch;
+    for (let k = 0; k < cl.rest.length; k++) {
+      const i = cl.ci[2 * k], j = cl.ci[2 * k + 1], c = cl.comp[k], kk = c > 0 ? Math.min(KS, 1 / c) : KS, kind = k < cl.nStretch ? 0 : 1;
+      sp[i].push([j, cl.rest[k], kk * (kind ? SG.kScale : 1), kind]); sp[j].push([i, cl.rest[k], kk * (kind ? SG.kScale : 1), kind]);
+    }
+    const tv = Array.from({ length: n }, () => []); for (let t = 0; t < cl.tris.length / 3; t++) for (let c = 0; c < 3; c++) tv[cl.tris[3 * t + c]].push(t);
+    const cols = Array.from({ length: GPU_COLORS }, () => []);
+    for (let v = 0; v < n; v++) { const i = G.UVg[2 * v], j = G.UVg[2 * v + 1]; cols[(i & 1) + 2 * (j & 1)].push(v); }   // (no stretch or shear spring joins two vertices of one colour; the weak bending springs may)
+    const nS = sp.reduce((s, a) => s + a.length, 0), nT = tv.reduce((s, a) => s + a.length, 0);
+    const off = {}; let o = 0;
+    off.so = o; o += n + 1; off.s = o; o += nS * 4; off.to = o; o += n + 1; off.ti = o; o += nT; off.tr = o; o += cl.tris.length; off.co = o; o += n;
+    const A = new Uint32Array(o), AF = new Float32Array(A.buffer);
+    { let q = 0; for (let v = 0; v < n; v++) { A[off.so + v] = q; for (const [j, L, k, kind] of sp[v]) { const e = off.s + q * 4; A[e] = j; AF[e + 1] = L; AF[e + 2] = k; A[e + 3] = kind; q++; } } A[off.so + n] = q; }
+    { let q = 0; for (let v = 0; v < n; v++) { A[off.to + v] = q; for (const t of tv[v]) A[off.ti + q++] = t; } A[off.to + n] = q; }
+    A.set(cl.tris, off.tr);
+    const colRanges = []; { let q = 0; for (const c of cols) { colRanges.push([q, c.length]); A.set(c, off.co + q); q += c.length; } }
+    const ST = new Float32Array(n * 12), STU = new Uint32Array(ST.buffer);
+    const pinned = new Uint8Array(n); SG.pinIdx.forEach((k, q) => { pinned[k] = 1; ST[(n + k) * 4] = SG.pinLoc[q][0]; ST[(n + k) * 4 + 1] = SG.pinLoc[q][1]; ST[(n + k) * 4 + 2] = SG.pinLoc[q][2]; });
+    for (let v = 0; v < n; v++) { ST[v * 4] = cl.vA[v]; ST[v * 4 + 1] = pinned[v]; ST[v * 4 + 2] = SG.plane[2 * v]; ST[v * 4 + 3] = SG.plane[2 * v + 1]; }
+    // each vertex's nearest pinned vertex in the flat cloth, and how far
+    for (let v = 0; v < n; v++) {
+      let best = SG.pinIdx[0], bd = 1e9; const a = SG.plane[2 * v], b = SG.plane[2 * v + 1];
+      for (const k of SG.pinIdx) { const d = Math.hypot(SG.plane[2 * k] - a, SG.plane[2 * k + 1] - b); if (d < bd) { bd = d; best = k; } }
+      STU[(2 * n + v) * 4] = best; ST[(2 * n + v) * 4 + 1] = bd;
+    }
+    const buf = (data, usage) => { const b = device.createBuffer({ size: Math.max(16, data.byteLength), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
+    const R = {};
+    R.n = n; R.off = off;
+    R.state = device.createBuffer({ size: n * 16 * 5, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    R.st = buf(ST, GPUBufferUsage.STORAGE); R.A = buf(A, GPUBufferUsage.STORAGE);
+    R.hashMask = (1 << 16) - 1;
+    R.hash = device.createBuffer({ size: ((R.hashMask + 1) * (1 + GPU_SLOTS)) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    R.ct = device.createBuffer({ size: n * GPU_K * 4, usage: GPUBufferUsage.STORAGE });
+    R.read = device.createBuffer({ size: n * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    R.reads = [R.read, ...[1, 2].map(() => device.createBuffer({ size: n * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }))];
+    R.bg0 = device.createBindGroup({ layout: this.bgl0, entries: [R.state, R.st, R.A, R.hash, R.ct].map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+    const CU = new Uint32Array(64 * GPU_COLORS); colRanges.forEach(([s, c], k) => { CU[k * 64] = s; CU[k * 64 + 1] = c; });
+    R.colBuf = buf(CU, GPUBufferUsage.UNIFORM); R.bg2 = device.createBindGroup({ layout: this.bgl2, entries: [{ binding: 0, resource: { buffer: R.colBuf, size: 16 } }] });
+    R.colRanges = colRanges;
+    R.x4 = new Float32Array(n * 4);
+    return R;
+  }
+  // write a ghost's whole state: positions (also as the step's start), zero velocity
+  setState(R, x3) {
+    const n = R.n, s = new Float32Array(n * 12);
+    for (let v = 0; v < n; v++) for (let c = 0; c < 3; c++) { s[v * 4 + c] = x3[v * 3 + c]; s[(n + v) * 4 + c] = x3[v * 3 + c]; }
+    this.device.queue.writeBuffer(R.state, 0, s);
+  }
+  // one substep's parameters into the next slot; returns the slot
+  writeParams(SG, R, h, t, damp, wind, detect = true) {
+    if (this.slot >= GPU_MAXSLOT) this.flush();
+    const k = this.slot++, F = this.pF, U = this.pU, b = k * GPU_STRIDE / 4, cl = SG.cloth;
+    F.fill(0, b, b + GPU_STRIDE / 4);
+    F[b] = h; F[b + 1] = t; F[b + 2] = damp; F[b + 3] = 9.81;
+    F[b + 4] = cl.areal; F[b + 5] = cl.drag; F[b + 6] = cl.thick; F[b + 7] = cl.mu ?? 0.35;
+    F[b + 8] = cl.floorMu ?? 0.5; F[b + 9] = SG.kContact; F[b + 10] = SG.Dc; F[b + 11] = SG.Dc * 1.5;
+    U[b + 12] = R.n; U[b + 13] = cl.nc; U[b + 14] = cl.nOwn ?? cl.nc; U[b + 15] = cl.ng | 0;
+    U[b + 16] = R.off.so; U[b + 17] = R.off.s; U[b + 18] = R.off.to; U[b + 19] = R.off.ti;
+    U[b + 20] = R.off.tr; U[b + 21] = R.off.co; U[b + 22] = (cl.runway ? 1 : 0) | (wind ? 2 : 0); U[b + 23] = R.hashMask;
+    F[b + 24] = RH; F[b + 25] = RW; F[b + 26] = RZ1; F[b + 27] = SG.strain;
+    F[b + 28] = cl.bnd[0]; F[b + 29] = cl.bnd[1]; F[b + 30] = cl.bnd[2]; F[b + 31] = cl.bnd[6]; F[b + 32] = cl.bnd[3]; F[b + 33] = cl.bnd[4]; F[b + 34] = cl.bnd[5];
+    F.set(SG.pinTorso ? SG.T : SG.H, b + 36);
+    for (let g = 0; g < 8; g++) { const o = g * 8, q = b + 52 + g * 8; F[q] = cl.grp[o]; F[q + 1] = cl.grp[o + 1]; F[q + 2] = cl.grp[o + 2]; F[q + 3] = cl.grp[o + 3]; F[q + 4] = cl.grp[o + 4]; F[q + 5] = cl.grp[o + 5]; F[q + 6] = cl.grp[o + 6]; F[q + 7] = cl.grp[o + 7]; }
+    for (let c = 0; c < Math.min(32, cl.nc); c++) {
+      const o = c * 7, q = b + 116 + c * 8, q2 = b + 372 + c * 8;
+      F[q] = cl.cap[o]; F[q + 1] = cl.cap[o + 1]; F[q + 2] = cl.cap[o + 2]; F[q + 3] = cl.cap[o + 6]; F[q + 4] = cl.cap[o + 3]; F[q + 5] = cl.cap[o + 4]; F[q + 6] = cl.cap[o + 5];
+      F[q2] = cl.capPrev[o]; F[q2 + 1] = cl.capPrev[o + 1]; F[q2 + 2] = cl.capPrev[o + 2]; F[q2 + 3] = cl.capPrev[o + 6]; F[q2 + 4] = cl.capPrev[o + 3]; F[q2 + 5] = cl.capPrev[o + 4]; F[q2 + 6] = cl.capPrev[o + 5];
+    }
+    if (!this.enc) this.enc = this.device.createCommandEncoder();
+    this.encodeSubstep(R, k, detect);
+    return k;
+  }
+  // one substep: (contacts, once a frame), predict, the colour-by-colour VBD sweeps, strain limit, collisions + velocity
+  encodeSubstep(R, slot, detect) {
+    const wg = Math.ceil(R.n / 64), off = [slot * GPU_STRIDE], ps = this.pass || (this.pass = this.enc.beginComputePass());
+    const run = (name, groups, col = 0) => { ps.setPipeline(this.pl[name]); ps.setBindGroup(0, R.bg0); ps.setBindGroup(1, this.bg1, off); ps.setBindGroup(2, R.bg2, [col * 256]); ps.dispatchWorkgroups(groups); };
+    run('predict', wg);
+    if (detect) { run('hashClear', Math.ceil((R.hashMask + 1) / 64)); run('hashInsert', wg); run('contacts', wg); }
+    for (let it = 0; it < this.ITERS; it++) for (let c = 0; c < GPU_COLORS; c++) if (R.colRanges[c][1]) run('solve', Math.ceil(R.colRanges[c][1] / 64), c);
+    run('strainA', wg); run('strainB', wg);
+    run('collide', wg);
+  }
+  flush() {   // submit what is encoded, with its parameters
+    if (!this.enc) { this.slot = 0; return; }
+    if (this.pass) { this.pass.end(); this.pass = null; }
+    this.device.queue.writeBuffer(this.params, 0, this.pData, 0, this.slot * GPU_STRIDE);
+    this.device.queue.submit([this.enc.finish()]); this.enc = null; this.slot = 0;
+  }
+  // positions back from the GPU (after everything submitted), as xyz
+  async read(list) {
+    this.flush();
+    const enc = this.device.createCommandEncoder();
+    for (const [R] of list) enc.copyBufferToBuffer(R.state, 0, R.read, 0, R.n * 16);
+    this.device.queue.submit([enc.finish()]);
+    await Promise.all(list.map(([R]) => R.read.mapAsync(GPUMapMode.READ)));
+    for (const [R, out] of list) {
+      const a = new Float32Array(R.read.getMappedRange());
+      for (let v = 0; v < R.n; v++) { out[3 * v] = a[4 * v]; out[3 * v + 1] = a[4 * v + 1]; out[3 * v + 2] = a[4 * v + 2]; }
+      R.read.unmap();
+    }
+  }
+}
+// vertex normals of a triangle mesh (area-weighted)
+function meshNormals(P, tris, N) {
+  N.fill(0);
+  for (let t = 0; t < tris.length; t += 3) {
+    const a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    N[a] += nx; N[a + 1] += ny; N[a + 2] += nz; N[b] += nx; N[b + 1] += ny; N[b + 2] += nz; N[c] += nx; N[c + 1] += ny; N[c + 2] += nz;
+  }
+  for (let f = 0; f < N.length; f += 3) { const l = Math.hypot(N[f], N[f + 1], N[f + 2]) || 1; N[f] /= l; N[f + 1] /= l; N[f + 2] /= l; }
+}
+
+// the show on the GPU: the same choreography, spawning and fast-forward as makeShow, the cloth solved by GPUSim
+async function makeShowGPU(gpu) {
+  const DENS = 2;   // twice the resolution of the CPU cloth; drawn as simulated (no refinement)
+  const ghosts = LOOKS.map((L, i) => new SimGhost(L, i, DENS));
+  for (const g of ghosts) g.gpuR = gpu.addGhost(g, g.G);
+  const GSUB = +(CONST.GSUB || 2), h = 1 / (60 * GSUB);   // (VBD holds up at larger steps than XPBD)
+  // the drape: flat over the head at the spawn mark, falling, heavily damped
+  for (const g of ghosts) {
+    const cl = g.cloth, P = choreo(g.L, 0); g.frames(P); const T = g.T, x = new Float32Array(cl.n * 3);
+    for (let k = 0; k < cl.n; k++) { const a = g.plane[2 * k], b = g.plane[2 * k + 1], y = CROWN + 0.03; x[3 * k] = T[0] * a + T[4] * y + T[8] * b + T[12]; x[3 * k + 1] = T[1] * a + T[5] * y + T[9] * b + T[13]; x[3 * k + 2] = T[2] * a + T[6] * y + T[10] * b + T[14]; }
+    gpu.setState(g.gpuR, x); g.firstCaps = true;
+    for (let k = 0; k < 120 * 2.6; k++) { g.colliders(P, []); gpu.writeParams(g, g.gpuR, 1 / 120, 0, k < 120 * 1.8 ? 3.5 : 1.0, false, k % 2 === 0); }
+    g.snap = new Float32Array(cl.n * 3); await gpu.read([[g.gpuR, g.snap]]);
+  }
+  let simT = 0, simMs = 0;
+  const group = (i) => ghosts.filter((g, j) => j === i || g.L.layerOf === i);
+  const spawn = (g, t) => { gpu.flush(); gpu.setState(g.gpuR, g.snap); g.t0 = t; g.active = true; g.firstCaps = true; g.firstStep = true; g.pose = null; };
+  const spawnDue = (t0, t1) => { const k0 = Math.floor(t0 / SPAWN_EVERY), k1 = Math.floor(t1 / SPAWN_EVERY); for (let k = k0 + 1; k <= k1; k++) if (k >= 0) for (const g of group(k % SHOW)) spawn(g, k * SPAWN_EVERY); };
+  let sub = 0;
+  const one = () => {
+    spawnDue(simT, simT + h); simT += h; const detect = sub++ % GSUB === 0;
+    const act = ghosts.filter((g) => g.active);
+    for (const g of act) {
+      const others = act.filter((o) => o !== g && (o.L.layerOf ?? o.idx) !== (g.L.layerOf ?? g.idx) && o.pose && g.pose && Math.abs(o.pose.z - g.pose.z) < 3);
+      const tau = simT - g.t0, P = choreo(g.L, tau); g.pose = P; g.frames(P); g.colliders(P, others);
+      gpu.writeParams(g, g.gpuR, h, simT, g.cloth.damp, true, detect || g.firstStep); g.firstStep = false;
+      if (tau > LIFE) g.active = false;
+    }
+  };
+  // positions come back pipelined: each step queues its readback and answers with the newest one the GPU has finished
+  // (the GPU is shared with the renderer, so a readback can wait a frame or two; the show mustn't wait with it)
+  const inflight = []; let ring = 0;
+  const launch = () => {
+    gpu.flush();
+    const slot = ring++ % 3, enc = gpu.device.createCommandEncoder();
+    const items = ghosts.filter((G) => G.active && G.pose).map((G) => {
+      const b = G.gpuR.reads[slot], P = G.pose; enc.copyBufferToBuffer(G.gpuR.state, 0, b, 0, G.gpuR.n * 16);
+      return { G, b, meta: { active: true, appear: P.appear, t0: G.t0, pose: { x: P.x, y: P.y, z: P.z, yaw: P.yaw, appear: P.appear }, H: Array.from(G.H), T: Array.from(G.T) } };
+    });
+    gpu.device.queue.submit([enc.finish()]);
+    const job = { t: simT, items, done: false };
+    job.p = Promise.all(items.map((it) => it.b.mapAsync(GPUMapMode.READ))).then(() => { job.done = true; });
+    inflight.push(job);
+  };
+  const discard = (job) => { for (const it of job.items) it.b.unmap(); };
+  const collect = (job) => {
+    const bufs = [], got = new Map();
+    for (const it of job.items) {
+      const a = new Float32Array(it.b.getMappedRange()), n = it.G.gpuR.n, x = new Float32Array(n * 3);
+      for (let v = 0; v < n; v++) { x[3 * v] = a[4 * v]; x[3 * v + 1] = a[4 * v + 1]; x[3 * v + 2] = a[4 * v + 2]; }
+      it.b.unmap();
+      const nrm = new Float32Array(x.length); meshNormals(x, it.G.cloth.tris, nrm); bufs.push(x.buffer, nrm.buffer);
+      got.set(it.G, { ...it.meta, x, nrm });
+    }
+    return { type: 'state', t: job.t, simMs, g: ghosts.map((G) => got.get(G) || { active: false }), bufs };
+  };
+  // (an empty submit now and then keeps the device polled: without it a mapping can sit unreported for many frames)
+  const until = async (job) => { while (!job.done) { gpu.device.queue.submit([]); await new Promise((r) => setTimeout(r, 1)); } };
+  const newest = async () => {
+    if (!inflight[0].done) await until(inflight[0]);
+    let k = 0; while (k + 1 < inflight.length && inflight[k + 1].done) k++;
+    for (let q = 0; q < k; q++) discard(inflight[q]);
+    const job = inflight[k]; inflight.splice(0, k + 1);
+    return collect(job);
+  };
+  const drain = async () => { for (const j of inflight) { await j.p; discard(j); } inflight.length = 0; };
+  spawnDue(-1, 0);
+  return {
+    built: ghosts.map((g) => g.built), transfer: ghosts.flatMap((g) => [g.built.tris.buffer, g.built.uv.buffer, g.built.tex.col.buffer, g.built.tex.alp.buffer, ...(g.built.tex.lc ? [g.built.tex.lc.buffer] : [])]),
+    gpu: true,
+    async step(t) {
+      const t0 = performance.now(); let n = 0;
+      while (simT + h <= t + 1e-9 && n < GSUB * 6) { one(); n++; }
+      if (inflight.length >= 3) await until(inflight[0]);
+      launch();
+      const r = await newest();
+      simMs = simMs * 0.9 + (performance.now() - t0) * 0.1; r.simMs = simMs;
+      return r;
+    },
+    async jump(t) {
+      await drain();
+      for (const g of ghosts) { g.active = false; g.pose = null; }
+      const k0 = Math.max(0, Math.floor((t - LIFE) / SPAWN_EVERY) + 1);
+      simT = k0 * SPAWN_EVERY; for (const g of group(k0 % SHOW)) spawn(g, simT);
+      while (simT + h <= t + 1e-9) one();
+      launch(); return newest();
+    },
+  };
+}
+async function makeShowAuto() {
+  let gpu = null;
+  try { gpu = await GPUSim.create(); } catch (e) { console.warn('GPU cloth unavailable, using the CPU solver:', e.message); gpu = null; }
+  if (gpu) return makeShowGPU(gpu);
+  return makeShow();
+}
 </script>
 <script type="module">
 
@@ -678,6 +1119,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Frame, panel, archWall, reveal, sweep, perimeter, archPath, rectPath, PROFILES } from './room.js';
 import { fixtureMaterials, chandelier, crystalMeshes, sconce, pedestal } from './fixtures.js';
+import { classify as skelClassify, pose as skelPose, POSES as SKEL_POSES } from './skeleton.js';
 
 // ============================================================================ helpers
 const Q = new URLSearchParams(location.search);
@@ -705,19 +1147,20 @@ const RH = 0.55, RW = 1.2, RZ0 = -21, RZ1 = 3.3;            // runway: top heigh
 const RX0 = -8, RX1 = 8, RZB = -16.5, RZF = 8, HC = 8.6;     // room: walls and ceiling
 const WIN_Z = [-12.6, -7.6, -2.6, 2.4], WIN_W = 2.0, WIN_SILL = 1.3, WIN_TOP = 5.6;   // arched windows on the left wall (+ radius 1 arch)
 const DOOR_W = 3.4, DOOR_H = 4.6;                            // the archway at the back the ghosts come out of
+const DOORCASE_W = 2.95;                                     // half the width of its stone doorcase (to the pilasters)
 const MOON_DIR = V3(0.86, -0.43, 0.27).normalize();          // the direction moonlight travels
 
 // ============================================================================ the looks, and the simulation worker
 // (started before anything loads: draping the four garments and painting their textures happens while assets download)
 const LOOKS = [
-  { name: 'The Bride', sub: 'ivory silk tulle · 1887', fabric: 'tulle', col: [0.93, 0.91, 0.86], sheer: 0.34, lace: true, areal: 0.055, s: 0.064, Rf: 1.7, Rb: 3.3, Rs: 1.9,
-    slits: 10, slitLen: 0.25, holes: 0.35, bend: 6e-4, drag: 1.0, transl: 1.1, glow: 0.05, sheen: [1, 1, 1], arms: 'clasp', seed: 3, grime: [0.55, 0.5, 0.42] },
-  { name: 'The Widow', sub: 'heavy black wool', fabric: 'wool', col: [0.03, 0.028, 0.03], sheer: 1, areal: 0.11, s: 0.054, Rf: 1.7, Rb: 2.45, Rs: 1.82,
-    hood: true, slits: 14, slitLen: 0.5, holes: 0.35, bend: 1.2e-4, drag: 1.0, transl: 0.06, glow: 0.0, sheen: [0.09, 0.088, 0.1], arms: 'swing', seed: 11, grime: [0.16, 0.155, 0.15] },
+  { name: 'The Bride', sub: 'ivory silk tulle · 1887', fabric: 'tulle', col: [0.8, 0.78, 0.72], sheer: 0.34, lace: true, areal: 0.055, s: 0.064, Rf: 1.7, Rb: 3.3, Rs: 1.9,
+    slits: 10, slitLen: 0.25, holes: 0.35, bend: 6e-4, drag: 1.0, transl: 0.6, glow: 0.012, sheen: [1, 1, 1], arms: 'clasp', seed: 3, grime: [0.55, 0.5, 0.42] },
+  { name: 'The Widow', sub: 'heavy black wool', fabric: 'wool', col: [0.04, 0.038, 0.041], sheer: 1, areal: 0.11, s: 0.054, Rf: 1.7, Rb: 2.45, Rs: 1.82,
+    hood: true, hoodW: 0.095, slits: 14, slitLen: 0.5, holes: 0.35, bend: 1.2e-4, drag: 1.0, transl: 0.06, glow: 0.0, sheen: [0.2, 0.195, 0.215], arms: 'swing', seed: 11, grime: [0.16, 0.155, 0.15] },
   { name: 'The Shroud', sub: 'burial linen', fabric: 'linen', col: [0.74, 0.7, 0.61], sheer: 1, areal: 0.16, s: 0.05, Rf: 1.68, Rb: 2.05, Rs: 1.74,
-    slits: 16, slitLen: 0.4, holes: 0.75, bend: 4e-5, drag: 1.0, transl: 0.45, glow: 0.015, sheen: [0.6, 0.58, 0.52], arms: 'reach', seed: 23, grime: [0.3, 0.26, 0.2] },
+    slits: 16, slitLen: 0.4, holes: 0.42, bend: 4e-5, drag: 1.0, transl: 0.45, glow: 0.015, sheen: [0.6, 0.58, 0.52], arms: 'reach', seed: 23, grime: [0.3, 0.26, 0.2] },
   { name: 'The Moth', sub: 'grey silk chiffon, moth-eaten', fabric: 'chiffon', col: [0.6, 0.62, 0.62], sheer: 0.62, areal: 0.06, s: 0.052, Rf: 1.74, Rb: 2.6, Rs: 1.9,
-    hood: true, slits: 30, slitLen: 0.75, holes: 0.7, bend: 4e-4, drag: 1.0, transl: 0.9, glow: 0.03, sheen: [0.8, 0.85, 0.85], arms: 'spread', seed: 37, grime: [0.35, 0.33, 0.3] },
+    hood: true, hoodW: 0.07, slits: 30, slitLen: 0.75, holes: 0.7, bend: 4e-4, drag: 1.0, transl: 0.9, glow: 0.01, sheen: [0.8, 0.85, 0.85], arms: 'spread', seed: 37, grime: [0.35, 0.33, 0.3] },
 ];
 const SHOW = LOOKS.filter((l) => !l.layerOf).length;   // looks in the show; the rest are layers worn under one of them
 // the body is invisible: capsules in body space (x right, y up, z forward), feet-less, floating
@@ -739,20 +1182,24 @@ const BODY_HOOD = [[1, 0, 1.86, -0.04, 0, 1.82, 0.14, 0.05], [1, -0.13, 1.76, 0.
 const NB = BODY.length;   // then: upper arm L, forearm L, upper arm R, forearm R, + 2 capsules for the other ghost
 // cloth plane outline: radius from the crown by direction φ in the plane (b > 0 is the front)
 const MOBILE0 = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const CONST = { RH, RW, RZ1, SUB: +(Q.get('sub') || ((Q.has('lite') || (MOBILE0 && !Q.has('full'))) ? 3 : 4)), LOOKS };
+const CONST = { RH, RW, RZ1, SUB: +(Q.get('sub') || ((Q.has('lite') || (MOBILE0 && !Q.has('full'))) ? 3 : 4)), LOOKS, GPU: Q.has('gpu'), ITERS: +(Q.get('iters') || 6), GSUB: +(Q.get('gsub') || 2) };
 const SIMSRC = document.getElementById('simsrc').textContent;
 const SIM = new Function('CONST', SIMSRC + '\n;return { Cloth, gridCloth, choreo, LIFE, FWD, T_POSE, Z_POSE, SPAWN_EVERY };')(CONST);
 const { LIFE, FWD, T_POSE, Z_POSE, SPAWN_EVERY } = SIM;
+const PEEL = { prev: { value: null }, on: { value: 0 }, K: +(Q.get('peel') ?? 4) };   // depth-peeled layers of sheer cloth (0: weighted blending only)
 const worker = new Worker(URL.createObjectURL(new Blob([`
-  let api = null;
+  let api = null, q = Promise.resolve();
   onmessage = (e) => {
     const d = e.data;
-    if (d.type === 'init') { api = new Function('CONST', d.src + '\\n;return makeShow();')(d.CONST); postMessage({ type: 'built', built: api.built }, api.transfer); }
-    else if (d.type === 'step') { const r = api.step(d.t); postMessage(r, r.bufs); }
-    else if (d.type === 'jump') { const r = api.jump(d.t); r.type = 'jumped'; postMessage(r, r.bufs); }
+    q = q.then(async () => {   // (one message at a time: the GPU solver answers asynchronously)
+      if (d.type === 'init') { api = await new Function('CONST', d.src + '\\n;return makeShowAuto();')(d.CONST); postMessage({ type: 'built', built: api.built, gpu: !!api.gpu }, api.transfer); }
+      else if (d.type === 'step') { const r = await api.step(d.t); postMessage(r, r.bufs); }
+      else if (d.type === 'jump') { const r = await api.jump(d.t); r.type = 'jumped'; postMessage(r, r.bufs); }
+    }).catch((err) => { setTimeout(() => { throw err; }); });
   };`], { type: 'text/javascript' })));
 let onWorker = null;
-const builtP = new Promise((res) => { onWorker = (d) => { if (d.type === 'built') res(d.built); else handleState(d); }; });
+let GPU_CLOTH = false;
+const builtP = new Promise((res) => { onWorker = (d) => { if (d.type === 'built') { GPU_CLOTH = d.gpu; res(d.built); } else handleState(d); }; });
 worker.onmessage = (e) => onWorker(e.data);
 worker.onerror = (e) => { const el = document.getElementById('loading'); el.style.font = '14px system-ui'; el.textContent = 'Something went wrong: ' + (e.message || 'simulation worker'); };
 worker.postMessage({ type: 'init', src: SIMSRC, CONST });
@@ -788,11 +1235,11 @@ const gltf = new GLTFLoader();
 const M_ = (n) => gltf.loadAsync(n === 'dining_chair_02' ? `assets/models/${n}/${n}_lod.gltf` : `assets/models/${n}/${n}.gltf`);   // the chair decimated to 4k triangles (meshoptimizer)
 say('opening the ballroom…');
 const [TX, GM, PAINTINGS] = await Promise.all([
-  Promise.all([pbr('decrepit_wallpaper', 1, 1), pbr('dark_paneled_wood', 1, 1), pbr('herringbone_parquet', 1, 1), pbr('velour_velvet', 1, 1), pbr('rough_linen', 1, 1), pbr('white_plaster_rough_01', 1, 1), pbr('poly_wool_herringbone', 1, 1)]),
+  Promise.all([pbr('decrepit_wallpaper', 1, 1), pbr('dark_paneled_wood', 1, 1), pbr('herringbone_parquet', 1, 1), pbr('velour_velvet', 1, 1), pbr('rough_linen', 1, 1), pbr('white_plaster_rough_01', 1, 1), pbr('poly_wool_herringbone', 1, 1), pbr('marble_01', 1, 1)]),
   Promise.all(['dining_chair_02', 'brass_candleholders', 'ornate_mirror_01', 'fancy_picture_frame_01', 'fancy_picture_frame_02', 'vintage_grandfather_clock_01'].map(M_)),
   Promise.all(['isle', 'abbey', 'nightmare', 'death'].map((n) => tex(`assets/paintings/${n}.jpg`, true).then((t) => { t.flipY = false; t.needsUpdate = true; return t; }))),   // (glTF uv: no flip)
 ]);
-const [T_WALL, T_PANEL, T_FLOOR, T_VELVET, T_LINEN, T_PLASTER, T_WOOL] = TX;
+const [T_WALL, T_PANEL, T_FLOOR, T_VELVET, T_LINEN, T_PLASTER, T_WOOL, T_STONE] = TX;
 const [G_CHAIR, G_CANDLE, G_MIRROR, G_FRAME1, G_FRAME2, G_CLOCK] = GM;
 // a texture set reused at another scale: clones share the image
 const retile = (set, rx, ry = rx) => set.map((t) => { const c = t.clone(); c.repeat.set(rx, ry); c.needsUpdate = true; return c; });
@@ -824,12 +1271,12 @@ float vn3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
 function rep(s, a, b) { if (!s.includes(a)) console.warn('patch miss:', a.slice(0, 70)); return s.replace(a, b); }
 
 // ============================================================================ the storm: lightning now and then (a pure function of time)
-const FLASH_P = 19;
+const FLASH_P = SPAWN_EVERY, FLASH_AT = T_POSE + 0.35;   // lightning strikes as each ghost stops and poses at the end of the runway
 const hashF = (n) => { const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 function flashAt(t) {
   let f = 0;
   for (const k of [Math.floor(t / FLASH_P) - 1, Math.floor(t / FLASH_P)]) {
-    const h = hashF(k), t0 = k * FLASH_P + 5 + h * 9, d = t - t0;
+    const h = hashF(k), t0 = k * FLASH_P + FLASH_AT, d = t - t0;
     if (d < -0.1 || d > 2.5) continue;
     for (const [o, a] of [[0, 1], [0.09 + 0.06 * h, 0.55], [0.3 + 0.1 * h, h > 0.35 ? 0.85 : 0], [0.42 + 0.1 * h, h > 0.7 ? 0.4 : 0]]) f += a * Math.exp(-Math.pow((d - o) / 0.035, 2));
     if (d > 0) f += 0.12 * Math.exp(-d / 0.45);
@@ -902,7 +1349,7 @@ piece(wallMat, archWall(FB, LB, HC, [DOOR]));
 piece(wallMat, archWall(FR, LL, HC, []));
 piece(wallMat, archWall(FF, LB, HC, []));
 for (const o of WINS) piece(plasterMat, reveal(FL, o, 0.7));
-piece(plasterMat, reveal(FB, DOOR, 0.9));
+// (the archway's reveal is stone: see the doorcase below)
 // floor and ceiling
 const floorSet = retile(T_FLOOR, 0.44, 0.44);
 const floorMat = grimy(stdMat(floorSet, { color: 0x8f7a68, roughness: 1, normalScale: new THREE.Vector2(0.7, 0.7) }), 'floor', { dust: 0.55, floor: true });
@@ -919,7 +1366,7 @@ for (const s of [-1, 1]) { const b = addMesh(new THREE.BoxGeometry(LB / 2 - DOOR
 { const b = addMesh(new THREE.BoxGeometry(DOOR_W, HC - DOOR_H + 0.4, 0.4), new THREE.MeshBasicMaterial({ color: 0 }), { receive: false }); b.position.set(0, (HC + DOOR_H) / 2, RZB - 1.1); }
 // ------------ wainscot: dark wood below the rail, raised panels framed by a bead, a skirting and a moulded rail
 const runs = [   // stretches of wall the wainscot covers: [frame, u0, u1]
-  [FL, 0, LL], [FR, 0, LL], [FF, 0, LB], [FB, 0, -RX0 - DOOR_W / 2 - 0.3], [FB, -RX0 + DOOR_W / 2 + 0.3, LB],
+  [FL, 0, LL], [FR, 0, LL], [FF, 0, LB], [FB, 0, -RX0 - DOORCASE_W], [FB, -RX0 + DOORCASE_W, LB],
 ];
 for (const [F, u0, u1] of runs) {
   piece(panelMat, panel(F, u0, u1, 0, RAIL, 0.03, 0.3, 1));
@@ -927,7 +1374,7 @@ for (const [F, u0, u1] of runs) {
   for (let k = 0; k < n; k++) piece(panelMat, sweep(rectPath(F, u0 + k * w + 0.12, u0 + (k + 1) * w - 0.12, 0.34, RAIL - 0.16).map((q) => ({ ...q, p: q.p.addScaledVector(F.N, 0.03) })), PROFILES.bead, true, facing));
 }
 // skirting and rail round the room, broken at the archway (a = into the room, b = up)
-const loop = [[-RX0 * 0 + DOOR_W / 2 + 0.3, RZB], [RX1, RZB], [RX1, RZF], [RX0, RZF], [RX0, RZB], [-DOOR_W / 2 - 0.3, RZB]];
+const loop = [[DOORCASE_W, RZB], [RX1, RZB], [RX1, RZF], [RX0, RZF], [RX0, RZB], [-DOORCASE_W, RZB]];
 piece(panelMat, sweep(perimeter(loop, 0, false).map((q) => ({ ...q, p: q.p.addScaledVector(q.a, 0.03) })), PROFILES.base, false, facing));
 piece(panelMat, sweep(perimeter(loop, RAIL, false).map((q) => ({ ...q, p: q.p.addScaledVector(q.a, 0.03) })), PROFILES.rail, false, facing));
 // ------------ pilasters on the long walls (and either side of the archway / opposite), with bases and capitals
@@ -952,7 +1399,156 @@ piece(giltMat, sweep(perimeter([[RX1, RZB], [RX1, RZF], [RX0, RZF], [RX0, RZB]],
 // ------------ architraves round the windows, the mirrors and the archway (gilt)
 for (const o of WINS) piece(giltMat, sweep(archPath(FL, o), PROFILES.architrave, false, facing));
 for (const o of MIRRORS) piece(giltMat, sweep(archPath(FR, o), PROFILES.architrave, false, facing));
-piece(giltMat, sweep(archPath(FB, DOOR), PROFILES.architrave.map(([a, b]) => [a * 1.5, b * 1.5]), false, facing));
+// ------------ the doorcase the ghosts come through: a Gibbs surround in old grey limestone (alternating jamb blocks,
+// wedge voussoirs, a deep keystone), an impost band at the spring, fluted half-columns on pedestals carrying an
+// entablature with a cartouche and urns, a coffered stone soffit; beyond, the doors stand open in the passage
+const stoneSet = T_STONE.map((t) => { const c = t.clone(); c.repeat.set(1, 1); c.needsUpdate = true; return c; });
+const stoneMat = grimy(stdMat(stoneSet, { color: 0x968e82, roughness: 1, normalScale: new THREE.Vector2(1.6, 1.6) }), 'stone', { dust: 0.5, damp: 1.5 });
+const ashlarSet = retile(T_STONE, 1 / 1.8, 1 / 1.8);
+const ashlarMat = grimy(stdMat(ashlarSet, { color: 0x8a8378, roughness: 1, normalScale: new THREE.Vector2(1.6, 1.6) }), 'ashlar', { dust: 0.45, damp: 1.5 });
+{
+  // single stones of the photographed limestone (texture pixels, joint-free): each block takes one, so no joint lines cross it
+  const STONES = [[70, 222, 468, 448], [718, 222, 1016, 448], [322, 465, 598, 690], [614, 465, 930, 690], [360, 8, 655, 204], [330, 707, 572, 1016], [588, 707, 830, 1016], [10, 465, 306, 690]]
+    .map(([x0, y0, x1, y1]) => ({ u0: x0 / 1024, u1: x1 / 1024, v0: 1 - y1 / 1024, v1: 1 - y0 / 1024 }));
+  const TILE = 1.8;   // metres the texture spans
+  const rndS = mulberry32(4242);
+  const v3 = (u, y, n) => FB.at(u, y, n, new THREE.Vector3());
+  // a stone block: a convex quad [[u, y] × 4] in the wall's plane, from n0 to n1 out of the wall, its front edges chamfered
+  const block = (quad, n0, n1, ch = 0.014, mat = stoneMat) => {
+    const W = STONES[Math.floor(rndS() * STONES.length)], P = [], UV = [];
+    const cu = quad.reduce((s, q) => s + q[0], 0) / 4, cy = quad.reduce((s, q) => s + q[1], 0) / 4;
+    const umin = Math.min(...quad.map((q) => q[0])), ymin = Math.min(...quad.map((q) => q[1]));
+    // the stone's window: as much of the block as fits, from a random spot in it
+    const ox = W.u0 + rndS() * Math.max(0, (W.u1 - W.u0) - (Math.max(...quad.map((q) => q[0])) - umin) / TILE), oy = W.v0 + rndS() * Math.max(0, (W.v1 - W.v0) - (Math.max(...quad.map((q) => q[1])) - ymin) / TILE);
+    const tuv = (a, b) => [Math.min(W.u1, ox + a / TILE), Math.min(W.v1, oy + b / TILE)];
+    // inset outline for the chamfer (offset each edge inward, intersect)
+    // old masonry: each arris worn by a different amount, each face a little out of true
+    const chc = quad.map(() => ch * (0.5 + 2.4 * rndS() * rndS())), nf = quad.map(() => n1 + (rndS() - 0.5) * 0.009);
+    const inset = quad.map((q, i) => {
+      const a = quad[(i + 3) % 4], b = quad[(i + 1) % 4];
+      const e1 = new THREE.Vector2(q[0] - a[0], q[1] - a[1]).normalize(), e2 = new THREE.Vector2(b[0] - q[0], b[1] - q[1]).normalize();
+      const n1v = new THREE.Vector2(-e1.y, e1.x), n2v = new THREE.Vector2(-e2.y, e2.x);
+      const toC = new THREE.Vector2(cu - q[0], cy - q[1]); if (n1v.dot(toC) < 0) n1v.negate(); if (n2v.dot(toC) < 0) n2v.negate();
+      const bis = n1v.clone().add(n2v), k = chc[i] / Math.max(0.3, bis.dot(n1v));
+      return [q[0] + bis.x * k, q[1] + bis.y * k];
+    });
+    const tri = (A, B, C, ua, ub, uc) => { P.push(A.x, A.y, A.z, B.x, B.y, B.z, C.x, C.y, C.z); UV.push(...ua, ...ub, ...uc); };
+    const quadF = (A, B, C, D, ua, ub, uc, ud) => { tri(A, B, C, ua, ub, uc); tri(A, C, D, ua, uc, ud); };
+    // front face: a bilinear grid over the inset quad
+    const len = (i) => Math.hypot(inset[(i + 1) % 4][0] - inset[i][0], inset[(i + 1) % 4][1] - inset[i][1]);
+    const ns = Math.max(1, Math.ceil(Math.max(len(0), len(2)) / 0.15)), nt = Math.max(1, Math.ceil(Math.max(len(1), len(3)) / 0.15));
+    const bl = (s, t) => { const [p0, p1, p2, p3] = inset; return [(p0[0] * (1 - s) + p1[0] * s) * (1 - t) + (p3[0] * (1 - s) + p2[0] * s) * t, (p0[1] * (1 - s) + p1[1] * s) * (1 - t) + (p3[1] * (1 - s) + p2[1] * s) * t]; };
+    const nb = (s, t) => (nf[0] * (1 - s) + nf[1] * s) * (1 - t) + (nf[3] * (1 - s) + nf[2] * s) * t;
+    for (let j = 0; j < nt; j++) for (let i = 0; i < ns; i++) {
+      const st = [[i / ns, j / nt], [(i + 1) / ns, j / nt], [(i + 1) / ns, (j + 1) / nt], [i / ns, (j + 1) / nt]], c = st.map(([a, b]) => bl(a, b));
+      quadF(...c.map((q, k) => v3(q[0], q[1], nb(...st[k]))), ...c.map((q) => tuv(q[0] - umin, q[1] - ymin)));
+    }
+    // chamfer ring and sides (subdivided along each edge)
+    let run = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = quad[i], b = quad[(i + 1) % 4], ia = inset[i], ib = inset[(i + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(1, Math.ceil(L / 0.2));
+      for (let s = 0; s < k; s++) {
+        const t0 = s / k, t1 = (s + 1) / k, l = (q, r, t) => [q[0] + (r[0] - q[0]) * t, q[1] + (r[1] - q[1]) * t];
+        const A0 = l(a, b, t0), A1 = l(a, b, t1), I0 = l(ia, ib, t0), I1 = l(ia, ib, t1), r0 = run + L * t0, r1 = run + L * t1;
+        const j2 = (i + 1) % 4, fI = (t) => nf[i] + (nf[j2] - nf[i]) * t, fO = (t) => fI(t) - (chc[i] + (chc[j2] - chc[i]) * t);
+        quadF(v3(...A0, fO(t0)), v3(...A1, fO(t1)), v3(...I1, fI(t1)), v3(...I0, fI(t0)), tuv(r0, 0.3), tuv(r1, 0.3), tuv(r1, 0.32), tuv(r0, 0.32));
+        quadF(v3(...A0, n0), v3(...A1, n0), v3(...A1, fO(t1)), v3(...A0, fO(t0)), tuv(r0, 0.3 - (n1 - n0)), tuv(r1, 0.3 - (n1 - n0)), tuv(r1, 0.3), tuv(r0, 0.3));
+      }
+      run += L;
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
+    // every face outward: away from the block's centre
+    const C = v3(cu, cy, (n0 + n1) / 2), pa = g.attributes.position, A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3(), nrm = new THREE.Vector3();
+    for (let i = 0; i < pa.count; i += 3) {
+      A.fromBufferAttribute(pa, i); B.fromBufferAttribute(pa, i + 1); D.fromBufferAttribute(pa, i + 2);
+      nrm.subVectors(B, A).cross(D.clone().sub(A));
+      if (nrm.dot(A.clone().add(B).add(D).multiplyScalar(1 / 3).sub(C)) < 0) { for (const k of [0, 1, 2]) { const t = pa.getComponent(i + 1, k); pa.setComponent(i + 1, k, pa.getComponent(i + 2, k)); pa.setComponent(i + 2, k, t); } const uv = g.attributes.uv; for (const k of [0, 1]) { const t = uv.getComponent(i + 1, k); uv.setComponent(i + 1, k, uv.getComponent(i + 2, k)); uv.setComponent(i + 2, k, t); } }
+    }
+    g.computeVertexNormals();
+    return piece(mat, g);
+  };
+  const rect = (u0, u1, y0, y1, n0, n1, ch) => block([[u0, y0], [u1, y0], [u1, y1], [u0, y1]], n0, n1, ch);
+  const uc = DOOR.uc, R = DOOR.r, yS = DOOR.yTop;
+  // plinths, the alternating jamb blocks, the impost band
+  for (const s of [-1, 1]) {
+    const e = (a, b) => s > 0 ? [uc + a, uc + b] : [uc - b, uc - a];
+    rect(...e(R - 0.02, R + 0.6), 0, 0.42, -0.02, 0.12, 0.02);
+    const courses = 4, ch = (yS - 0.42 - 0.2) / courses;
+    for (let k = 0; k < courses; k++) rect(...e(R - 0.02, R + (k % 2 ? 0.34 : 0.54)), 0.42 + k * ch, 0.42 + (k + 1) * ch, -0.02, 0.075);
+    rect(...e(R - 0.02, R + 0.6), yS - 0.2, yS - 0.05, -0.02, 0.11, 0.02);
+    rect(...e(R - 0.02, R + 0.64), yS - 0.05, yS + 0.01, -0.02, 0.14, 0.008);
+  }
+  // voussoirs, long and short by turns, and the keystone
+  const NV = 13, kw = 0.17, ang = (Math.PI - kw * 2) / (NV - 1) * 0.5;
+  const ring = (t0, t1, r0, r1) => [[uc + r0 * Math.cos(t0), yS + r0 * Math.sin(t0)], [uc + r1 * Math.cos(t0), yS + r1 * Math.sin(t0)], [uc + r1 * Math.cos(t1), yS + r1 * Math.sin(t1)], [uc + r0 * Math.cos(t1), yS + r0 * Math.sin(t1)]];
+  { const segs = []; let t = 0.012; const step = (Math.PI / 2 - kw - 0.012) / ((NV - 1) / 2);
+    for (let k = 0; k < (NV - 1) / 2; k++) { segs.push([t, t + step]); t += step; }
+    segs.forEach(([a, b], k) => { const r1 = R + (k % 2 ? 0.36 : 0.5); block(ring(a, b, R - 0.02, r1), -0.02, 0.085); block(ring(Math.PI - b, Math.PI - a, R - 0.02, r1), -0.02, 0.085); });
+  }
+  block(ring(Math.PI / 2 - kw, Math.PI / 2 + kw, R - 0.02, R + 0.78), -0.02, 0.17, 0.02);
+  { const t = 0.06; block(ring(Math.PI / 2 - kw + t, Math.PI / 2 + kw - t, R + 0.08, R + 0.7), 0.16, 0.22, 0.015); }   // its raised tablet
+  // the soffit: ashlar, three ribs across it
+  piece(ashlarMat, reveal(FB, DOOR, 0.9));
+  const axisFace = (p, n) => { const c = V3(0, clamp(p.y, 0, yS), p.z); return n.dot(c.sub(p)); };
+  for (const d of [0.08, 0.45, 0.82]) piece(stoneMat, sweep(archPath(FB, DOOR, 0.15).map((q) => ({ ...q, p: q.p.addScaledVector(FB.N, -d) })), [[0, -0.09], [-0.03, -0.085], [-0.055, -0.06], [-0.06, 0], [-0.055, 0.06], [-0.03, 0.085], [0, 0.09]], false, axisFace));
+  // half-columns on pedestals, fluted, with an entasis
+  const COLU = 2.6, CN = 0.2, CR = 0.19, Y_PED = 1.05, Y_SH = 1.27, Y_CAP = 5.15, Y_ENT = 5.55;
+  const lathe = (pts, n = 48) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), n);
+  const fluted = (h, r0, r1, nf = 20) => {   // a shaft with nf flutes and fillets
+    const g = new THREE.CylinderGeometry(1, 1, h, nf * 8, Math.ceil(h / 0.15), true), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), th = Math.atan2(z, x), t = clamp(y / h + 0.5, 0, 1);
+      const rr = (r0 + (r1 - r0) * Math.pow(t, 1.5)) * (1 - 0.06 * Math.pow(Math.max(0, Math.cos(th * nf)), 0.6) * smooth(0.0, 0.05, t) * smooth(1.0, 0.95, t));
+      p.setXYZ(i, Math.cos(th) * rr, y, Math.sin(th) * rr);
+    }
+    g.computeVertexNormals(); return g;
+  };
+  for (const s of [-1, 1]) {
+    const x = s * COLU, z = RZB + CN;
+    const pz = (n) => RZB + n;
+    putBox(stoneMat, 0.62, 0.12, 0.6, x, 0.06, pz(0.28));                       // pedestal: plinth, die, cap
+    rect(uc + s * COLU - 0.27, uc + s * COLU + 0.27, 0.12, Y_PED - 0.1, -0.02, 0.52, 0.02);
+    putBox(stoneMat, 0.66, 0.06, 0.64, x, Y_PED - 0.07, pz(0.3)); putBox(stoneMat, 0.62, 0.04, 0.6, x, Y_PED - 0.02, pz(0.28));
+    piece(stoneMat, lathe([[0.0001, 0], [0.27, 0], [0.27, 0.05], [0.25, 0.07], [0.235, 0.1], [0.245, 0.12], [0.24, 0.14], [0.215, 0.16], [0.205, 0.2], [CR + 0.012, 0.21], [CR, 0.22]]).translate(x, Y_PED, z));
+    piece(stoneMat, fluted(Y_CAP - Y_SH, CR, CR * 0.86).translate(x, (Y_SH + Y_CAP) / 2, z));
+    // the capital: astragal, a bell wrapped in two rows of leaves, the abacus
+    piece(stoneMat, lathe([[CR * 0.86, 0], [CR * 0.86 + 0.02, 0.01], [CR * 0.86 + 0.02, 0.03], [CR * 0.86, 0.04], [0.17, 0.05], [0.18, 0.15], [0.2, 0.25], [0.24, 0.33], [0.26, 0.35], [0.0001, 0.36]]).translate(x, Y_CAP, z));
+    for (let row = 0; row < 2; row++) for (let i = 0; i < 8; i++) {
+      const th = (i + row * 0.5) / 8 * Math.PI * 2, h = row ? 0.3 : 0.2, lf = new THREE.PlaneGeometry(0.11, h, 2, 4), lp = lf.attributes.position;
+      for (let k = 0; k < lp.count; k++) { const lx = lp.getX(k), ly = lp.getY(k) + h / 2, tt = ly / h; lp.setXYZ(k, lx * (1 - 0.6 * tt * tt), ly, 0.03 * Math.sin(Math.PI * tt) + 0.06 * tt * tt * tt - Math.abs(lx) * 0.4); }
+      lf.translate(0, Y_CAP + 0.05, 0.172 + row * 0.005).rotateY(-th + Math.PI / 2).translate(x, 0, z); lf.computeVertexNormals(); piece(stoneMat, lf);
+    }
+    putBox(stoneMat, 0.5, 0.07, 0.5, x, Y_ENT - 0.035, pz(0.2));
+  }
+  // the entablature: two fasciae, the frieze, the cornice in steps; a cartouche over the keystone; urns over the columns
+  const EW = DOORCASE_W, ent = [[5.55, 5.7, 0.43], [5.7, 5.83, 0.45], [5.83, 5.87, 0.48], [5.87, 6.12, 0.43], [6.12, 6.17, 0.49], [6.17, 6.22, 0.54], [6.22, 6.34, 0.62], [6.34, 6.38, 0.66], [6.38, 6.42, 0.62]];
+  for (const [y0, y1, n] of ent) { const w = 2 * EW + (n - 0.43) * 2; putBox(stoneMat, w, y1 - y0, n + 0.02, 0, (y0 + y1) / 2, RZB + n / 2 - 0.01); }
+  block([[uc - 0.42, 5.88], [uc + 0.42, 5.88], [uc + 0.42, 6.11], [uc - 0.42, 6.11]], 0.4, 0.5, 0.02);
+  block([[uc - 0.3, 5.92], [uc + 0.3, 5.92], [uc + 0.3, 6.07], [uc - 0.3, 6.07]], 0.5, 0.53, 0.01);
+  for (const s of [-1, 1]) {
+    piece(stoneMat, lathe([[0.0001, 0], [0.16, 0], [0.16, 0.05], [0.12, 0.07], [0.07, 0.1], [0.06, 0.14], [0.1, 0.17], [0.17, 0.24], [0.2, 0.33], [0.19, 0.42], [0.14, 0.48], [0.1, 0.5], [0.12, 0.53], [0.08, 0.56], [0.03, 0.62], [0.0001, 0.66]]).translate(s * COLU, 6.42, RZB + 0.3));
+  }
+  // the doors: two oak leaves, panelled, swung back against the passage walls on iron strap hinges
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1b1a19, metalness: 0.7, roughness: 0.62 });
+  const doorMat = grimy(stdMat(retile(T_PANEL, 0.6, 0.6), { color: 0x6e5c4c, roughness: 1 }), 'door', { dust: 0.3 });
+  for (const s of [-1, 1]) {
+    const hinge = V3(s * (R - 0.06), 0, RZB - 0.9), open = THREE.MathUtils.degToRad(82);
+    const M = new THREE.Matrix4().makeTranslation(hinge.x, 0, hinge.z).multiply(new THREE.Matrix4().makeRotationY(-s * open));
+    const LW = R - 0.04, LH = 4.15, T = 0.09, put = (mat, w, h, d, cx, cy, cz) => piece(mat, gridBox(w, h, d).translate(cx, cy, cz).applyMatrix4(M));
+    const lx = -s * LW / 2;   // (the leaf runs from the hinge toward the opening's middle, before it swings)
+    put(doorMat, LW, LH, T, lx, LH / 2, 0);
+    for (const side of [-1, 1]) {
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 2; c++) {
+        const pw = (LW - 0.36) / 2, ph = r === 1 ? 0.6 : 1.25, py = [0.25 + 1.25 / 2, 0.25 + 1.25 + 0.18 + 0.3, 0.25 + 1.25 + 0.18 + 0.6 + 0.18 + 1.25 / 2][r];
+        const px = -s * (0.12 + pw / 2 + c * (pw + 0.12));
+        put(doorMat, pw + 0.06, ph + 0.06, 0.012, px, py, side * (T / 2 + 0.006));
+        put(doorMat, pw - 0.1, ph - 0.1, 0.03, px, py, side * (T / 2 + 0.015));
+      }
+    }
+    for (const y of [0.45, 2.1, 3.75]) put(ironMat, 0.9, 0.07, 0.012, -s * 0.45, y, T / 2 + 0.006);
+    put(ironMat, 0.05, 0.3, 0.05, 0, 2.1, 0);
+  }
+}
 // ------------ panels on the upper walls: wallpaper framed in gilt beads, where there is no opening
 const upperPanels = [];
 for (const [F, list] of [[FR, [WIN_Z[1], WIN_Z[3]].map((z) => z - RZB)], [FB, [-6.4 + 1.55, 6.4 - 1.55].map((x) => x - RX0)], [FF, [-4.85, 0, 4.85].map((x) => RX1 - x)]]) {
@@ -1195,17 +1791,21 @@ let CHAIRS = null, CURTAINS = null;
   const im = new THREE.InstancedMesh(geo, mat, ms.length); ms.forEach((m, i) => im.setMatrixAt(i, m));
   im.layers.set(4); im.layers.enable(1); world.add(im); CHAIRS = im;   // layer 4: not in the runway's mirror
 }
-// the dead audience: seated skeletons (CT-scanned: "Human Skeleton" by My Segmenter, NIH 3D 3DPX-016838, CC BY 4.0;
-// split into bones, sat down and slumped, the jaw fallen, decimated). Only the lightning shows them; and each time it
-// does, their skulls have turned a little further toward whoever is watching.
-const SKEL = { heads: null, body: null, list: [], pivot: null };
+// the dead audience (CT-scanned: "Human Skeleton" by My Segmenter, NIH 3D 3DPX-016838, CC BY 4.0; split into bones,
+// decimated). Each is re-posed the way the dead sit (skeleton.js): folded over the knees, slid down and thrown back,
+// slumped sideways; arms hang where they fell. What is left of their clothes is draped over the bones by the cloth
+// solver and frozen. Only the lightning shows them; and each time it does, their skulls have turned a little further
+// toward whoever is watching.
+const SKEL = { heads: null, meshes: [], list: [], pivot: null };
 {
   const buf = await fetch('assets/models/skeleton/skeleton_seated.bin').then((r) => r.arrayBuffer());
   const hl = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)).trim());
   let off = 4 + hl;
-  const geo = (h) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, off, h.nv * 3), 3)); off += h.nv * 12; g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(buf, off, h.nv * 3), 3)); off += h.nv * 12; g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, off, h.ni), 1)); off += h.ni * 4; return g; };
-  const gb = geo(head.body), gh = geo(head.head);
+  const rd = (h) => { const P = new Float32Array(buf, off, h.nv * 3); off += h.nv * 12; const N = new Float32Array(buf, off, h.nv * 3); off += h.nv * 12; const I = new Uint32Array(buf, off, h.ni); off += h.ni * 4; return { P, N, I }; };
+  const mkGeo = (P, N, I) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setIndex(new THREE.BufferAttribute(I, 1)); return g; };
+  const Bd = rd(head.body), Hd = rd(head.head), gh = mkGeo(Hd.P, Hd.N, Hd.I);
   SKEL.pivot = V3(...head.pivot);
+  const cls = skelClassify(Bd.P, Bd.I), posed = SKEL_POSES.map((Q) => skelPose(Bd.P, Bd.N, cls, Q));
   // old bone: ivory gone brown in the pores, dust settled on everything facing up
   const bone = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.3, 0.25, 0.18), roughness: 0.82 });
   bone.onBeforeCompile = (sh) => {
@@ -1218,43 +1818,100 @@ const SKEL = { heads: null, body: null, list: [], pivot: null };
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.4, 0.37), dust * 0.6);
         roughnessFactor = mix(roughnessFactor, 0.95, dust); }`);
   };
-  // which seats: upright chairs near the runway, scattered
+  // which seats: upright chairs near the runway, scattered; each sits one of the ways
   const m4 = new THREE.Matrix4(), rnd = mulberry32(13), pick = [];
   for (let i = 0; i < CHAIRS.count; i++) {
     CHAIRS.getMatrixAt(i, m4); const e = m4.elements;
     if (Math.abs(e[5] - 1) > 0.01) continue;                       // (not the ones lying on their sides)
     const x = e[12], z = e[14];
-    if (Math.abs(x) < 3.2 && z > -12 && z < 2.5 && rnd() < 0.24) pick.push(m4.clone());
+    if (Math.abs(x) < 3.2 && z > -12 && z < 2.5 && rnd() < 0.24) pick.push({ m: m4.clone(), k: Math.floor(rnd() * posed.length), rag: rnd() < 0.85 });
   }
-  SKEL.body = new THREE.InstancedMesh(gb, bone, pick.length); SKEL.heads = new THREE.InstancedMesh(gh, bone, pick.length);
-  // what is left of their clothes: a shawl rotted to rags, dropped once over the seated bones (the cloth solver,
-  // capsules standing in for ribs, pelvis, arms, thighs and shins), then frozen
-  {
-    const { Cloth, gridCloth } = SIM, NX = 22, NY = 21, sp = 0.043;
-    const G = gridCloth(NX, NY, (i, j) => [(i - (NX - 1) / 2) * sp + 0.01 * Math.sin(j), 0.74, -0.08 + j * sp], () => true, { cs: 0, csh: 1e-6, cb: 3e-5 });
-    const cl = new Cloth(G.P, G.tris, G.cons, { areal: 0.25, drag: 1, damp: 2.0, thick: 0.008 }); cl.mu = 0.7;
-    const caps = [[0, 0.78, 0.02, 0, 1.02, 0.1, 0.135], [-0.17, 1.07, 0.08, 0.17, 1.07, 0.08, 0.055], [-0.1, 0.6, 0, 0.1, 0.6, 0, 0.095],
-      [-0.09, 0.53, 0, -0.09, 0.52, 0.42, 0.065], [0.09, 0.53, 0, 0.09, 0.52, 0.42, 0.065], [-0.09, 0.48, 0.47, -0.09, 0.08, 0.45, 0.05], [0.09, 0.48, 0.47, 0.09, 0.08, 0.45, 0.05],
-      [-0.13, 0.66, 0.24, -0.06, 0.62, 0.36, 0.05], [0.13, 0.66, 0.24, 0.06, 0.62, 0.36, 0.05], [-0.22, 0.45, -0.2, 0.22, 0.45, -0.2, 0.03], [-0.22, 0.45, 0.2, 0.22, 0.45, 0.2, 0.03]];
-    caps.forEach((c, k) => cl.cap.set(c, k * 7)); cl.capPrev.set(cl.cap); cl.nc = caps.length; cl.nOwn = 0;
+  // their clothes, rotted to rags: a shirt hanging from the shoulders (a tube round the seated trunk, bent with it,
+  // torn open down the front) and a cloth over the lap; one solve per pose (capsules for the bones, the seat, the chair back)
+  const { Cloth, gridCloth } = SIM;
+  const drape = (o) => {
+    const SX = 34, SY = 22, LX = 22, LY = 21, sp = 0.043, sh = o.shift;
+    const A = gridCloth(SX, SY, (i, j) => {   // shirt: i round the trunk (torn open down the front), j down from the collar
+      const t = (i + 0.5) / SX * Math.PI * 2 + Math.PI, y = 1.09 - j * 0.033, rx = 0.2 + 0.02 * smooth(0.95, 0.7, y), rz = 0.14 + 0.03 * smooth(1.0, 0.8, y);
+      const v = o.bend(Math.sin(t) * rx, Math.max(y, 0.62), 0.06 - Math.cos(t) * rz + Math.max(0, 0.62 - y) * 0.8);
+      return [v.x, v.y - Math.max(0, 0.62 - y) * 0.2, v.z];
+    }, () => true, { cs: 0, csh: 1e-6, cb: 4e-4 });
+    const B = gridCloth(LX, LY, (i, j) => [(i - (LX - 1) / 2) * sp + 0.01 * Math.sin(j) + sh[0], 0.74 + sh[1], -0.08 + j * sp + sh[2]], () => true, { cs: 0, csh: 1e-6, cb: 3e-5 });
+    // crumpled: rest shapes a few millimetres off flat, so the old cloth keeps its creases as it settles
+    const cr = mulberry32(o.caps.length * 7 + Math.round(o.shift[2] * 100)), crumple = (Q) => Q.map((x) => x + (cr() - 0.5) * 0.022);
+    const nA = A.P.length / 3, P = [...crumple(A.P), ...crumple(B.P)], tris = [...A.tris, ...B.tris.map((x) => x + nA)], cons = [...A.cons, ...B.cons.map(([a, b, c, s]) => [a + nA, b + nA, c, s])];
+    cons.sort((p, q) => (q[3] === 's') - (p[3] === 's'));   // (stretch first, as the solver expects)
+    const cl = new Cloth(P, tris, cons, { areal: 0.22, drag: 1, damp: 2.0, thick: 0.008 }); cl.mu = 0.7;
+    for (let i = 0; i < SX; i++) cl.w[i] = 0;   // the collar holds at the shoulders
+    o.caps.forEach((c, k) => cl.cap.set(c, k * 7)); cl.capPrev.set(cl.cap); cl.nc = o.caps.length; cl.nOwn = 0;
     for (let k = 0; k < 1100; k++) cl.substep(1 / 240, 0);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(cl.x.slice(), 3));
-    const uv = new Float32Array(G.UVg.length); for (let i = 0; i < uv.length; i += 2) { uv[i] = G.UVg[i] / (NX - 1); uv[i + 1] = G.UVg[i + 1] / (NY - 1); }
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(Array.from(G.tris)); g.computeVertexNormals();
-    const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const cx = cv.getContext('2d'), im = cx.createImageData(N, N);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const u = x / N, v = 1 - y / N, edge = Math.min(u, 1 - u, 1 - v) , rag = 0.05 + 0.25 * Math.max(0, fbm(u * 5, 4)) + 0.4 * v * Math.max(0, fbm(u * 9 + 3, 2));
-      let a = v < 1 - rag && edge > 0.02 + 0.04 * fbm(v * 9, u * 3) ? 1 : 0; if (fbm(u * 11, v * 11, 3) > 0.25) a = 0;
-      const o = (y * N + x) * 4; im.data[o] = im.data[o + 1] = im.data[o + 2] = a * 255; im.data[o + 3] = 255;
-    }
-    cx.putImageData(im, 0, 0);
-    const rags = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.075, 0.065, 0.055), roughness: 1, side: THREE.DoubleSide, alphaMap: new THREE.CanvasTexture(cv), alphaTest: 0.5, alphaToCoverage: true });
-    const which = pick.map((m, i) => i).filter((i) => rnd() < 0.65);
-    SKEL.rags = new THREE.InstancedMesh(g, rags, which.length); which.forEach((i, k) => SKEL.rags.setMatrixAt(k, pick[i]));
-    SKEL.rags.layers.enable(3); SKEL.rags.frustumCulled = false; SKEL.rags.visible = false; world.add(SKEL.rags);
+    const uv = new Float32Array(cl.n * 2);   // atlas: the shirt above v = 0.52, the lap cloth below 0.48
+    for (let i = 0; i < nA; i++) { uv[i * 2] = A.UVg[i * 2] / (SX - 1); uv[i * 2 + 1] = 1 - 0.48 * A.UVg[i * 2 + 1] / (SY - 1); }
+    for (let i = 0; i < B.P.length / 3; i++) { uv[(nA + i) * 2] = B.UVg[i * 2] / (LX - 1); uv[(nA + i) * 2 + 1] = 0.48 * B.UVg[i * 2 + 1] / (LY - 1); }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(tris); g.computeVertexNormals();
+    return g;
+  };
+  // the rags' texture: old linen gone the colour of the grave (stains from what lay in it, mildew, dust), torn into
+  // strips at the hem, holed, every torn edge fringed with loose threads
+  const TW = 512, TH = 1024, cvC = document.createElement('canvas'), cvA = document.createElement('canvas'), cvB = document.createElement('canvas');
+  cvC.width = cvA.width = cvB.width = TW; cvC.height = cvA.height = cvB.height = TH;
+  const imC = cvC.getContext('2d').createImageData(TW, TH), imA = cvA.getContext('2d').createImageData(TW, TH), imB = cvB.getContext('2d').createImageData(TW, TH);
+  const tears = Array.from({ length: 14 }, () => ({ u: rnd(), len: 0.2 + rnd() * 0.6, w: 0.008 + rnd() * 0.025 }));
+  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+    const u = (x + 0.5) / TW, v = 1 - (y + 0.5) / TH, shirt = v > 0.5, s = shirt ? (v - 0.52) / 0.48 : v / 0.48;   // s: 1 at the collar / the lap's front edge... 0 at the hem
+    // how far up from the torn hem (in s): a ragged line, strips torn up into it, the back seam split and frayed
+    const hs = shirt ? s : 1 - s, rag = 0.04 + 0.16 * Math.max(0, fbm(u * 6 + (shirt ? 0 : 7), 3, 4)) + 0.05 * vnoise(u * 40, 1.3);
+    let e = hs - rag;
+    for (const T of tears) { const du = Math.abs(u - T.u); if (shirt) e = Math.min(e, Math.max(du - T.w * (1 - hs / T.len), hs - T.len) * 3); }
+    e = Math.min(e, (shirt ? Math.min(u, 1 - u) - 0.04 * (1 - hs) : Math.min(u, 1 - u, s)) * 0.6 - 0.008 - 0.012 * Math.max(0, fbm(v * 30, u * 3, 3)));   // (the shirt's front gapes wider toward the hem)
+    // rot: big ragged holes, more of them low down where the damp was
+    e = Math.min(e, (0.3 - fbm(u * 7 + 2, v * 13 + (shirt ? 0 : 5), 4) - 0.3 * smooth(0.6, 0.0, hs) - 0.12 * smooth(0.3, 0.7, fbm(u * 2.5, v * 5 - 4, 2))) * 0.25);
+    // loose threads hanging from every torn edge (warp threads, running in v), a few millimetres to a few centimetres
+    const th = Math.floor(u * 260), tf = u * 260 - th, tl = 0.004 + 0.05 * Math.pow(hash2(th, 3.3), 3), thr = Math.abs(tf - 0.5) < 0.22 && e > -tl ? 1 : 0;
+    const a = e > 0 ? 1 : thr;
+    // colour: grey-brown linen, darker and greener low down, tide-marks of old stains, dust on the shoulders
+    const n = fbm(u * 3 + 1, v * 6, 4), n2 = fbm(u * 25, v * 50, 2), stain = smooth(0.1, 0.4, fbm(u * 4 - 3, v * 8 + 2, 4));
+    let r = 0.1, g = 0.095, b = 0.075;
+    const k = (0.8 + 0.3 * n + 0.12 * n2) * lerp(0.45, 1, smooth(0, 0.6, hs));
+    r *= k * lerp(1, 0.45, stain); g *= k * lerp(1, 0.4, stain); b *= k * lerp(1, 0.3, stain);
+    const mould = smooth(0.15, 0.45, fbm(u * 7 + 5, v * 14, 3)) * smooth(0.5, 0.0, hs) * 0.5;
+    r = lerp(r, 0.05, mould); g = lerp(g, 0.06, mould); b = lerp(b, 0.04, mould);
+    const ring = Math.exp(-Math.pow((fbm(u * 4 - 3, v * 8 + 2, 4) - 0.1) * 60, 2)) * 0.35;   // the dark tide-line at a stain's edge
+    r *= 1 - ring; g *= 1 - ring; b *= 1 - ring;
+    const o = (y * TW + x) * 4;
+    imC.data[o] = Math.round(255 * Math.pow(clamp(r, 0, 1), 1 / 2.2)); imC.data[o + 1] = Math.round(255 * Math.pow(clamp(g, 0, 1), 1 / 2.2)); imC.data[o + 2] = Math.round(255 * Math.pow(clamp(b, 0, 1), 1 / 2.2)); imC.data[o + 3] = 255;
+    imA.data[o] = imA.data[o + 1] = imA.data[o + 2] = a * 255; imA.data[o + 3] = 255;
+    // creases (ridged noise) and the thickened, rolled torn edges
+    const cre = 1 - Math.abs(fbm(u * 9 + v * 3, v * 22 - u * 4, 4)), hb = clamp(0.55 * cre * cre + 0.25 * (1 - Math.abs(fbm(u * 30, v * 60, 2))) + 0.3 * smooth(0.02, 0.0, e), 0, 1);
+    imB.data[o] = imB.data[o + 1] = imB.data[o + 2] = Math.round(hb * 255); imB.data[o + 3] = 255;
   }
-  pick.forEach((m, i) => { SKEL.body.setMatrixAt(i, m); SKEL.list.push({ m, yaw0: (rnd() - 0.5) * 0.5, roll: (rnd() - 0.5) * 0.4 }); });
-  for (const im of [SKEL.body, SKEL.heads]) { im.layers.set(0); im.layers.enable(3); im.frustumCulled = false; im.visible = false; world.add(im); }
+  cvB.getContext('2d').putImageData(imB, 0, 0);
+  cvC.getContext('2d').putImageData(imC, 0, 0); cvA.getContext('2d').putImageData(imA, 0, 0);
+  const ragMap = new THREE.CanvasTexture(cvC); ragMap.colorSpace = THREE.SRGBColorSpace; ragMap.anisotropy = 4;
+  const ragNor = T_LINEN[1].clone(); ragNor.repeat.set(9, 18); ragNor.needsUpdate = true;
+  const rags = new THREE.MeshStandardMaterial({ map: ragMap, alphaMap: new THREE.CanvasTexture(cvA), normalMap: ragNor, normalScale: new THREE.Vector2(1.2, 1.2), bumpMap: new THREE.CanvasTexture(cvB), bumpScale: 12, roughness: 1, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true });
+  rags.onBeforeCompile = (sh) => {   // dust lies on whatever faces up
+    sh.vertexShader = 'varying vec3 vNr;\n' + rep(sh.vertexShader, '#include <project_vertex>', `#include <project_vertex>
+      vNr = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);`);
+    sh.fragmentShader = 'varying vec3 vNr;\n' + rep(sh.fragmentShader, '#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.15, 0.135), smoothstep(0.3, 0.95, abs(vNr.y)) * 0.4);`);
+  };
+  const tints = [[1, 1, 1], [0.4, 0.38, 0.37], [1.3, 1.15, 0.9], [0.7, 0.6, 0.5]].map((c) => new THREE.Color(...c));
+  posed.forEach((o, k) => {
+    const mine = pick.filter((p) => p.k === k); if (!mine.length) return;
+    const body = new THREE.InstancedMesh(mkGeo(o.P, o.N, Bd.I), bone, mine.length);
+    mine.forEach((p, i) => body.setMatrixAt(i, p.m)); SKEL.meshes.push(body);
+    const worn = mine.filter((p) => p.rag);
+    if (worn.length) {
+      const rm = new THREE.InstancedMesh(drape(o), rags, worn.length);
+      worn.forEach((p, i) => { rm.setMatrixAt(i, p.m); rm.setColorAt(i, tints[Math.floor(rnd() * tints.length)]); });
+      rm.castShadow = true; SKEL.meshes.push(rm);
+    }
+  });
+  SKEL.heads = new THREE.InstancedMesh(gh, bone, pick.length); SKEL.meshes.push(SKEL.heads);
+  pick.forEach((p) => SKEL.list.push({ m: p.m, mn: p.m.clone().multiply(posed[p.k].neck), head: SKEL_POSES[p.k].head, yaw0: (rnd() - 0.5) * 0.5 }));
+  for (const im of SKEL.meshes) { im.layers.set(0); im.layers.enable(3); im.frustumCulled = false; im.visible = false; world.add(im); }
 }
 // lamp materials (fixtures.js): aged brass, dripping wax, cut crystal, verde antico, cobweb
 const FX = fixtureMaterials(NOISE, rep);
@@ -1340,6 +1997,15 @@ for (const z of [-15.1, -10.1, -5.1, -0.1, 4.9]) {
   for (const im of crystalMeshes(S.crystals, crystal, rnd)) g.add(im);
   for (const f of S.flames) flameBill.push([RX1 - 0.16 + f[0], 3.0 + f[1], z + f[2], f[3]]);
   { const L = new THREE.PointLight(0xff9a48, 2.2, 0, 2); L.position.set(RX1 - 0.6, 3.3, z); L.userData.radius = 0.15; L.userData.bakeOnly = true; world.add(L); }
+}
+// two sconces in the passage, one each side: the only light on the open doors and on the way the ghosts come
+for (const [side, z, I, seed] of [[-1, RZB - 3.3, 3.2, 777], [1, RZB - 4.7, 2.6, 779]]) {
+  const g = new THREE.Group(), x = side * ((DOOR_W + 0.2) / 2 - 0.16), y = 2.5; g.position.set(x, y, z); g.rotation.y = side < 0 ? Math.PI : 0; world.add(g);
+  const S = sconce(mulberry32(seed));
+  addMesh(S.brass, brass, { parent: g }); addMesh(S.wax, wax, { parent: g }); addMesh(S.wick, FX.wick, { parent: g });
+  for (const im of crystalMeshes(S.crystals, crystal, mulberry32(seed + 1))) g.add(im);
+  for (const f of S.flames) flameBill.push(side < 0 ? [x - f[0], y + f[1], z - f[2], f[3]] : [x + f[0], y + f[1], z + f[2], f[3]]);
+  const L = new THREE.PointLight(0xff9a48, I, 0, 2); L.position.set(x - side * 0.45, y + 0.3, z); L.userData.radius = 0.15; L.userData.bakeOnly = true; world.add(L);
 }
 // candle flames: camera-facing billboards with a flickering teardrop (HDR so they bloom)
 
@@ -1446,8 +2112,9 @@ const moonVP = new THREE.Matrix4().multiplyMatrices(moonCam.projectionMatrix, mo
 const moonFwd = new THREE.Vector3(); moonCam.getWorldDirection(moonFwd);
 const moonDepthMat = new THREE.ShaderMaterial({
   vertexShader: '#include <common>\nvarying float vZ;\nvoid main(){\n#include <begin_vertex>\n#include <project_vertex>\nvZ = -mvPosition.z; }',
-  fragmentShader: 'varying float vZ; void main(){ gl_FragColor = vec4(vZ, 0., 0., 1.); }', side: THREE.DoubleSide,
-});
+  fragmentShader: 'varying float vZ; void main(){ gl_FragColor = vec4(vZ, vZ, 0., 1.); }', side: THREE.DoubleSide,
+});   // r: the room (and the dead); g: that and the ghosts (the haze's shafts). Room surfaces take the ghosts' shadows
+      // from each ghost's own fine opacity map instead (moonVisPCF)
 // light from the moon arrives through the windows' glass: follow it back to the glass and take its colour
 const MOONGLSL = /* glsl */`
 uniform sampler2D tMoon, tGlass; uniform mat4 uMoonVP; uniform vec3 uMoonO, uMoonF; uniform float uWinZ[${WIN_Z.length}];
@@ -1470,15 +2137,42 @@ vec3 moonVis(vec3 p) {
   vec4 c = uMoonVP * vec4(p, 1.); vec2 uv = c.xy / c.w * 0.5 + 0.5;
   if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec3(0.);
   float d = dot(p - uMoonO, uMoonF);
-  return step(d - 0.06, texture2D(tMoon, uv).r) * glassT(p);
+  return step(d - 0.06, texture2D(tMoon, uv).g) * glassT(p);
 }`;
 const moonU = { tMoon: { value: moonRT.texture }, tGlass: { value: glassTex }, uWinZ: { value: WIN_Z.slice() }, uMoonVP: { value: moonVP }, uMoonO: { value: moonCam.position }, uMoonF: { value: moonFwd } };
 const moonStaticRT = new THREE.WebGLRenderTarget(moonRT.width, moonRT.height, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
 // the ghosts go into the moon's depth on top of the cached room: a min blend, no depth buffer needed
 const moonDepthMinMat = moonDepthMat.clone();
 Object.assign(moonDepthMinMat, { blending: THREE.CustomBlending, blendEquation: THREE.MinEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthTest: false, depthWrite: false });
+const moonGhostMat = moonDepthMinMat.clone(); moonGhostMat.fragmentShader = 'varying float vZ; void main(){ gl_FragColor = vec4(1e4, vZ, 0., 1.); }';
+// the ghosts' shadows on the room: up to two ghosts' own moon opacity maps (filled in each frame)
+const RGU = { tRG0: { value: null }, tRG1: { value: null }, uRGVP: { value: [new THREE.Matrix4(), new THREE.Matrix4()] }, uRGO: { value: [V3(), V3()] }, uRGF: { value: [V3(), V3()] }, uRGN: { value: 0 } };
 // soft-edged moon shadow for surfaces: the four nearest texels, compared, then interpolated
 const MOONPCF = /* glsl */`
+uniform sampler2D tRG0, tRG1; uniform mat4 uRGVP[2]; uniform vec3 uRGO[2], uRGF[2]; uniform float uRGN;
+// the light a ghost lets through to a point behind it: its optical depth, from its own map (a few mm a texel), over
+// a disc of taps that widens with the distance behind the cloth (a penumbra), turned per pixel for the temporal filter
+float rgTap(sampler2D t, vec2 uv, float d) {
+  vec4 s = texture2D(t, uv); float z0 = s.r, z1 = -s.g;
+  if (z0 > 1e3) return 1.;
+  return exp(-(s.a - 1.) * clamp((d - z0 - 0.012) / max(z1 - z0, 0.03), 0., 1.));
+}
+float rgT(sampler2D t, mat4 vp, vec3 o, vec3 f, vec3 p) {
+  vec4 c = vp * vec4(p, 1.); vec2 uv = c.xy * 0.5 + 0.5;
+  if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return 1.;
+  float d = dot(p - o, f), z1 = -texture2D(t, uv).g;
+  float k = 0.5 * length(vec3(vp[0][0], vp[1][0], vp[2][0]));   // uv per metre
+  float rad = (0.004 + clamp(d - z1, 0., 3.) * 0.012) * k;
+  float a = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), T = 0.;
+  for (int i = 0; i < 5; i++) { float r = sqrt((float(i) + 0.5) / 5.), an = a + float(i) * 2.39996; T += rgTap(t, uv + rad * r * vec2(cos(an), sin(an)), d); }
+  return T / 5.;
+}
+float rgVis(vec3 p) {
+  float v = 1.;
+  if (uRGN > 0.5) v *= rgT(tRG0, uRGVP[0], uRGO[0], uRGF[0], p);
+  if (uRGN > 1.5) v *= rgT(tRG1, uRGVP[1], uRGO[1], uRGF[1], p);
+  return v;
+}
 vec3 moonVisPCF(vec3 p) {
   vec4 c = uMoonVP * vec4(p, 1.); vec2 uv = c.xy / c.w * 0.5 + 0.5;
   if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec3(0.);
@@ -1486,9 +2180,75 @@ vec3 moonVisPCF(vec3 p) {
   vec2 ts = vec2(textureSize(tMoon, 0)), f = uv * ts - 0.5, i = floor(f), w = f - i;
   float a = step(d, texture2D(tMoon, (i + vec2(0.5, 0.5)) / ts).r), b = step(d, texture2D(tMoon, (i + vec2(1.5, 0.5)) / ts).r);
   float e = step(d, texture2D(tMoon, (i + vec2(0.5, 1.5)) / ts).r), g = step(d, texture2D(tMoon, (i + vec2(1.5, 1.5)) / ts).r);
-  return mix(mix(a, b, w.x), mix(e, g, w.x), w.y) * glassT(p);
+  return mix(mix(a, b, w.x), mix(e, g, w.x), w.y) * glassT(p) * rgVis(p);
 }
 `;
+// ============================================================================ the ghosts' own shadows (opacity shadow maps)
+// Every ghost gets four small maps of its own cloth, fitted round it each frame: one from each runway spot and one
+// from the moon. Per texel each keeps the nearest and farthest cloth (min blends) and the total optical depth of
+// every layer between (an additive blend in alpha). A point of cloth is lit through the fraction of that depth in
+// front of it (opacity shadow maps, Kim & Neumann 2001, layers spread evenly between the two depths), filtered
+// over four taps. The outer veil lights its folds; the layers inside fall into the shade of the ones over them, as
+// gauze does under a spot, and a heavy cloth's shadows on itself stay soft (a few millimetres a texel, not the
+// centimetres of the room-wide moon map).
+const GSH = LITE ? 384 : 768, GSH_CLEAR = new THREE.Color().setRGB(1e4, 1e4, 1e4, THREE.LinearSRGBColorSpace);
+const NGL = spots.length + 1;   // (the spots in the order three numbers them, then the moon)
+const GSHGLSL = /* glsl */`
+uniform mat4 uGVP[${NGL}]; uniform vec3 uGO[${NGL}], uGF[${NGL}]; uniform sampler2D tGS0, tGS1, tGS2, tGS3, tMoonS; uniform float uGshFrame;
+float gTap(int k, vec2 uv, float d) {
+  vec4 s = k == 0 ? texture2D(tGS0, uv) : k == 1 ? texture2D(tGS1, uv) : k == 2 ? texture2D(tGS2, uv) : texture2D(tGS3, uv);
+  float z0 = s.r, z1 = -s.g;
+  if (z0 > 1e3) return 1.;
+  return exp(-(s.a - 1.) * clamp((d - z0 - 0.012) / max(z1 - z0, 0.03), 0., 1.));
+}
+float ghostT(int k, vec3 p) {
+  vec4 c = uGVP[k] * vec4(p, 1.); vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  if (c.w < 0. || uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1. || ${Q.has('nogsh') ? 'true' : 'false'}) return 1.;
+  float d = k == ${NGL - 1} ? dot(p - uGO[k], uGF[k]) : length(p - uGO[k]);   // (the moon's is orthographic)
+  // five taps on a disc of ~1.5 texels, turned per pixel and per frame: the temporal filter averages them into a soft
+  // edge that doesn't step as the cloth (and the map fitted round it) moves
+  float o = 1.5 / ${GSH}., a = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy + uGshFrame * vec2(5.588, 3.17), vec2(0.06711056, 0.00583715)))), T = 0.;
+  for (int i = 0; i < 5; i++) { float r = sqrt((float(i) + 0.5) / 5.), an = a + float(i) * 2.39996; T += gTap(k, uv + o * r * vec2(cos(an), sin(an)), d); }
+  return T / 5.;
+}
+// the moon on a ghost: the room's shadow (its map without the ghosts), then the ghost's own
+vec3 moonVisG(vec3 p) {
+  vec4 c = uMoonVP * vec4(p, 1.); vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) return vec3(0.);
+  float d = dot(p - uMoonO, uMoonF) - 0.04;
+  vec2 ts = vec2(textureSize(tMoonS, 0)), f = uv * ts - 0.5, i = floor(f), w = f - i;
+  float a = step(d, texture2D(tMoonS, (i + vec2(0.5, 0.5)) / ts).r), b = step(d, texture2D(tMoonS, (i + vec2(1.5, 0.5)) / ts).r);
+  float e = step(d, texture2D(tMoonS, (i + vec2(0.5, 1.5)) / ts).r), g = step(d, texture2D(tMoonS, (i + vec2(1.5, 1.5)) / ts).r);
+  return mix(mix(a, b, w.x), mix(e, g, w.x), w.y) * glassT(p) * ghostT(${NGL - 1}, p);
+}
+`;
+// a ghost's four maps and their cameras
+function ghostShadows() {
+  const mk = () => new THREE.WebGLRenderTarget(GSH, GSH, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+  const cams = [...spots.map(() => new THREE.PerspectiveCamera(30, 1, 0.5, 40)), new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 40)];
+  cams.forEach((c) => c.layers.set(3));
+  const rts = cams.map(mk);
+  const u = { uGVP: { value: cams.map(() => new THREE.Matrix4()) }, uGO: { value: cams.map(() => new THREE.Vector3()) }, uGF: { value: cams.map(() => new THREE.Vector3()) },
+    tMoonS: { value: moonStaticRT.texture }, uGshFrame: TAAF };
+  rts.forEach((rt, k) => { u['tGS' + k] = { value: rt.texture }; });
+  return { cams, rts, u };
+}
+// fit the four cameras round a ghost's bounding sphere
+function fitGhostShadows(G, c, r) {
+  r = Math.ceil(r * 8) / 8;   // (in steps, so the maps' scale doesn't creep every frame)
+  G.cams.forEach((cam, k) => {
+    if (cam.isPerspectiveCamera) {
+      const sp = spots[k].position, dist = Math.max(sp.distanceTo(c), r + 0.6);
+      cam.position.copy(sp); cam.fov = THREE.MathUtils.radToDeg(2 * Math.asin(Math.min(0.99, r / dist))); cam.near = Math.max(0.1, dist - r - 0.2); cam.far = dist + r + 0.2;
+    } else {
+      cam.left = cam.bottom = -r; cam.right = cam.top = r; cam.near = 0.1; cam.far = 2 * r + 20.4;
+      cam.position.copy(c).addScaledVector(MOON_DIR, -(r + 20));
+    }
+    cam.lookAt(c); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    G.u.uGVP.value[k].multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    G.u.uGO.value[k].copy(cam.position); cam.getWorldDirection(G.u.uGF.value[k]);
+  });
+}
 
 // ============================================================================ baked light
 // Static surfaces carry their light in a vertex attribute (bake.js, assets/bake.bin) and evaluate no live lamps
@@ -1499,6 +2259,10 @@ const LFB_BAKED = THREE.ShaderChunk.lights_fragment_begin
   .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= moonVisPCF( vWPb );');
 const LFB_LIVE = THREE.ShaderChunk.lights_fragment_begin
   .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= moonVisPCF( vWPb );');
+// the ghosts: also in the shade of their own cloth under the spots
+const LFB_GHOST = THREE.ShaderChunk.lights_fragment_begin
+  .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= moonVisG( vWPb );')
+  .replace('getSpotLightInfo( spotLight, geometryPosition, directLight );', 'getSpotLightInfo( spotLight, geometryPosition, directLight );\n\t\tdirectLight.color *= ghostT( UNROLLED_LOOP_INDEX, vWPb );');
 // reflections of the probe, box-projected onto the room so a mirror or a gilt edge reflects the right wall
 const BOXPROJ = `
 uniform vec3 uBoxMin, uBoxMax, uProbe;
@@ -1524,7 +2288,7 @@ function lightPatch(mat, mode) {
   mat.customProgramCacheKey = () => k0 + '|' + mode;
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev.call(mat, sh, r);
-    Object.assign(sh.uniforms, moonU, PROBE_U);
+    Object.assign(sh.uniforms, moonU, PROBE_U, RGU);
     const head = (mode === 'i' ? 'attribute float bakeAO; attribute vec3 iEup, iEside;\n' : mode === 'v' ? 'attribute vec3 bakeE;\n' : '') + 'varying vec3 vBakeE, vWPb;\n';
     sh.vertexShader = head + rep(sh.vertexShader, '#include <project_vertex>', WPB(mode));
     sh.fragmentShader = 'varying vec3 vBakeE, vWPb;\n' + MOONGLSL + MOONPCF + sh.fragmentShader;
@@ -1590,7 +2354,7 @@ const INSTANCED = [
 ];
 // render the room's moon depth once (needed by the bake's preview and by every frame after)
 function renderMoonStatic() {
-  moonCam.layers.set(1); scene.overrideMaterial = moonDepthMat; renderer.setClearColor(new THREE.Color(1000, 0, 0), 1);
+  moonCam.layers.set(1); scene.overrideMaterial = moonDepthMat; renderer.setClearColor(new THREE.Color().setRGB(1000, 1000, 0, THREE.LinearSRGBColorSpace), 1);
   renderer.setRenderTarget(moonStaticRT); renderer.clear(); renderer.render(scene, moonCam);
   renderer.setRenderTarget(moonRT); renderer.clear(); renderer.render(scene, moonCam);
   scene.overrideMaterial = null; renderer.setClearColor(0x000000, 1); renderer.setRenderTarget(null);
@@ -1653,8 +2417,9 @@ const FABRICS = {
   // breaking the silhouette. Everything also keeps three's Charlie sheen.
   tulle:   { cells: 20, kind: 'net', tile: 0.04, ns: 0.7, silk: [0.35, 0.25, 90], m: { roughness: 0.55, sheenRoughness: 0.35, specularIntensity: 0.35, anisotropy: 0 } },
   chiffon: { cells: 60, kind: 'plain', tw: 0.8, slub: 0.3, tile: 0.03, ns: 0.35, silk: [0.6, 0.45, 140], shot: [[1.02, 0.94, 1.08], [0.9, 1.04, 0.98]], m: { roughness: 0.5, sheenRoughness: 0.3, specularIntensity: 0.3, anisotropy: 0 } },
-  // the widow's wool is a photographed one: Poly Haven's poly_wool_herringbone (27 cm a tile), darkened to black
-  wool:    { cells: 40, kind: 'twill', tw: 1.0, slub: 0.45, fuzz: 1, fibres: 1, tile: 0.27, ns: 1.0, wool: [0.016, 0.015, 0.018], scan: true, m: { roughness: 1.0, sheenRoughness: 0.9, specularIntensity: 0.03, envMapIntensity: 0.25, anisotropy: 0 } },
+  // the widow's wool is a photographed one: Poly Haven's poly_wool_herringbone, scaled up to a heavy coating's bold
+  // herringbone (60 cm a tile: stripes about a centimetre, the yarn a couple of millimetres), darkened to black
+  wool:    { cells: 200, kind: 'twill', tw: 1.0, slub: 0.45, fuzz: 1, fibres: 1, tile: 0.6, ns: 1.6, wool: [0.028, 0.027, 0.031], scan: true, m: { roughness: 0.85, sheenRoughness: 0.55, specularIntensity: 0.1, envMapIntensity: 0.25, anisotropy: 0 } },
   blackgauze: { cells: 40, kind: 'plain', tw: 0.62, slub: 0.45, tile: 0.035, ns: 0.75, silk: [0.05, 0.035, 50], m: { roughness: 0.7, sheenRoughness: 0.55, specularIntensity: 0.25, anisotropy: 0 } },
   gauze:   { cells: 36, kind: 'plain', tw: 0.55, slub: 0.5, tile: 0.03, ns: 0.6, silk: [0.07, 0.05, 60], m: { roughness: 0.6, sheenRoughness: 0.4, specularIntensity: 0.3, anisotropy: 0 } },
   linen:   { cells: 48, kind: 'plain', tw: 0.95, slub: 0.35, tile: 0.085, ns: 1.0, m: { roughness: 0.88, sheenRoughness: 0.6, specularIntensity: 0.3, anisotropy: 0 } },
@@ -1766,7 +2531,7 @@ float aaN(vec2 p) { float f = length(fwidth(p)); return mix(vn2(p), 0.5, smooths
 // a per-pixel threshold that changes every frame: dithered coverage, which the temporal filter averages into soft edges
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p + uTaaFrame * vec2(5.588, 3.17), vec2(0.06711056, 0.00583715)))); }
 float ghostAlpha(vec2 uv, vec3 nG, vec3 vDir) {
-  vec2 am = texture2D(alphaMap, uv).rg;
+  vec3 am3 = texture2D(alphaMap, uv).rgb; vec2 am = am3.rg; float hem = am3.b;
   #ifdef FUZZ
   am.g += (aaN(uv * 900.) * 0.7 + aaN(uv * 2600.) * 0.3 - 0.45) * 0.16 * (1. - smoothstep(0.5, 0.62, am.g));   // felted fibres fringe the torn edges
   #endif
@@ -1779,9 +2544,11 @@ float ghostAlpha(vec2 uv, vec3 nG, vec3 vDir) {
     float sub = smoothstep(0.4, 1.2, fw); tW = mix(tW, 0.35, sub); tF = mix(tF, 0.35, sub);
     float lw = 0.0015 + 0.011 * pow(h21(vec2(floor(tq.x), 1.7)), 2.5), lf = 0.0015 + 0.011 * pow(h21(vec2(floor(tq.y), 5.3)), 2.5);
     float body = clamp((am.g - 0.5) / max(fwidth(am.g), 1e-4) + 0.5, 0., 1.);
-    float frayed = mix(max(tW, tF), 1., smoothstep(0.0, 0.005, sdm));
-    float loose = max(tW * step(-lw, sdm), tF * step(-lf, sdm)) * (1. - step(0., sdm));
-    a = am.r * max(body * frayed, loose * 0.9);
+    float frayed = mix(mix(max(tW, tF), 1., smoothstep(0.0, 0.005, sdm)), 1., hem);
+    float fs = max(fwidth(sdm), 1e-5);   // (every threshold anti-aliased over a pixel)
+    float loose = max(tW * smoothstep(-lw - fs, -lw + fs, sdm), tF * smoothstep(-lf - fs, -lf + fs, sdm)) * (1. - smoothstep(-fs, fs, sdm)) * (1. - hem) * (1. - sub);
+    float ply = mix(am.r, 1. - (1. - am.r) * (1. - am.r), hem);   // the turned-up hem: two layers
+    a = ply * max(body * frayed, loose * 0.9);
   }
   #ifdef LACE
   vec2 lc = texture2D(tLaceC, uv).rg;
@@ -1797,6 +2564,11 @@ float ghostAlpha(vec2 uv, vec3 nG, vec3 vDir) {
   #ifdef FUZZ
   float ndv = abs(dot(normalize(nG), vDir));
   a *= 1. - smoothstep(0.4, 0.04, ndv) * smoothstep(0.3, 0.6, aaN(uv * 3000.)) * 0.95;
+  #endif
+  #ifdef SHEERG
+  // an open weave seen obliquely: the threads close up the holes between them (the projected gaps shrink with the
+  // cosine) and the light crosses more of the layer. Folds turning away read as dense lines, faces turned to us thin.
+  a = 1. - pow(1. - clamp(a, 0., 0.999), 1. / max(abs(dot(normalize(nG), vDir)), 0.12));
   #endif
   return a;
 }
@@ -1825,8 +2597,8 @@ class GhostView {
     this.u = { uAppear: { value: 0 }, uTransl: { value: L.transl }, uGlow: { value: L.glow }, uTime: U.uTime,
       tLaceC: { value: laceC }, tLace: { value: laceTex }, uLaceTiles: { value: B.tex.laceTiles || 1 }, uLaceCut: { value: B.tex.laceCut || 0 },
       uSilk: { value: new THREE.Vector3(...(FAB.silk || [0, 0, 1])) }, uShotA: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[0] : [1, 1, 1])) }, uShotB: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[1] : [1, 1, 1])) },
-      uWool: { value: new THREE.Vector3(...(FAB.wool || [0, 0, 0])) }, tSceneDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTaaFrame: TAAF, uRmax2: { value: 2 * B.Rmax }, tScanD: { value: T_WOOL[0] }, tScanARM: { value: T_WOOL[2] }, uScanRep: { value: 2 * B.Rmax / FAB.tile }, uThreads: { value: 2 * B.Rmax * FAB.cells / FAB.tile } };
-    const defs = {}; if (FAB.scan) defs.SCAN = ''; if (L.hood) defs.HOOD = ''; if (B.tex.lc) defs.LACE = ''; if (FAB.heather) defs.HEATHER = ''; if (FAB.silk) defs.SILK = ''; if (FAB.shot) defs.SHOT = ''; if (FAB.wool) defs.FUZZ = '';
+      uWool: { value: new THREE.Vector3(...(FAB.wool || [0, 0, 0])) }, tSceneDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTaaFrame: TAAF, uRmax2: { value: 2 * B.Rmax }, tScanD: { value: T_WOOL[0] }, tScanARM: { value: T_WOOL[2] }, uScanRep: { value: 2 * B.Rmax / FAB.tile }, tPrevDepth: PEEL.prev, uPeel: PEEL.on, uThreads: { value: 2 * B.Rmax * FAB.cells / FAB.tile } };
+    const defs = {}; if (FAB.scan) defs.SCAN = ''; if (L.hood) defs.HOOD = ''; if (B.tex.lc) defs.LACE = ''; if (FAB.heather) defs.HEATHER = ''; if (FAB.silk) defs.SILK = ''; if (FAB.shot) defs.SHOT = ''; if (FAB.wool) defs.FUZZ = ''; if (L.sheer < 0.95) defs.SHEERG = '';
     const DISS = 'float dn = vn2(vAlphaMapUv * 46.) * 0.55 + vn2(vAlphaMapUv * 140.) * 0.3 + vn2(vAlphaMapUv * 9.) * 0.15;';
     // the same bump trick three uses for bump maps (Mikkelsen), on the lace's relief
     const BUMP = `vec3 laceBump(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDir) {
@@ -1842,25 +2614,29 @@ class GhostView {
         sheen: 1, sheenColor: new THREE.Color(...L.sheen).multiplyScalar(0.7), side: THREE.DoubleSide, envMapIntensity: 0.8, ...FAB.m,
         transparent: sheer, depthWrite: !sheer, alphaTest: sheer ? 0.004 : 0.001,
       }) : new THREE.MeshBasicMaterial({ alphaMap: at, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false });
-      m.defines = { ...defs, ...(variant === 'oit' ? { OIT: '' } : {}), ...(!sheer && lit ? { OPAQUE_DITHER: '' } : {}) };
+      m.defines = { ...defs, ...(variant === 'oit' || variant === 'peel' ? { OIT: '' } : {}), ...(variant === 'peel' ? { PEEL: '' } : {}), ...(!sheer && lit ? { OPAQUE_DITHER: '' } : {}) };
+      if (variant === 'peel') Object.assign(m, { transparent: false, depthWrite: true, depthTest: true, alphaToCoverage: false, blending: THREE.NoBlending });
       if (variant === 'oit') Object.assign(m, { transparent: true, depthWrite: false, depthTest: false, forceSinglePass: true, alphaToCoverage: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
       if (variant === 'reveal') Object.assign(m, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
       if (variant === 'front' || variant === 'back') { m.side = variant === 'front' ? THREE.FrontSide : THREE.BackSide; m.defines.PLY = variant === 'front' ? '1.' : '-1.'; }
       m.customProgramCacheKey = () => 'ghost-' + variant + (sheer ? 's' : 'o') + Object.keys(defs).join('');
       m.onBeforeCompile = (sh) => {
-        Object.assign(sh.uniforms, this.u, moonU);
-        const head = 'uniform float uAppear, uTransl, uGlow, uTime; uniform vec3 uSilk, uShotA, uShotB, uWool; uniform sampler2D tSceneDepth, tScanD, tScanARM; uniform vec2 uRes; uniform float uRmax2, uScanRep;\n' + NOISE;
+        Object.assign(sh.uniforms, this.u, moonU, this.gsh.u);
+        const head = 'uniform float uAppear, uTransl, uGlow, uTime, uPeel; uniform sampler2D tPrevDepth; uniform vec3 uSilk, uShotA, uShotB, uWool; uniform sampler2D tSceneDepth, tScanD, tScanARM; uniform vec2 uRes; uniform float uRmax2, uScanRep;\n' + NOISE;
         if (lit) {
           sh.vertexShader = 'varying vec3 vBakeE, vWPb;\n' + rep(sh.vertexShader, '#include <project_vertex>', WPB(''));
           sh.vertexShader = rep(sh.vertexShader, '#include <begin_vertex>', `#include <begin_vertex>
             #ifdef PLY
             transformed += objectNormal * ${(L.thick || 0) / 2} * PLY;
             #endif`);
-          sh.fragmentShader = 'varying vec3 vBakeE, vWPb;\n' + MOONGLSL + MOONPCF + rep(sh.fragmentShader, '#include <lights_fragment_begin>', LFB_LIVE);
+          sh.fragmentShader = 'varying vec3 vBakeE, vWPb;\n' + MOONGLSL + GSHGLSL + rep(sh.fragmentShader, '#include <lights_fragment_begin>', LFB_GHOST);
           sh.fragmentShader = head + BUMP + sh.fragmentShader;
           sh.fragmentShader = rep(sh.fragmentShader, '#include <alphamap_fragment>', 'diffuseColor.a *= ghostAlpha(vAlphaMapUv, vNormal, normalize(vViewPosition));');
           // the lace: thread colour, darker in its hollows, and its relief in the shading normal; silk's thread directions
-          sh.fragmentShader = rep(sh.fragmentShader, '#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          // the weave's relief fades to its average as the threads shrink toward a pixel: below that it can only beat
+          // against the pixel grid (moiré). (The footprint's longer axis, so it holds at grazing angles too.)
+          sh.fragmentShader = rep(sh.fragmentShader, '#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;',
+            `mapN.xy *= normalScale * (1. - smoothstep(0.18, 0.45, max(length(dFdx(vNormalMapUv)), length(dFdy(vNormalMapUv))) * ${FAB.scan ? '60.' : FAB.cells.toFixed(1)}));`) + `
             #ifdef LACE
             if (laceCov > 0.) { normal = laceBump(-vViewPosition, normal, vec2(dFdx(laceH), dFdy(laceH)) * 1.6, faceDirection); }
             #endif
@@ -1874,6 +2650,9 @@ class GhostView {
             #ifdef SHOT
             { float g = pow(1. - abs(dot(normal, normalize(vViewPosition))), 1.4); diffuseColor.rgb *= mix(uShotA, uShotB, g); }
             #endif
+            #ifndef SHEERG
+            if (!gl_FrontFacing) diffuseColor.rgb *= 0.65;   // inside an opaque garment little light gets in: through a hole you see shadow
+            #endif
             #ifdef HOOD
             // inside the hood little light reaches: its lining reads as a dark void round the opening
             if (!gl_FrontFacing) { float dc = length(vAlphaMapUv - 0.5) * uRmax2; diffuseColor.rgb *= mix(0.08, 1., smoothstep(0.3, 0.48, dc)); }
@@ -1881,8 +2660,9 @@ class GhostView {
             #ifdef SCAN
             { vec2 su = vAlphaMapUv * uScanRep; vec3 sc = texture2D(tScanD, su).rgb, arm = texture2D(tScanARM, su).rgb;
               // the photographed wool's own yarns and flecks, relative to its average grey, and its shadow between the yarns
-              diffuseColor.rgb *= clamp(sc / 0.3, 0., 2.2) * mix(1., arm.r, 0.85); }
+              diffuseColor.rgb *= pow(clamp(sc / 0.3, 0., 2.5), vec3(1.5)) * mix(1., arm.r, 0.9); }
             #endif
+            diffuseColor.rgb *= 1. - 0.12 * texture2D(alphaMap, vAlphaMapUv).b;   // the hem's fold
             #ifdef HEATHER
             diffuseColor.rgb *= 0.75 + 0.3 * aaN(vAlphaMapUv * 1100.) + 0.15 * aaN(vAlphaMapUv * 4200.);   // fibres of slightly different blacks
             #endif
@@ -1899,6 +2679,12 @@ class GhostView {
             'vec3 irradiance = dotNL * directLight.color;',
             `vec3 irradiance = dotNL * directLight.color;
             reflectedLight.directDiffuse += uTransl * saturate( dot( -geometryNormal, directLight.direction ) ) * directLight.color * BRDF_Lambert( material.diffuseColor );
+            #ifdef SHEERG
+            // a thin weave lit from behind scatters forward: toward the light it glows (strongest at the edges and in
+            // thin folds, where the light crosses least cloth)
+            { float fw = pow(saturate(-dot(geometryViewDir, directLight.direction)), 6.);
+              reflectedLight.directDiffuse += uTransl * 1.6 * fw * directLight.color * material.diffuseColor * (0.4 + 0.6 * pow(1. - abs(dot(geometryNormal, geometryViewDir)), 2.)); }
+            #endif
             #ifdef SILK
             { vec3 Hh = normalize(directLight.direction + geometryViewDir); float tH = dot(gT, Hh), bH = dot(gB, Hh);
               float lw = pow(max(0., 1. - tH * tH), uSilk.z), lf = pow(max(0., 1. - bH * bH), uSilk.z * 0.6);
@@ -1909,12 +2695,14 @@ class GhostView {
               reflectedLight.directDiffuse += directLight.color * saturate((dot(geometryNormal, directLight.direction) + 0.6) / 1.6) * uWool * g; }
             #endif`));
         } else {
-          sh.fragmentShader = head + rep(sh.fragmentShader, '#include <alphamap_fragment>', 'diffuseColor.a *= ghostAlpha(vAlphaMapUv, vec3(0., 0., 1.), vec3(0., 0., 1.));');
+          sh.vertexShader = 'varying vec3 vGN, vVP;\n' + rep(sh.vertexShader, '#include <project_vertex>', '#include <project_vertex>\n vGN = normalMatrix * normal; vVP = -mvPosition.xyz;');
+          sh.fragmentShader = 'varying vec3 vGN, vVP;\n' + head + rep(sh.fragmentShader, '#include <alphamap_fragment>', 'diffuseColor.a *= ghostAlpha(vAlphaMapUv, vGN, normalize(vVP));');
         }
         sh.fragmentShader = rep(sh.fragmentShader, '#include <alphamap_pars_fragment>', '#include <alphamap_pars_fragment>\n' + GHOST_ALPHA);
         sh.fragmentShader = rep(sh.fragmentShader, '#include <alphatest_fragment>', `{ ${DISS} if (dn > uAppear * 1.25 - 0.12) discard; }
           #if defined(OIT) || !defined(STANDARD)
           if (gl_FragCoord.z > texture2D(tSceneDepth, gl_FragCoord.xy / uRes).x + 1e-6) discard;   // depth test against the room by hand
+          if (uPeel > 0.5 && gl_FragCoord.z <= texture2D(tPrevDepth, gl_FragCoord.xy / uRes).x) discard;   // depth peeling: only what lies behind the layers already taken
           #elif defined(OPAQUE_DITHER)
           if (diffuseColor.a < ign(gl_FragCoord.xy)) discard;   // soft torn edges, resolved over frames
           #endif
@@ -1925,6 +2713,8 @@ class GhostView {
             float w = a * clamp(10. / (1e-5 + pow(z / 5., 2.) + pow(z / 200., 6.)), 1e-2, 3e3);
             gl_FragColor = vec4(outgoingLight * a, a) * w; }`);
         if (variant === 'reveal') sh.fragmentShader = rep(sh.fragmentShader, '#include <opaque_fragment>', 'gl_FragColor = vec4(clamp(diffuseColor.a, 0., 1.));');
+        // a peeled layer: the nearest surface not yet taken, premultiplied
+        if (variant === 'peel') sh.fragmentShader = rep(sh.fragmentShader, '#include <opaque_fragment>', '{ float a = clamp(diffuseColor.a, 0., 1.); gl_FragColor = vec4(outgoingLight * a, a); }');
       };
       return m;
     };
@@ -1939,8 +2729,21 @@ class GhostView {
           if (gl_FragCoord.z > texture2D(tSceneDepth, gl_FragCoord.xy / uRes).x + 1e-4) discard;
           gl_FragColor = vec4((vC.xy / vC.w - vP.xy / vP.w) * 0.5, 0., 1.); }`,
     });
+    // into its own opacity shadow maps: distance from the light (min, and min of its negative: the far layer), optical depth (added)
+    this.gsh = ghostShadows();
+    this.matSpot = new THREE.ShaderMaterial({
+      uniforms: { alphaMap: { value: at }, uSpotPos: { value: new THREE.Vector3() }, uSpotF: { value: new THREE.Vector3() }, uOrtho: { value: 0 }, uAppear: this.u.uAppear },
+      side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true,
+      blending: THREE.CustomBlending, blendEquation: THREE.MinEquation, blendEquationAlpha: THREE.AddEquation,
+      blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
+      vertexShader: 'varying vec3 vW; varying vec2 vUv; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: `uniform sampler2D alphaMap; uniform vec3 uSpotPos, uSpotF; uniform float uAppear, uOrtho; varying vec3 vW; varying vec2 vUv;
+        void main(){ vec2 am = texture2D(alphaMap, vUv).rg; float a = am.r * smoothstep(0.45, 0.55, am.g) * 0.985 * uAppear;
+          if (a < 0.01) discard; float d = uOrtho > 0.5 ? dot(vW - uSpotPos, uSpotF) : length(vW - uSpotPos);
+          gl_FragColor = vec4(d, -d, 1e4, -log(1. - a)); }`,
+    });
     const mat = this.mat = make(L.thick ? 'front' : 'lit');
-    if (sheer) { this.matOIT = make('oit'); this.matReveal = make('reveal'); }
+    if (sheer) { this.matOIT = make('oit'); this.matReveal = make('reveal'); this.matPeel = make('peel'); }
     const mesh = this.mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false; mesh.layers.set(sheer ? 5 : 0); mesh.layers.enable(3); mesh.renderOrder = 2;   // (sheer ones: layer 5, drawn by the transparency pass)
     mesh.visible = false; world.add(mesh);
@@ -2013,13 +2816,16 @@ const copyMat = fsMat(copyU, 'uniform sampler2D tSrc; varying vec2 vUv; void mai
 function pass(mat, target) { fsMesh.material = mat; renderer.setRenderTarget(target); renderer.render(fsScene, fsCam); }
 const HF = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
 let MSAA = +(Q.get('msaa') || 0);   // (the temporal filter does the anti-aliasing)
-let velRT = null, W = 1, H = 1, hdrRT, compRT, dofRT, volRT, volRT2, bloomRTs = [], accRT, revRT, oitRT, taaRT = [], taaValid = false;
+let peelRT = [], layRT = null, rev2RT = null, velRT = null, W = 1, H = 1, hdrRT, compRT, dofRT, volRT, volRT2, bloomRTs = [], accRT, revRT, oitRT, taaRT = [], taaValid = false;
 function makeRTs() {
   W = Math.max(1, Math.floor(innerWidth * dpr)); H = Math.max(1, Math.floor(innerHeight * dpr));
   for (const r of [hdrRT, compRT, dofRT, volRT, volRT2, ...bloomRTs, accRT, revRT, oitRT, ...taaRT]) r && r.dispose();
   hdrRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: MSAA, depthBuffer: true, depthTexture: new THREE.DepthTexture(W, H, THREE.FloatType) });
   compRT = new THREE.WebGLRenderTarget(W, H, HF); dofRT = new THREE.WebGLRenderTarget(W, H, HF);
   accRT = new THREE.WebGLRenderTarget(W, H, HF); revRT = new THREE.WebGLRenderTarget(W, H, HF); oitRT = new THREE.WebGLRenderTarget(W, H, HF);
+  for (const r of peelRT) r.dispose(); for (const r of [layRT, rev2RT]) r && r.dispose();
+  peelRT = [0, 1].map(() => new THREE.WebGLRenderTarget(W, H, { ...HF, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true, depthTexture: new THREE.DepthTexture(W, H, THREE.FloatType) }));
+  layRT = new THREE.WebGLRenderTarget(W, H, HF); rev2RT = new THREE.WebGLRenderTarget(W, H, HF);
   taaRT = [new THREE.WebGLRenderTarget(W, H, HF), new THREE.WebGLRenderTarget(W, H, HF)]; taaValid = false;
   velRT && velRT.dispose(); velRT = new THREE.WebGLRenderTarget(W, H, { ...HF, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   const vw = Math.ceil(W / 4), vh = Math.ceil(H / 4);
@@ -2101,6 +2907,17 @@ const oitU = { tBg: { value: null }, tAcc: { value: null }, tRev: { value: null 
 const oitMat = fsMat(oitU, `uniform sampler2D tBg, tAcc, tRev; varying vec2 vUv;
   void main(){ vec4 a = texture2D(tAcc, vUv); float r = texture2D(tRev, vUv).r; vec3 bg = texture2D(tBg, vUv).rgb;
     gl_FragColor = vec4(a.rgb / clamp(a.a, 1e-4, 5e4) * (1. - r) + bg * r, 1.); }`);
+// depth peeling (Everitt 2001): the nearest K layers in true order, each laid under the ones before ("under" operator,
+// front to back); whatever lies deeper still is the weighted blend above, seen through them
+const underU = { tSrc: { value: null } };
+const underMat = fsMat(underU, 'uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tSrc, vUv); }', {
+  transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneMinusDstAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneMinusDstAlphaFactor, blendDstAlpha: THREE.OneFactor });
+const peelU = { tLay: { value: null }, tBg: { value: null } };
+const peelMat = fsMat(peelU, `uniform sampler2D tLay, tBg; varying vec2 vUv;
+  void main(){ vec4 l = texture2D(tLay, vUv); gl_FragColor = vec4(l.rgb + texture2D(tBg, vUv).rgb * (1. - l.a), 1.); }`);
+const revU = { tLay: { value: null }, tRev: { value: null } };
+const revMat = fsMat(revU, `uniform sampler2D tLay, tRev; varying vec2 vUv;
+  void main(){ gl_FragColor = vec4((1. - texture2D(tLay, vUv).a) * texture2D(tRev, vUv).r); }`);
 const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); WHITE.needsUpdate = true;
 // temporal anti-aliasing: the camera is jittered by a sub-pixel Halton offset every frame; each pixel is reprojected
 // into the last frame (from its depth, the camera's motion), the history clipped to the neighbourhood's colour box
@@ -2121,14 +2938,16 @@ const taaMat = fsMat(taaU, DEPTHGLSL + `uniform sampler2D tCur, tHist, tVel; uni
     return max(r / wsum, 0.);
   }
   void main(){
-    vec3 c = texture2D(tCur, vUv).rgb, m1 = vec3(0.), m2 = vec3(0.); float dmin = 1.;
+    vec3 c = texture2D(tCur, vUv).rgb, m1 = vec3(0.), m2 = vec3(0.); float dmin = 1.; vec4 vel = vec4(0.);
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
       vec2 o = vec2(float(i), float(j)) * uPx; vec3 y = toY(tm(texture2D(tCur, vUv + o).rgb)); m1 += y; m2 += y * y;
       dmin = min(dmin, texture2D(tDepth, vUv + o).x);
+      // the cloth's motion, dilated: pixels just off a moving edge follow the edge, so its anti-aliased history survives
+      vec4 vn = texture2D(tVel, vUv + o); if (vn.a > 0.5 && (vel.a < 0.5 || dot(vn.xy, vn.xy) > dot(vel.xy, vel.xy))) vel = vn;
     }
     vec3 mu = m1 / 9., sg = sqrt(max(m2 / 9. - mu * mu, 0.));
     vec4 pc = uPrevVP * vec4(worldAt(vUv, dmin), 1.); vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
-    vec4 vel = texture2D(tVel, vUv); if (vel.a > 0.5) puv = vUv - vel.xy;   // the cloth knows where it was
+    if (vel.a > 0.5) puv = vUv - vel.xy;   // the cloth knows where it was
     float ok = uValid * step(0., puv.x) * step(puv.x, 1.) * step(0., puv.y) * step(puv.y, 1.);
     vec3 cy = toY(tm(c)), hy = toY(tm(hist(puv)));
     // clip the history toward the current colour, into the neighbourhood's box
@@ -2273,17 +3092,17 @@ function lightsAt(t) {
   const cloud = 0.75 + 0.25 * smooth(-0.3, 0.6, Math.sin(t * 0.06) + 0.4 * Math.sin(t * 0.17 + 1));
   const fl = flashAt(t); U.uFlash.value = fl; U.uBoltZ.value = boltZAt(t);
   const seen = fl > 0.04;
-  SKEL.body.visible = SKEL.heads.visible = SKEL.rags.visible = seen;
+  for (const im of SKEL.meshes) im.visible = seen;
   if (seen) {
-    const strikes = Math.floor(t / FLASH_P), turn = Math.min(1, 0.25 + strikes * 0.22), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pv = SKEL.pivot;
+    const strikes = Math.floor((t - FLASH_AT) / FLASH_P), turn = Math.min(0.85, 0.2 + strikes * 0.2), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pv = SKEL.pivot;
     const inv = new THREE.Matrix4(), cl = new THREE.Vector3();
     SKEL.list.forEach((sk, i) => {
-      // the camera in the chair's own frame: the yaw that would face it
-      inv.copy(sk.m).invert(); cl.copy(camera.position).applyMatrix4(inv).sub(pv);
-      const yaw = clamp(Math.atan2(cl.x, cl.z), -1.3, 1.3), pitch = clamp(-Math.atan2(cl.y, Math.hypot(cl.x, cl.z)), -0.5, 0.6);
-      e.set(lerp(0.45, pitch * 0.6, turn), lerp(sk.yaw0, yaw, turn), sk.roll * (1 - turn * 0.5), 'YXZ'); q.setFromEuler(e);
+      // the camera in the neck's own frame: the turn that would face it, from wherever the skull has fallen
+      inv.copy(sk.mn).invert(); cl.copy(camera.position).applyMatrix4(inv).sub(pv);
+      const yaw = clamp(Math.atan2(cl.x, cl.z), -1.3, 1.3), pitch = clamp(-Math.atan2(cl.y, Math.hypot(cl.x, cl.z)), -0.6, 0.7);
+      e.set(lerp(sk.head[0], pitch * 0.7, turn), lerp(sk.head[1] + sk.yaw0, yaw, turn), sk.head[2] * (1 - turn * 0.6), 'YXZ'); q.setFromEuler(e);
       m.makeTranslation(pv.x, pv.y, pv.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-pv.x, -pv.y, -pv.z));
-      SKEL.heads.setMatrixAt(i, sk.m.clone().multiply(m));
+      SKEL.heads.setMatrixAt(i, sk.mn.clone().multiply(m));
     });
     SKEL.heads.instanceMatrix.needsUpdate = true;
   }
@@ -2305,7 +3124,7 @@ const lookEl = document.getElementById('look');
 let lastLook = -1, waiting = false, simMs = 0, stateT = 0, jumpRes = null;
 function handleState(d) {
   for (let i = 0; i < ghosts.length; i++) ghosts[i].apply(d.g[i]);
-  simMs = d.simMs; stateT = d.t; waiting = false;
+  simMs = d.simMs; stateT = d.t; waiting = false; if (d.gpuT) window.__gpuT = d.gpuT;
   if (d.type === 'jumped' && jumpRes) { const r = jumpRes; jumpRes = null; r(); }
 }
 const requestStep = (t) => { if (!waiting) { waiting = true; worker.postMessage({ type: 'step', t }); } };
@@ -2344,9 +3163,35 @@ function renderFrame(t) {
   copyU.tSrc.value = moonStaticRT.texture; pass(copyMat, moonRT);
   // (a colour background would force a clear and wipe the copy)
   moonCam.layers.set(3); scene.overrideMaterial = moonDepthMinMat; renderer.autoClear = false; scene.background = null;
-  renderer.setRenderTarget(moonRT); renderer.render(scene, moonCam);
-  renderer.autoClear = true; scene.overrideMaterial = null; scene.background = BG;
+  const gVis = ghosts.map((g) => g.mesh.visible); ghosts.forEach((g) => { g.mesh.visible = false; });
+  renderer.setRenderTarget(moonRT); renderer.render(scene, moonCam);   // the dead, into both channels
+  scene.overrideMaterial = null;
+  ghosts.forEach((g, i) => { g.mesh.visible = gVis[i]; if (!gVis[i]) return; const m = g.mesh.material; g.mesh.material = moonGhostMat; renderer.render(g.mesh, moonCam); g.mesh.material = m; });   // the ghosts, only into the haze's
+  renderer.autoClear = true; scene.background = BG;
   mark('moonDepth');
+  // the ghosts' own opacity shadow maps, fitted round each
+  const _bc = new THREE.Vector3();
+  { scene.background = null;
+    for (const g of ghosts) {
+      if (!g.mesh.visible) continue;
+      g.geo.computeBoundingSphere(); const bs = g.geo.boundingSphere; fitGhostShadows(g.gsh, _bc.copy(bs.center).applyMatrix4(g.mesh.matrixWorld), bs.radius + 0.05);
+      const m = g.mesh.material; g.mesh.material = g.matSpot;
+      g.gsh.cams.forEach((cam, k) => {
+        renderer.setRenderTarget(g.gsh.rts[k]); renderer.setClearColor(GSH_CLEAR, 1); renderer.clear();   // (alpha 1: a clear colour is premultiplied by its alpha)
+        const su = g.matSpot.uniforms; su.uSpotPos.value.copy(cam.position); su.uSpotF.value.copy(g.gsh.u.uGF.value[k]); su.uOrtho.value = cam.isOrthographicCamera ? 1 : 0;
+        renderer.render(g.mesh, cam);
+      });
+      g.mesh.material = m;
+    }
+    // the room takes its ghost shadows from their moon maps
+    RGU.uRGN.value = 0;
+    for (const g of ghosts) {
+      if (!g.mesh.visible || RGU.uRGN.value > 1) continue;
+      const i = RGU.uRGN.value++, k = g.gsh.cams.length - 1;
+      RGU.uRGVP.value[i].copy(g.gsh.u.uGVP.value[k]); RGU.uRGO.value[i].copy(g.gsh.u.uGO.value[k]); RGU.uRGF.value[i].copy(g.gsh.u.uGF.value[k]); RGU['tRG' + i].value = g.gsh.rts[k].texture;
+    }
+    renderer.setClearColor(0x000000, 1); scene.background = BG; }
+  mark('spotShadow');
   motesMat.uniforms.uPix.value = H / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
   if (!LITE && !SKIP.refl) renderReflection();
   mark('reflection');
@@ -2366,14 +3211,40 @@ function renderFrame(t) {
   const sheerOn = ghosts.filter((g) => g.sheer && g.mesh.visible);
   if (sheerOn.length && !SKIP.oit) {
     const lm = camera.layers.mask; camera.layers.set(5); scene.background = null;
-    for (const g of sheerOn) { g.u.tSceneDepth.value = hdrRT.depthTexture; g.u.uRes.value.set(W, H); g.mesh.material = g.matOIT; }
-    renderer.setRenderTarget(accRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
-    for (const g of sheerOn) g.mesh.material = g.matReveal;
-    renderer.setRenderTarget(revRT); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scene, camera);
-    for (const g of sheerOn) g.mesh.material = g.mat;
-    renderer.setClearColor(0x000000, 1); camera.layers.mask = lm; scene.background = BG;
-    oitU.tBg.value = compRT.texture; oitU.tAcc.value = accRT.texture; oitU.tRev.value = revRT.texture; pass(oitMat, oitRT);
-    colour = oitRT; rev = revRT.texture;
+    for (const g of sheerOn) { g.u.tSceneDepth.value = hdrRT.depthTexture; g.u.uRes.value.set(W, H); }
+    oitU.tBg.value = compRT.texture; oitU.tAcc.value = accRT.texture; oitU.tRev.value = revRT.texture; PEEL.on.value = 0;
+    if (!(PEEL.K > 0)) {
+      for (const g of sheerOn) g.mesh.material = g.matOIT;
+      renderer.setRenderTarget(accRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+      for (const g of sheerOn) g.mesh.material = g.matReveal;
+      renderer.setRenderTarget(revRT); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scene, camera);
+      for (const g of sheerOn) g.mesh.material = g.mat;
+      renderer.setClearColor(0x000000, 1); camera.layers.mask = lm; scene.background = BG;
+      pass(oitMat, oitRT);
+      colour = oitRT; rev = revRT.texture;
+    } else {
+      // the front layers, peeled one at a time and laid under each other; then the deep remainder (weighted, above) under them
+      camera.layers.set(5); scene.background = null;
+      for (const g of sheerOn) g.mesh.material = g.matPeel;
+      renderer.setRenderTarget(layRT); renderer.setClearColor(0x000000, 0); renderer.clear();
+      for (let k = 0; k < PEEL.K; k++) {
+        const rt = peelRT[k & 1]; PEEL.on.value = k > 0 ? 1 : 0; PEEL.prev.value = peelRT[(k + 1) & 1].depthTexture;
+        renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+        underU.tSrc.value = rt.texture; renderer.autoClear = false; pass(underMat, layRT); renderer.autoClear = true;
+      }
+      // what lies behind the last peeled layer: weighted blending again, over the room
+      PEEL.on.value = 1; PEEL.prev.value = peelRT[(PEEL.K - 1) & 1].depthTexture;
+      for (const g of sheerOn) g.mesh.material = g.matOIT;
+      renderer.setRenderTarget(accRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+      for (const g of sheerOn) g.mesh.material = g.matReveal;
+      renderer.setRenderTarget(revRT); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scene, camera);
+      for (const g of sheerOn) g.mesh.material = g.mat;
+      PEEL.on.value = 0; renderer.setClearColor(0x000000, 1); camera.layers.mask = lm; scene.background = BG;
+      pass(oitMat, oitRT);
+      peelU.tLay.value = layRT.texture; peelU.tBg.value = oitRT.texture; pass(peelMat, accRT);
+      revU.tLay.value = layRT.texture; revU.tRev.value = revRT.texture; pass(revMat, rev2RT);
+      colour = accRT; rev = rev2RT.texture;
+    }
   }
   // the cloth's motion vectors
   VEL.cur.value.multiplyMatrices(projUn, camera.matrixWorldInverse); VEL.prev.value.copy(prevVP);
@@ -2518,7 +3389,9 @@ window.__dbg = {
   prof: () => { PROF = []; sync(); PROF.t = performance.now(); renderFrame(showT); const r = PROF; PROF = null; return r.map(([a, b]) => a + ' ' + b.toFixed(1)).join(', '); },
   setMSAA: (n) => { MSAA = n; makeRTs(); }, setDPR: (d) => { dpr = d; renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); makeRTs(); },
   SKIP, frameMs: () => { sync(); const t0 = performance.now(); for (let i = 0; i < 5; i++) renderFrame(showT); sync(); return (performance.now() - t0) / 5; },
-  stats: () => ({ frameAvg, dpr, simMs, showT, stateT }),
+  stopLoop: () => renderer.setAnimationLoop(null),
+  simOnly: async (k = 10) => { const r = []; for (let i = 0; i < k; i++) { const t0 = performance.now(); await stepAndWait(stateT + 1 / 60); r.push(Math.round(performance.now() - t0)); } return r; },
+  stats: () => ({ frameAvg, dpr, simMs, showT, stateT, gpuCloth: GPU_CLOTH }),
   texPNG: (i, which = 'alp') => { const t = BUILT[i].tex, N = t.N, c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'), im = x.createImageData(512, 512);
     for (let y = 0; y < 512; y++) for (let q = 0; q < 512; q++) { const k = (Math.floor((511 - y) * N / 512) * N + Math.floor(q * N / 512)) * 4, o = (y * 512 + q) * 4; for (let j = 0; j < 4; j++) im.data[o + j] = t[which][k + j]; }
     x.putImageData(im, 0, 0); return c.toDataURL(); },

@@ -23,7 +23,8 @@ for (let i = 0; i < 3600; i++) {
   if (txt && txt !== last && (i % 15 === 0 || txt.startsWith('Something'))) { console.log(Math.round((Date.now() - t0) / 1000) + 's', txt); last = txt; }
   if (txt && txt.startsWith('Something')) break;
 }
-const b64 = await ev('window.__bakeOut');
+let b64 = null;   // (in chunks: one large evaluate result can stall the DevTools connection)
+{ const n = await ev('window.__bakeOut ? window.__bakeOut.length : 0'); if (n) { b64 = ''; for (let o = 0; o < n; o += 1e6) b64 += await ev(`window.__bakeOut.slice(${o}, ${o + 1e6})`); } }
 if (b64) { fs.writeFileSync(outFile, Buffer.from(b64, 'base64')); console.log('wrote', outFile, JSON.stringify(await ev('window.__bakeInfo'))); }
 console.log(logs.slice(0, 30).join('\n'));
 ws.close(); chrome.kill(); process.exit(0);
