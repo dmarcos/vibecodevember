@@ -58,6 +58,7 @@
 <script type="text/plain" id="simsrc">
 // ---------------------------------------------------------------- shared simulation source (runs in the worker; the main thread uses the solver for the curtains)
 const { RH, RW, RZ1, SUB, LOOKS } = CONST;
+const SHOW = LOOKS.filter((l) => !l.layerOf).length;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -239,7 +240,7 @@ const BODY = [   // [frame, ax, ay, az, bx, by, bz, r]   frame 0 = torso, 1 = he
   [0, -0.1, 0.9, -0.01, 0.1, 0.9, -0.01, 0.15],     // hips (nothing below: the hem floats)
 ];
 // a deep cowl: a stiffened brim over the brow holds the hood forward, so it frames a void (head colliders come first)
-const BODY_HOOD = [[1, 0, 1.79, 0.02, 0, 1.74, 0.2, 0.07], [1, -0.08, 1.7, 0.1, -0.1, 1.58, 0.17, 0.05], [1, 0.08, 1.7, 0.1, 0.1, 1.58, 0.17, 0.05], [1, 0, 1.665, -0.01, 0, 1.665, -0.01, 0.112], [1, 0, 1.6, 0.06, 0, 1.6, 0.06, 0.075], ...BODY.slice(5)];
+const BODY_HOOD = [[1, 0, 1.86, -0.04, 0, 1.82, 0.14, 0.05], [1, -0.13, 1.76, 0.03, -0.155, 1.5, 0.12, 0.045], [1, 0.13, 1.76, 0.03, 0.155, 1.5, 0.12, 0.045], [1, 0, 1.68, -0.04, 0, 1.68, -0.04, 0.115], [1, 0, 1.62, -0.06, 0, 1.55, -0.06, 0.09], ...BODY.slice(5)];   // peak, cheek frames, the back of a skull; no face
 const NB = BODY.length;   // then: upper arm L, forearm L, upper arm R, forearm R, + 2 capsules for the other ghost
 // cloth plane outline: radius from the crown by direction φ in the plane (b > 0 is the front)
 function outlineFor(L) {
@@ -249,7 +250,8 @@ function outlineFor(L) {
     const back = Math.pow(clamp((1 - sf) / 2, 0, 1), 2.2), side = Math.pow(Math.abs(Math.cos(phi)), 4);
     let R = lerp(L.Rf, L.Rb, back);
     R = lerp(R, L.Rs, side * (1 - back));
-    return R + 0.05 * Math.sin(phi * 7 + ph[0]) + 0.035 * Math.sin(phi * 13 + ph[1]);
+    const g = L.rag || 1;   // (a heavier cloth wears to a lumpier, more bitten hem)
+    return R + 0.05 * g * Math.sin(phi * 7 + ph[0]) + 0.035 * g * Math.sin(phi * 13 + ph[1]) + 0.025 * (g - 1) * Math.sin(phi * 29 + ph[0] * 3);
   };
 }
 function slitsFor(L, R) {
@@ -277,8 +279,13 @@ const slitCross = (a1, b1, a2, b2, slits) => {
 // an open hood: a tapered opening where the face would be (the plane's +b is the front)
 const hoodSD = (a, b, L) => {
   if (!L.hood) return 9;
-  const b0 = L.deepHood ? 0.13 : 0.1, b1 = L.deepHood ? 0.5 : 0.44, w = (L.deepHood ? 0.1 : 0.085) + clamp(b - b0, 0, b1 - b0) * 0.3;
-  return Math.max(Math.abs(a) - w, Math.max(b0 - b, b - b1));
+  if (L.deepHood) {   // a tall teardrop, pointed at the top of the cowl
+    const t = clamp((b - 0.1) / 0.42, 0, 1), w = 0.135 * Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.75))));
+    return Math.max(Math.abs(a) - w, Math.max(0.1 - b, b - 0.52));
+  }
+  // a smaller teardrop: pointed at the brow, round at the chin
+  const t = clamp((b - 0.11) / 0.31, 0, 1), w = 0.115 * Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.7))));
+  return Math.max(Math.abs(a) - w, Math.max(0.11 - b, b - 0.42));
 };
 const slitDist = (a, b, slits) => {   // perpendicular distance to the nearest slit (beyond its start), else big
   let m = 9;
@@ -294,17 +301,28 @@ function lookTexData(L, Rmax, R, slits) {
   const enc = (x) => Math.round(255 * Math.pow(clamp(x, 0, 1), 1 / 2.2));
   for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
     const a = (2 * (px + 0.5) / N - 1) * Rmax, b = (2 * (py + 0.5) / N - 1) * Rmax;
-    const d = Math.hypot(a, b), phi = Math.atan2(b, a), e = R(phi) - d, sd = slitDist(a, b, slits) - L.s * 0.85 + cut, hd = hoodSD(a, b, L) - L.s * 0.9 + cut;   // (wide enough to hide the sawtooth the cut leaves in the mesh)
+    const d = Math.hypot(a, b), phi = Math.atan2(b, a), e = R(phi) - d, sd = slitDist(a, b, slits) - L.s * 1.1 + cut + fbm(a * 5 + 9, b * 5, 3) * L.s * 0.4, hd = hoodSD(a, b, L) - L.s * 0.9 + cut + fbm(a * 9 + 4, b * 9, 3) * 0.03;   // (wide enough to hide the sawtooth the cut leaves in the mesh)
     const k = (py * N + px) * 4;
     col[k + 3] = 255; alp[k + 3] = 255;
-    const E = Math.min(e, sd, hd) - cut;
+    const E = Math.min(e, sd, hd, L.neck ? d - L.neck - L.s * 1.2 + cut : 9) - cut;
     if (E < -0.02) continue;
-    const fray = L.lace ? 0.004 : fbm(a * 22 + rs, b * 22, 3) * 0.035 + vnoise(a * 90, b * 90) * 0.006;   // (the lace makes its own hem)
+    const fray = L.lace ? 0.004 : L.thick ? fbm(a * 7 + rs, b * 7, 3) * 0.05 + fbm(a * 30, b * 30, 2) * 0.012 : fbm(a * 22 + rs, b * 22, 3) * 0.035 + vnoise(a * 90, b * 90) * 0.006;   // (the lace makes its own hem)
     // the torn edges and the rot holes as a signed distance (metres, + inside the cloth), drawn anti-aliased
-    const hn = fbm(a * 4.5 + rs, b * 4.5 - rs, 4) * 0.75 + fbm(a * 15, b * 15, 2) * 0.25;
-    const th = 0.5 - L.holes * (0.1 + 0.26 * smooth(1.0, 0.05, e));
-    const sdf = Math.min(E + fray + 0.01, (th - hn) / 5);
-    let al = 1;
+    // moth holes: small, ragged, more of them toward the hem, each in a halo of worn-thin cloth
+    let holeD = 9, thin = 0;
+    const HCELL = 0.075, ci = Math.floor(a / HCELL), cj = Math.floor(b / HCELL);
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const I = ci + di, J = cj + dj, h1 = hash2(I * 1.3 + rs, J * 2.1), p = L.holes * (0.1 + 0.55 * smooth(0.9, 0.05, e));
+      if (h1 > p) continue;
+      const hx = (I + 0.2 + 0.6 * hash2(I, J + 7.7)) * HCELL, hy = (J + 0.2 + 0.6 * hash2(I + 3.1, J)) * HCELL;
+      const r = (0.004 + 0.022 * Math.pow(hash2(I + 9.2, J - 4.4), 2.2)) * (1 + 1.2 * smooth(0.5, 0.0, e));
+      const dx = a - hx, dy = b - hy, ang = Math.atan2(dy, dx);
+      const dd = Math.hypot(dx, dy) * (1 + 0.3 * Math.sin(ang * 3 + h1 * 40) + 0.18 * Math.sin(ang * 7 + h1 * 90)) + 0.004 * vnoise(a * 300, b * 300);
+      holeD = Math.min(holeD, dd - r); thin = Math.max(thin, Math.exp(-Math.max(dd - r, 0) / (r * 0.9 + 0.004)));
+    }
+    const hn = fbm(a * 4.5 + rs, b * 4.5 - rs, 4) * 0.75 + fbm(a * 15, b * 15, 2) * 0.25, th = 0.62 - L.holes * 0.35 * smooth(0.35, 0.0, e);
+    const sdf = Math.min(E + fray + 0.01, holeD, (th - hn) / 5);
+    let al = 1 - 0.55 * thin;
     al *= L.sheer;
     const st = fbm(a * 2.2 - rs, b * 2.2 + rs, 4), st2 = fbm(a * 9, b * 9, 3);
     const grime = smooth(0.7, 0.0, e) * (0.6 + 0.4 * st2) + 0.25 * smooth(0.25, 0.55, st);
@@ -345,7 +363,7 @@ const FWD = { D: Z_POSE - Z_SPAWN, v: 0.95, ta: 1.6 }; FWD.T = FWD.D / FWD.v + F
 const T_POSE = FWD.T, T_TURN = T_POSE + 4.2, T_BACK = T_TURN + 1.7;
 const BACK = { D: Z_POSE - Z_SPAWN, v: 1.05, ta: 1.3 }; BACK.T = BACK.D / BACK.v + BACK.ta;
 const LIFE = T_BACK + BACK.T + 0.3;
-const SPAWN_EVERY = 25, PERIOD = SPAWN_EVERY * LOOKS.length;
+const SPAWN_EVERY = 25, PERIOD = SPAWN_EVERY * SHOW;
 function trap(t, T, ta, D) {
   const v = D / (T - ta);
   if (t <= 0) return [0, 0];
@@ -383,7 +401,7 @@ function choreo(L, tau) {
   if (tau >= T_TURN) { turnAmt = smooth(T_TURN, T_BACK, tau); yaw = Math.PI * turnAmt; }
   const sway = Math.sin(ph) * walk;
   const appear = Math.min(smooth(0.2, 3.0, tau), tau > T_BACK ? smooth(Z_SPAWN + 0.2, -15.6, z) : 1);
-  const hover = 0.06 + 0.03 * Math.sin(tau * 0.9 + L.seed) + 0.012 * Math.cos(2 * ph) * walk;
+  const hover = 0.06 + 0.03 * Math.sin(tau * 0.9 + (L.motionSeed ?? L.seed)) + 0.012 * Math.cos(2 * ph) * walk;
   return {
     x: x + 0.035 * sway * Math.cos(yaw), y: RH + hover, z, yaw: yaw + 0.05 * sway, roll: 0.035 * sway, pitch: -0.03 * walk + 0.02 * Math.sin(tau * 0.6),
     hPitch: 0.05 - 0.12 * poseAmt + 0.02 * Math.sin(tau * 0.7), hYaw: -0.04 * sway - 0.3 * poseAmt * (1 - smooth(1.8, 3.2, tau - T_POSE)), hRoll: 0.06 * poseAmt,
@@ -483,17 +501,23 @@ class SimGhost {
     const slits = slitsFor(L, R);
     const N = Math.ceil(2 * Rmax / s) + 1, half = (N - 1) / 2;
     const plane = (i, j) => [(i - half) * s, (j - half) * s];
-    const keep = (i, j) => { const [a, b] = plane(i, j), d = Math.hypot(a, b); return d <= R(Math.atan2(b, a)) && hoodSD(a, b, L) > 0; };
+    const keep = (i, j) => { const [a, b] = plane(i, j), d = Math.hypot(a, b); return d <= R(Math.atan2(b, a)) && hoodSD(a, b, L) > 0 && d >= (L.neck || 0); };
     const link = (i1, j1, i2, j2) => { const [a1, b1] = plane(i1, j1), [a2, b2] = plane(i2, j2); return !slitCross(a1, b1, a2, b2, slits); };
     const G = gridCloth(N, N, (i, j) => { const [a, b] = plane(i, j); return [a, CROWN + 0.02, b]; }, keep, { cs: 0, csh: 1e-6, cb: L.bend }, link);
     this.Rmax = Rmax;
     const n = G.P.length / 3;
     this.plane = new Float32Array(n * 2);
     for (let k = 0; k < n; k++) { this.plane[2 * k] = G.P[3 * k]; this.plane[2 * k + 1] = G.P[3 * k + 2]; }
-    const cl = this.cloth = new Cloth(G.P, G.tris, G.cons, { areal: L.areal, drag: L.drag, damp: 0.25, thick: 0.011 });
+    const cl = this.cloth = new Cloth(G.P, G.tris, G.cons, { areal: L.areal, drag: L.drag ?? 1, damp: 0.25, thick: L.collide ?? 0.011 });
     cl.runway = true; cl.wind = roomWind; cl.mu = 0.4; cl.floorMu = 0.35;
     this.pinIdx = []; this.pinLoc = [];
-    for (let k = 0; k < cl.n; k++) { const a = this.plane[2 * k], b = this.plane[2 * k + 1]; if (Math.hypot(a, b) < 0.075) { this.pinIdx.push(k); this.pinLoc.push([a, CROWN - 0.01 - 0.6 * (a * a + b * b), b]); cl.w[k] = 0; } }
+    // pinned at the crown (to the head), or for a robe cut with a neckline, round its collar (to the shoulders)
+    this.pinTorso = !!L.neck;
+    for (let k = 0; k < cl.n; k++) {
+      const a = this.plane[2 * k], b = this.plane[2 * k + 1], d = Math.hypot(a, b);
+      if (!L.neck && d < 0.075) { this.pinIdx.push(k); this.pinLoc.push([a, CROWN - 0.01 - 0.6 * (a * a + b * b), b]); cl.w[k] = 0; }
+      if (L.neck && d < L.neck + s * 1.1) { const f = 1 + (d - L.neck) / L.neck * 0.5, ph = Math.atan2(b, a); this.pinIdx.push(k); this.pinLoc.push([Math.cos(ph) * 0.17 * f, 1.5, Math.sin(ph) * 0.13 * f - 0.01]); cl.w[k] = 0; }
+    }
     cl.pinFn = () => this.applyPins();
     this.T = new Float32Array(16); this.H = new Float32Array(16);
     this.active = false; this.t0 = 0; this.pose = null;
@@ -565,7 +589,7 @@ class SimGhost {
     if (this.firstCaps) { cl.capPrev.set(cl.cap); this.firstCaps = false; }
   }
   applyPins() {
-    const H = this.H, x = this.cloth.x;
+    const H = this.pinTorso ? this.T : this.H, x = this.cloth.x;
     for (let q = 0; q < this.pinIdx.length; q++) {
       const k = this.pinIdx[q] * 3, [a, y, b] = this.pinLoc[q];
       x[k] = H[0] * a + H[4] * y + H[8] * b + H[12]; x[k + 1] = H[1] * a + H[5] * y + H[9] * b + H[13]; x[k + 2] = H[2] * a + H[6] * y + H[10] * b + H[14];
@@ -600,11 +624,12 @@ function makeShow() {
   for (const g of ghosts) g.drape();
   let simT = 0, simMs = 0;
   const h = 1 / (60 * SUB);
-  const spawnDue = (t0, t1) => { const k0 = Math.floor(t0 / SPAWN_EVERY), k1 = Math.floor(t1 / SPAWN_EVERY); for (let k = k0 + 1; k <= k1; k++) if (k >= 0) ghosts[k % LOOKS.length].spawn(k * SPAWN_EVERY); };
+  const group = (i) => ghosts.filter((g, j) => j === i || g.L.layerOf === i);   // a look and whatever is worn under it
+  const spawnDue = (t0, t1) => { const k0 = Math.floor(t0 / SPAWN_EVERY), k1 = Math.floor(t1 / SPAWN_EVERY); for (let k = k0 + 1; k <= k1; k++) if (k >= 0) for (const g of group(k % SHOW)) g.spawn(k * SPAWN_EVERY); };
   const one = () => {
     spawnDue(simT, simT + h); simT += h;
     const act = ghosts.filter((g) => g.active);
-    for (const g of act) g.step(simT, h, act.filter((o) => o !== g && o.pose && g.pose && Math.abs(o.pose.z - g.pose.z) < 3));
+    for (const g of act) g.step(simT, h, act.filter((o) => o !== g && (o.L.layerOf ?? o.idx) !== (g.L.layerOf ?? g.idx) && o.pose && g.pose && Math.abs(o.pose.z - g.pose.z) < 3));
   };
   const state = () => {
     const bufs = [], g = ghosts.map((G) => {
@@ -628,7 +653,7 @@ function makeShow() {
     jump(t) {   // fast-forward to t: replay from the earliest ghost still on stage at t
       for (const g of ghosts) { g.active = false; g.pose = null; }
       const k0 = Math.max(0, Math.floor((t - LIFE) / SPAWN_EVERY) + 1);
-      simT = k0 * SPAWN_EVERY; ghosts[k0 % LOOKS.length].spawn(simT);
+      simT = k0 * SPAWN_EVERY; for (const g of group(k0 % SHOW)) g.spawn(simT);
       while (simT + h <= t + 1e-9) one();
       return state();
     },
@@ -652,6 +677,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Frame, panel, archWall, reveal, sweep, perimeter, archPath, rectPath, PROFILES } from './room.js';
+import { fixtureMaterials, chandelier, crystalMeshes, sconce, pedestal } from './fixtures.js';
 
 // ============================================================================ helpers
 const Q = new URLSearchParams(location.search);
@@ -686,13 +712,14 @@ const MOON_DIR = V3(0.86, -0.43, 0.27).normalize();          // the direction mo
 const LOOKS = [
   { name: 'The Bride', sub: 'ivory silk tulle · 1887', fabric: 'tulle', col: [0.93, 0.91, 0.86], sheer: 0.34, lace: true, areal: 0.055, s: 0.064, Rf: 1.7, Rb: 3.3, Rs: 1.9,
     slits: 10, slitLen: 0.25, holes: 0.35, bend: 6e-4, drag: 1.0, transl: 1.1, glow: 0.05, sheen: [1, 1, 1], arms: 'clasp', seed: 3, grime: [0.55, 0.5, 0.42] },
-  { name: 'The Widow', sub: 'heavy black wool, in rags', fabric: 'twill', col: [0.017, 0.016, 0.018], sheer: 1, areal: 0.32, s: 0.054, Rf: 1.74, Rb: 2.6, Rs: 1.86,
-    hood: true, deepHood: true, slits: 24, slitLen: 0.75, holes: 0.45, bend: 2.5e-5, drag: 1.0, transl: 0.04, glow: 0.0, sheen: [0.2, 0.19, 0.21], arms: 'swing', seed: 11, grime: [0.2, 0.19, 0.17] },
+  { name: 'The Widow', sub: 'heavy black wool', fabric: 'wool', col: [0.03, 0.028, 0.03], sheer: 1, areal: 0.11, s: 0.054, Rf: 1.7, Rb: 2.45, Rs: 1.82,
+    hood: true, slits: 14, slitLen: 0.5, holes: 0.35, bend: 1.2e-4, drag: 1.0, transl: 0.06, glow: 0.0, sheen: [0.09, 0.088, 0.1], arms: 'swing', seed: 11, grime: [0.16, 0.155, 0.15] },
   { name: 'The Shroud', sub: 'burial linen', fabric: 'linen', col: [0.74, 0.7, 0.61], sheer: 1, areal: 0.16, s: 0.05, Rf: 1.68, Rb: 2.05, Rs: 1.74,
     slits: 16, slitLen: 0.4, holes: 0.75, bend: 4e-5, drag: 1.0, transl: 0.45, glow: 0.015, sheen: [0.6, 0.58, 0.52], arms: 'reach', seed: 23, grime: [0.3, 0.26, 0.2] },
   { name: 'The Moth', sub: 'grey silk chiffon, moth-eaten', fabric: 'chiffon', col: [0.6, 0.62, 0.62], sheer: 0.62, areal: 0.06, s: 0.052, Rf: 1.74, Rb: 2.6, Rs: 1.9,
     hood: true, slits: 30, slitLen: 0.75, holes: 0.7, bend: 4e-4, drag: 1.0, transl: 0.9, glow: 0.03, sheen: [0.8, 0.85, 0.85], arms: 'spread', seed: 37, grime: [0.35, 0.33, 0.3] },
 ];
+const SHOW = LOOKS.filter((l) => !l.layerOf).length;   // looks in the show; the rest are layers worn under one of them
 // the body is invisible: capsules in body space (x right, y up, z forward), feet-less, floating
 const CROWN = 1.79;
 const BODY = [   // [frame, ax, ay, az, bx, by, bz, r]   frame 0 = torso, 1 = head
@@ -708,11 +735,11 @@ const BODY = [   // [frame, ax, ay, az, bx, by, bz, r]   frame 0 = torso, 1 = he
   [0, -0.1, 0.9, -0.01, 0.1, 0.9, -0.01, 0.15],     // hips (nothing below: the hem floats)
 ];
 // a deep cowl: a stiffened brim over the brow holds the hood forward, so it frames a void (head colliders come first)
-const BODY_HOOD = [[1, 0, 1.79, 0.02, 0, 1.74, 0.2, 0.07], [1, -0.08, 1.7, 0.1, -0.1, 1.58, 0.17, 0.05], [1, 0.08, 1.7, 0.1, 0.1, 1.58, 0.17, 0.05], [1, 0, 1.665, -0.01, 0, 1.665, -0.01, 0.112], [1, 0, 1.6, 0.06, 0, 1.6, 0.06, 0.075], ...BODY.slice(5)];
+const BODY_HOOD = [[1, 0, 1.86, -0.04, 0, 1.82, 0.14, 0.05], [1, -0.13, 1.76, 0.03, -0.155, 1.5, 0.12, 0.045], [1, 0.13, 1.76, 0.03, 0.155, 1.5, 0.12, 0.045], [1, 0, 1.68, -0.04, 0, 1.68, -0.04, 0.115], [1, 0, 1.62, -0.06, 0, 1.55, -0.06, 0.09], ...BODY.slice(5)];   // peak, cheek frames, the back of a skull; no face
 const NB = BODY.length;   // then: upper arm L, forearm L, upper arm R, forearm R, + 2 capsules for the other ghost
 // cloth plane outline: radius from the crown by direction φ in the plane (b > 0 is the front)
 const MOBILE0 = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const CONST = { RH, RW, RZ1, SUB: +(Q.get('sub') || ((Q.has('lite') || (MOBILE0 && !Q.has('full'))) ? 4 : 5)), LOOKS };
+const CONST = { RH, RW, RZ1, SUB: +(Q.get('sub') || ((Q.has('lite') || (MOBILE0 && !Q.has('full'))) ? 3 : 4)), LOOKS };
 const SIMSRC = document.getElementById('simsrc').textContent;
 const SIM = new Function('CONST', SIMSRC + '\n;return { Cloth, gridCloth, choreo, LIFE, FWD, T_POSE, Z_POSE, SPAWN_EVERY };')(CONST);
 const { LIFE, FWD, T_POSE, Z_POSE, SPAWN_EVERY } = SIM;
@@ -736,7 +763,15 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPrefer
 const MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const LITE = Q.has('lite') || (MOBILE && !Q.has('full'));
 const MAX_DPR = CAPTURE ? +(Q.get('ss') || 1) : Math.min(window.devicePixelRatio || 1, SHOT ? 1 : LITE ? 1.25 : 1.5);
-let dpr = Math.min(1, MAX_DPR);   // start at 1 (retina screens included) and earn more resolution if the frames are fast
+// a quality ladder: when frames are slow, give up depth of field, reflection and haze resolution before pixels,
+// and never go below one pixel per CSS pixel (except as the very last step)
+const LADDER = [
+  { dpr: MAX_DPR, dof: 1, refl: 0.5, haze: 40 }, { dpr: Math.min(MAX_DPR, 1.25), dof: 1, refl: 0.5, haze: 40 },
+  { dpr: Math.min(MAX_DPR, 1), dof: 1, refl: 0.5, haze: 40 }, { dpr: Math.min(MAX_DPR, 1), dof: 0, refl: 0.5, haze: 32 },
+  { dpr: Math.min(MAX_DPR, 1), dof: 0, refl: 0.33, haze: 24 }, { dpr: Math.min(MAX_DPR, 0.85), dof: 0, refl: 0.33, haze: 24 },
+];
+let level = LITE ? 4 : MAX_DPR > 1.2 ? 1 : 2, QUAL = LADDER[level];
+let dpr = QUAL.dpr;
 renderer.setPixelRatio(dpr);
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.shadowMap.enabled = false;   // the moon has its own depth map; everything else static is baked
@@ -753,11 +788,11 @@ const gltf = new GLTFLoader();
 const M_ = (n) => gltf.loadAsync(n === 'dining_chair_02' ? `assets/models/${n}/${n}_lod.gltf` : `assets/models/${n}/${n}.gltf`);   // the chair decimated to 4k triangles (meshoptimizer)
 say('opening the ballroom…');
 const [TX, GM, PAINTINGS] = await Promise.all([
-  Promise.all([pbr('decrepit_wallpaper', 1, 1), pbr('dark_paneled_wood', 1, 1), pbr('herringbone_parquet', 1, 1), pbr('velour_velvet', 1, 1), pbr('rough_linen', 1, 1), pbr('white_plaster_rough_01', 1, 1)]),
+  Promise.all([pbr('decrepit_wallpaper', 1, 1), pbr('dark_paneled_wood', 1, 1), pbr('herringbone_parquet', 1, 1), pbr('velour_velvet', 1, 1), pbr('rough_linen', 1, 1), pbr('white_plaster_rough_01', 1, 1), pbr('poly_wool_herringbone', 1, 1)]),
   Promise.all(['dining_chair_02', 'brass_candleholders', 'ornate_mirror_01', 'fancy_picture_frame_01', 'fancy_picture_frame_02', 'vintage_grandfather_clock_01'].map(M_)),
   Promise.all(['isle', 'abbey', 'nightmare', 'death'].map((n) => tex(`assets/paintings/${n}.jpg`, true).then((t) => { t.flipY = false; t.needsUpdate = true; return t; }))),   // (glTF uv: no flip)
 ]);
-const [T_WALL, T_PANEL, T_FLOOR, T_VELVET, T_LINEN, T_PLASTER] = TX;
+const [T_WALL, T_PANEL, T_FLOOR, T_VELVET, T_LINEN, T_PLASTER, T_WOOL] = TX;
 const [G_CHAIR, G_CANDLE, G_MIRROR, G_FRAME1, G_FRAME2, G_CLOCK] = GM;
 // a texture set reused at another scale: clones share the image
 const retile = (set, rx, ry = rx) => set.map((t) => { const c = t.clone(); c.repeat.set(rx, ry); c.needsUpdate = true; return c; });
@@ -939,7 +974,7 @@ for (const z of BZ) putBox(plasterMat, LB, 0.42, 0.45, 0, HC - 0.21, z);
     piece(giltMat, sweep(rectPath(FC2, xs[i] - RX0 + 0.26, xs[i + 1] - RX0 - 0.26, zs[j] - RZB + 0.26, zs[j + 1] - RZB - 0.26), PROFILES.bead, true, facing));
   }
   for (const z of [-11, -5, 1]) {
-    const prof = [[1.0, 0], [0.98, 0.03], [0.92, 0.05], [0.85, 0.05], [0.8, 0.09], [0.72, 0.1], [0.6, 0.08], [0.5, 0.12], [0.38, 0.14], [0.3, 0.12], [0.22, 0.16], [0.12, 0.2], [0.05, 0.22], [0, 0.22]].map(([r, y]) => new THREE.Vector2(r, -y));
+    const prof = [[1.0, 0], [0.98, 0.03], [0.92, 0.05], [0.85, 0.05], [0.8, 0.09], [0.72, 0.1], [0.6, 0.08], [0.5, 0.12], [0.38, 0.14], [0.3, 0.12], [0.22, 0.16], [0.12, 0.2], [0.05, 0.22], [0, 0.22]].reverse().map(([r, y]) => new THREE.Vector2(r, -y));   // (centre first, so its faces look down into the room)
     piece(plasterMat, new THREE.LatheGeometry(prof, 128).translate(0, HC, z));
   }
 }
@@ -1221,6 +1256,10 @@ const SKEL = { heads: null, body: null, list: [], pivot: null };
   pick.forEach((m, i) => { SKEL.body.setMatrixAt(i, m); SKEL.list.push({ m, yaw0: (rnd() - 0.5) * 0.5, roll: (rnd() - 0.5) * 0.4 }); });
   for (const im of [SKEL.body, SKEL.heads]) { im.layers.set(0); im.layers.enable(3); im.frustumCulled = false; im.visible = false; world.add(im); }
 }
+// lamp materials (fixtures.js): aged brass, dripping wax, cut crystal, verde antico, cobweb
+const FX = fixtureMaterials(NOISE, rep);
+const brass = FX.brass, wax = FX.wax, crystal = FX.crystal;
+const flameBill = [];   // world positions of the candle flames, drawn as billboards
 // candelabra on pedestals along the runway: the tallest of the three holders; their flames glow and light the room
 const candlelights = [];
 const flameMat = (m) => new THREE.MeshBasicMaterial({ map: m.map, color: new THREE.Color(9, 5.2, 2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -1228,14 +1267,13 @@ const flameMat = (m) => new THREE.MeshBasicMaterial({ map: m.map, color: new THR
   let tall = null, th = 0;
   for (const c of G_CANDLE.scene.children) { const b = new THREE.Box3().setFromObject(c); if (b.max.y - b.min.y > th) { th = b.max.y - b.min.y; tall = c; } }
   const b = new THREE.Box3().setFromObject(tall), cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
-  const marble = new THREE.MeshStandardMaterial({ color: 0x3a3632, roughness: 0.35 });
+  const pedG = pedestal(1.0);
   for (const z of [-11, -5.5, 0.6]) for (const s of [-1, 1]) {
     const g = new THREE.Group(); g.position.set(s * 1.6, 0, z); world.add(g);
-    const ped = addMesh(new THREE.CylinderGeometry(0.16, 0.2, 1.0, 64), marble, { parent: g }); ped.position.y = 0.5;
-    const cap = addMesh(new THREE.CylinderGeometry(0.22, 0.2, 0.06, 64), marble, { parent: g }); cap.position.y = 1.03;
-    const c = tall.clone(true); c.position.set(tall.position.x - cx, tall.position.y + 1.06 - b.min.y, tall.position.z - cz); g.add(c);   // (the node carries its own offset in the glTF)
+    addMesh(pedG.clone(), FX.marble, { parent: g });
+    const c = tall.clone(true); c.position.set(tall.position.x - cx, tall.position.y + 1.0 - b.min.y, tall.position.z - cz); g.add(c);   // (the node carries its own offset in the glTF)
     c.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.layers.enable(1); if (/flame/i.test(o.material.name)) { o.material = flameMat(o.material); o.castShadow = false; o.layers.disable(1); } } });
-    const L = new THREE.PointLight(0xffa04a, 1.6, 0, 2); L.position.set(s * 1.6, 1.06 + th + 0.05, z); L.userData.radius = 0.1; world.add(L);
+    const L = new THREE.PointLight(0xffa04a, 1.6, 0, 2); L.position.set(s * 1.6, 1.0 + th + 0.05, z); L.userData.radius = 0.1; world.add(L);
     candlelights.push({ L, base: 1.6, seed: z * 3 + s });
   }
 }
@@ -1277,67 +1315,30 @@ const flameMat = (m) => new THREE.MeshBasicMaterial({ map: m.map, color: new THR
 
 // ============================================================================ chandeliers (procedural: brass, candles, crystal festoons)
 say('lighting the chandeliers…');
-const brass = new THREE.MeshStandardMaterial({ color: 0x8a6a3a, metalness: 1, roughness: 0.42 });
-const wax = new THREE.MeshStandardMaterial({ color: 0xd8cdb8, roughness: 0.6 });
-const crystal = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.02, envMapIntensity: 2.5, specularIntensity: 1, ior: 1.6, transparent: true, opacity: 0.55, iridescence: 0.25 });
-const flameBill = [];   // world positions of chandelier flames, drawn as billboards
 const chandeliers = [];
 function buildChandelier(cx, cy, cz, seed) {
   const g = new THREE.Group(); g.position.set(cx, cy, cz); world.add(g);
-  const rnd = mulberry32(seed);
-  // chain to the ceiling and the turned central column
-  const chain = addMesh(new THREE.CylinderGeometry(0.012, 0.012, HC - cy, 12), brass, { parent: g }); chain.position.y = (HC - cy) / 2;
-  const prof = [[0, -0.55], [0.03, -0.55], [0.06, -0.48], [0.11, -0.4], [0.07, -0.3], [0.05, -0.1], [0.1, -0.02], [0.12, 0.05], [0.05, 0.12], [0.04, 0.4], [0.07, 0.48], [0.02, 0.6], [0, 0.6]].map(([r, y]) => new THREE.Vector2(r, y));
-  addMesh(new THREE.LatheGeometry(prof, 64), brass, { parent: g });
-  const crystals = [], beadMs = [], o = new THREE.Object3D();
-  const tiers = [[8, 0.85, -0.05], [6, 0.5, 0.32]];
-  const tips = [];
-  for (const [n, R, y0] of tiers) {
-    const ring = addMesh(new THREE.TorusGeometry(R, 0.016, 10, 128), brass, { parent: g }); ring.rotation.x = Math.PI / 2; ring.position.y = y0 - 0.12;
-    for (let i = 0; i < n; i++) {
-      const a = (i + (R < 0.6 ? 0.5 : 0)) / n * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-      const curve = new THREE.CubicBezierCurve3(V3(0.08 * ca, y0, 0.08 * sa), V3(R * 0.3 * ca, y0 - 0.25, R * 0.3 * sa), V3(R * 0.9 * ca, y0 - 0.25, R * 0.9 * sa), V3(R * ca, y0 + 0.05, R * sa));
-      addMesh(new THREE.TubeGeometry(curve, 32, 0.014, 10), brass, { parent: g });
-      const cup = addMesh(new THREE.CylinderGeometry(0.045, 0.025, 0.04, 28), brass, { parent: g }); cup.position.set(R * ca, y0 + 0.07, R * sa);
-      const h = 0.06 + rnd() * 0.1, cn = addMesh(new THREE.CylinderGeometry(0.014, 0.015, h, 20), wax, { parent: g }); cn.position.set(R * ca, y0 + 0.09 + h / 2, R * sa);
-      flameBill.push([cx + R * ca, cy + y0 + 0.1 + h + 0.028, cz + R * sa, rnd() * 100]);
-      tips.push(V3(R * ca, y0 + 0.02, R * sa));
-      // a pendant drop under every arm
-      crystals.push([R * ca, y0 - 0.06, R * sa, 1.3]);
-    }
+  const rnd = mulberry32(seed), C = chandelier(FX, rnd, HC - cy);
+  addMesh(C.brass, brass, { parent: g }); addMesh(C.wax, wax, { parent: g }); addMesh(C.wick, FX.wick, { parent: g });
+  addMesh(C.webs, FX.web, { parent: g, occluder: false });
+  for (const im of crystalMeshes(C.crystals, crystal, rnd)) g.add(im);
+  for (const f of C.flames) {
+    flameBill.push([cx + f[0], cy + f[1], cz + f[2], f[3]]);
+    // for the bake, every flame is its own small lamp (so the ring of candles lights the ceiling round the chandelier)
+    const B = new THREE.PointLight(0xffa552, 16 / C.flames.length, 0, 2); B.position.set(cx + f[0], cy + f[1] + 0.02, cz + f[2]); B.userData.radius = 0.02; B.userData.bakeOnly = true; world.add(B);
   }
-  // festoons: catenaries of beads between neighbouring lower-tier tips, and a ring of long drops round the bowl
-  const low = tips.slice(0, 8);
-  for (let i = 0; i < 8; i++) {
-    const a = low[i], b = low[(i + 1) % 8];
-    for (let k = 1; k < 14; k++) { const t = k / 14, p = a.clone().lerp(b, t); p.y -= 0.16 * Math.sin(Math.PI * t) + 0.02; beadMs.push([p.x, p.y, p.z, 0.55]); }
-    // swag to the centre
-    for (let k = 1; k < 10; k++) { const t = k / 10, p = a.clone().lerp(V3(0, -0.3, 0), t); p.y -= 0.12 * Math.sin(Math.PI * t); beadMs.push([p.x, p.y, p.z, 0.5]); }
-  }
-  for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; for (let k = 0; k < 5; k++) beadMs.push([0.22 * Math.cos(a), -0.42 - k * 0.035, 0.22 * Math.sin(a), 0.5]); crystals.push([0.22 * Math.cos(a), -0.6, 0.22 * Math.sin(a), 1.0]); }
-  crystals.push([0, -0.68, 0, 2.2]);
-  const all = [...beadMs, ...crystals];
-  const cg = new THREE.OctahedronGeometry(0.012, 0); cg.scale(1, 2.2, 1);
-  const bg = new THREE.IcosahedronGeometry(0.009, 0);
-  const mk = (geo, list) => {
-    const im = new THREE.InstancedMesh(geo, crystal, list.length);
-    list.forEach(([x, y, z, s], i) => { o.position.set(x, y, z); o.scale.setScalar(s); o.rotation.set(0, rnd() * 6, 0); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
-    im.castShadow = false; g.add(im); return im;
-  };
-  mk(bg, beadMs); mk(cg, crystals);
-  const L = new THREE.PointLight(0xffa552, 16, 0, 2); L.position.set(cx, cy - 0.05, cz); L.userData.radius = 0.5; world.add(L);
+  // live, one lamp stands in for them all, below the bowl: it lights the ghosts
+  const L = new THREE.PointLight(0xffa552, 16, 0, 2); L.position.set(cx, cy - 0.5, cz); L.userData.radius = 0.5; L.userData.noBake = true; world.add(L);
   chandeliers.push({ g, L, seed });
 }
 for (const [z, s] of [[-11, 1], [-5, 2], [1, 3]]) buildChandelier(0, 6.2, z, s);
-// sconces on the right wall between mirrors and paintings
+// sconces on the pilasters of the right wall
 for (const z of [-15.1, -10.1, -5.1, -0.1, 4.9]) {
-  const g = new THREE.Group(); g.position.set(RX1 - 0.25, 3.0, z); world.add(g);
-  addMesh(new THREE.CylinderGeometry(0.06, 0.04, 0.25, 32), brass, { parent: g });
-  for (const s of [-1, 1]) {
-    const arm = addMesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V3(0, 0, 0), V3(-0.18, -0.12, s * 0.15), V3(-0.22, 0.1, s * 0.22)), 24, 0.012, 10), brass, { parent: g });
-    const cn = addMesh(new THREE.CylinderGeometry(0.013, 0.014, 0.12, 20), wax, { parent: g }); cn.position.set(-0.22, 0.17, s * 0.22);
-    flameBill.push([RX1 - 0.25 - 0.22, 3.0 + 0.26, z + s * 0.22, z * 7 + s]);
-  }
+  const g = new THREE.Group(); g.position.set(RX1 - 0.16, 3.0, z); world.add(g);
+  const rnd = mulberry32(Math.round(z * 10) + 99), S = sconce(rnd);
+  addMesh(S.brass, brass, { parent: g }); addMesh(S.wax, wax, { parent: g }); addMesh(S.wick, FX.wick, { parent: g });
+  for (const im of crystalMeshes(S.crystals, crystal, rnd)) g.add(im);
+  for (const f of S.flames) flameBill.push([RX1 - 0.16 + f[0], 3.0 + f[1], z + f[2], f[3]]);
   { const L = new THREE.PointLight(0xff9a48, 2.2, 0, 2); L.position.set(RX1 - 0.6, 3.3, z); L.userData.radius = 0.15; L.userData.bakeOnly = true; world.add(L); }
 }
 // candle flames: camera-facing billboards with a flickering teardrop (HDR so they bloom)
@@ -1515,7 +1516,7 @@ const WPB = (inst) => `#include <project_vertex>
       wb = instanceMatrix * wb;
     #endif
     vWPb = (modelMatrix * wb).xyz;
-    ${inst === 'i' ? 'vBakeE = bakeAO * mix(iEside, iEup, clamp(objectNormal.y * 0.5 + 0.5, 0., 1.));' : inst === 'v' ? 'vBakeE = bakeE;' : ''} }`;
+    ${inst === 'i' ? 'vBakeE = bakeAO * mix(iEside, iEup, clamp(objectNormal.y * 0.5 + 0.5, 0., 1.));' : inst === 'v' ? 'vBakeE = bakeE;' : inst === 'e' ? 'vBakeE = vec3(0.35, 0.24, 0.13);' : ''} }`;
 // mode 'v': per-vertex bake; 'i': instanced (vertex AO × instance light); 'live': lit live, with the moon's shadow
 function lightPatch(mat, mode) {
   if (mat.userData.lightPatch) return; mat.userData.lightPatch = mode;
@@ -1569,7 +1570,7 @@ function subdivide(geo, maxEdge) {
   g.setIndex(idx); return g;
 }
 const BAKE = Q.has('bake');
-const NO_BAKE = new Set([brass, wax, crystal, glassMat]);
+const NO_BAKE = new Set([brass, wax, crystal, glassMat, FX.wick, FX.web]);
 const bakeMeshes = [], liveMeshes = [], seenGeo = new Set();
 world.updateMatrixWorld(true);
 world.traverse((o) => {
@@ -1580,7 +1581,7 @@ world.traverse((o) => {
   o.geometry = subdivide(o.geometry, 0.3); seenGeo.add(o.geometry);
   bakeMeshes.push(o);
 });
-const bakeLights = []; world.traverse((o) => { if (o.isPointLight || o.isSpotLight) bakeLights.push(o); });
+const bakeLights = []; world.traverse((o) => { if ((o.isPointLight || o.isSpotLight) && !o.userData.noBake) bakeLights.push(o); });
 // the chairs' stand-in for the bake's rays: seat and back
 const chairProxy = mergeGeometries([new THREE.BoxGeometry(0.44, 0.06, 0.44).translate(0, 0.46, 0), new THREE.BoxGeometry(0.44, 0.55, 0.06).translate(0, 0.76, -0.25)]);
 const INSTANCED = [
@@ -1632,6 +1633,7 @@ const decodeE = (u) => Math.pow(2, u / 2048 - 17) - 1e-5;
 }
 for (const m of new Set(bakeMeshes.map((o) => o.material))) lightPatch(m, 'v');
 for (const it of INSTANCED) lightPatch(it.mesh.material, 'i');
+lightPatch(brass, 'e');   // old brass shows the flames and the room in its reflections, not a lamp a hand's width away
 for (const o of liveMeshes) if (o.material.isMeshStandardMaterial) lightPatch(o.material, 'live');
 world.traverse((o) => { if (o.isInstancedMesh && o.material.isMeshStandardMaterial && !o.material.userData.lightPatch) lightPatch(o.material, 'live'); });
 // lamps that only exist for the bake (the sconces light the walls, nothing that moves)
@@ -1651,8 +1653,12 @@ const FABRICS = {
   // breaking the silhouette. Everything also keeps three's Charlie sheen.
   tulle:   { cells: 20, kind: 'net', tile: 0.04, ns: 0.7, silk: [0.35, 0.25, 90], m: { roughness: 0.55, sheenRoughness: 0.35, specularIntensity: 0.35, anisotropy: 0 } },
   chiffon: { cells: 60, kind: 'plain', tw: 0.8, slub: 0.3, tile: 0.03, ns: 0.35, silk: [0.6, 0.45, 140], shot: [[1.02, 0.94, 1.08], [0.9, 1.04, 0.98]], m: { roughness: 0.5, sheenRoughness: 0.3, specularIntensity: 0.3, anisotropy: 0 } },
+  // the widow's wool is a photographed one: Poly Haven's poly_wool_herringbone (27 cm a tile), darkened to black
+  wool:    { cells: 40, kind: 'twill', tw: 1.0, slub: 0.45, fuzz: 1, fibres: 1, tile: 0.27, ns: 1.0, wool: [0.016, 0.015, 0.018], scan: true, m: { roughness: 1.0, sheenRoughness: 0.9, specularIntensity: 0.03, envMapIntensity: 0.25, anisotropy: 0 } },
+  blackgauze: { cells: 40, kind: 'plain', tw: 0.62, slub: 0.45, tile: 0.035, ns: 0.75, silk: [0.05, 0.035, 50], m: { roughness: 0.7, sheenRoughness: 0.55, specularIntensity: 0.25, anisotropy: 0 } },
+  gauze:   { cells: 36, kind: 'plain', tw: 0.55, slub: 0.5, tile: 0.03, ns: 0.6, silk: [0.07, 0.05, 60], m: { roughness: 0.6, sheenRoughness: 0.4, specularIntensity: 0.3, anisotropy: 0 } },
   linen:   { cells: 48, kind: 'plain', tw: 0.95, slub: 0.35, tile: 0.085, ns: 1.0, m: { roughness: 0.88, sheenRoughness: 0.6, specularIntensity: 0.3, anisotropy: 0 } },
-  twill:   { cells: 40, kind: 'twill', tw: 1.0, slub: 0.4, fuzz: 1, fibres: 1, tile: 0.06, ns: 0.75, wool: [0.035, 0.032, 0.038], m: { roughness: 1.0, sheenRoughness: 0.95, specularIntensity: 0.12, anisotropy: 0 } },
+  twill:   { cells: 40, kind: 'twill', tw: 1.0, slub: 0.4, fuzz: 1, fibres: 1, tile: 0.06, ns: 0.75, wool: [0.02, 0.018, 0.022], m: { roughness: 1.0, sheenRoughness: 0.95, specularIntensity: 0.06, anisotropy: 0 } },
 };
 const weaveCache = {};
 function weaveTex(name) {
@@ -1698,6 +1704,8 @@ function weaveTex(name) {
 // a rosette and leafy vine in dense cloth stitch, every motif outlined in a raised cord (cordonnet), scalloped
 // edge with picots. r: relief height, g: thread coverage as a signed distance, b: inside the lace (above the scallops)
 const LACE_W = 0.17, LACE_H = 0.42;
+const TAAF = { value: 0 };
+const VEL = { prev: { value: new THREE.Matrix4() }, cur: { value: new THREE.Matrix4() } };   // (the cloth's motion vectors: last frame's and this frame's view-projection)   // (the frame counter the cloth's dithering follows)
 const laceTex = (() => {
   const NW = 512, NH = Math.round(NW * LACE_H / LACE_W), px = LACE_W / NW, data = new Uint8Array(NW * NH * 4);
   const seg = (x, y, ax, ay, bx, by) => { const ex = bx - ax, ey = by - ay, t = clamp(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey), 0, 1); return Math.hypot(x - ax - ex * t, y - ay - ey * t); };
@@ -1750,11 +1758,31 @@ const FLOAT_LINEAR = renderer.extensions.has('OES_texture_float_linear');
 // the coverage of a ghost's fabric at a point: tulle/weave density × torn edges (anti-aliased signed distance) × the
 // lace where there is lace × wool fibres at the silhouette. Shared by the lit material and the transparency pass.
 const GHOST_ALPHA = /* glsl */`
-uniform sampler2D tLaceC, tLace; uniform float uLaceTiles, uLaceCut;
+uniform sampler2D tLaceC, tLace; uniform float uLaceTiles, uLaceCut, uThreads;
 float laceH = 0., laceCov = 0.;
+uniform float uTaaFrame;
+// value noise that fades to its mean as its features shrink below a pixel (so it can't shimmer)
+float aaN(vec2 p) { float f = length(fwidth(p)); return mix(vn2(p), 0.5, smoothstep(0.35, 0.9, f)); }
+// a per-pixel threshold that changes every frame: dithered coverage, which the temporal filter averages into soft edges
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p + uTaaFrame * vec2(5.588, 3.17), vec2(0.06711056, 0.00583715)))); }
 float ghostAlpha(vec2 uv, vec3 nG, vec3 vDir) {
   vec2 am = texture2D(alphaMap, uv).rg;
-  float a = am.r * clamp((am.g - 0.5) / max(fwidth(am.g), 1e-4) + 0.5, 0., 1.);
+  #ifdef FUZZ
+  am.g += (aaN(uv * 900.) * 0.7 + aaN(uv * 2600.) * 0.3 - 0.45) * 0.16 * (1. - smoothstep(0.5, 0.62, am.g));   // felted fibres fringe the torn edges
+  #endif
+  float a;
+  { // the edge, at the scale of the threads: the last few millimetres of weave unravel, single threads hang loose past it
+    float sdm = (am.g - 0.5) * 0.04;                       // metres in from the edge
+    vec2 tq = uv * uThreads, fq = abs(fract(tq) - 0.5) * 2.;
+    float fw = max(length(fwidth(tq)), 1e-4);
+    float tW = 1. - smoothstep(0.65, 0.65 + fw, fq.x), tF = 1. - smoothstep(0.65, 0.65 + fw, fq.y);
+    float sub = smoothstep(0.4, 1.2, fw); tW = mix(tW, 0.35, sub); tF = mix(tF, 0.35, sub);
+    float lw = 0.0015 + 0.011 * pow(h21(vec2(floor(tq.x), 1.7)), 2.5), lf = 0.0015 + 0.011 * pow(h21(vec2(floor(tq.y), 5.3)), 2.5);
+    float body = clamp((am.g - 0.5) / max(fwidth(am.g), 1e-4) + 0.5, 0., 1.);
+    float frayed = mix(max(tW, tF), 1., smoothstep(0.0, 0.005, sdm));
+    float loose = max(tW * step(-lw, sdm), tF * step(-lf, sdm)) * (1. - step(0., sdm));
+    a = am.r * max(body * frayed, loose * 0.9);
+  }
   #ifdef LACE
   vec2 lc = texture2D(tLaceC, uv).rg;
   float lv = (lc.y - uLaceCut) / ${LACE_H.toFixed(3)};
@@ -1768,7 +1796,7 @@ float ghostAlpha(vec2 uv, vec3 nG, vec3 vDir) {
   #endif
   #ifdef FUZZ
   float ndv = abs(dot(normalize(nG), vDir));
-  a *= 1. - smoothstep(0.4, 0.04, ndv) * step(0.45, vn2(uv * 3000.)) * 0.95;
+  a *= 1. - smoothstep(0.4, 0.04, ndv) * smoothstep(0.3, 0.6, aaN(uv * 3000.)) * 0.95;
   #endif
   return a;
 }
@@ -1783,9 +1811,10 @@ class GhostView {
     geo.setAttribute('uv', new THREE.BufferAttribute(B.uv, 2));
     geo.setIndex(new THREE.BufferAttribute(B.tris, 1));
     geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(B.n * 3), 3)); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('prevPos', new THREE.BufferAttribute(new Float32Array(B.n * 3), 3)); geo.attributes.prevPos.setUsage(THREE.DynamicDrawUsage);
     const mk = (data, srgb) => { const t = new THREE.DataTexture(data, B.tex.N, B.tex.N); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = Math.min(8, ANISO); t.needsUpdate = true; return t; };
     const ct = mk(B.tex.col, true), at = mk(B.tex.alp, false);
-    const FAB = FABRICS[L.fabric], nor = weaveTex(L.fabric).clone(); nor.repeat.set(2 * B.Rmax / FAB.tile, 2 * B.Rmax / FAB.tile); nor.needsUpdate = true;
+    const FAB = FABRICS[L.fabric], nor = (FAB.scan ? T_WOOL[1] : weaveTex(L.fabric)).clone(); nor.repeat.set(2 * B.Rmax / FAB.tile, 2 * B.Rmax / FAB.tile); nor.needsUpdate = true;
     const sheer = this.sheer = L.sheer < 0.95;
     let laceC = null;
     if (B.tex.lc) {   // (float, so the coordinate along the hem stays exact; half float if float can't be filtered)
@@ -1796,8 +1825,8 @@ class GhostView {
     this.u = { uAppear: { value: 0 }, uTransl: { value: L.transl }, uGlow: { value: L.glow }, uTime: U.uTime,
       tLaceC: { value: laceC }, tLace: { value: laceTex }, uLaceTiles: { value: B.tex.laceTiles || 1 }, uLaceCut: { value: B.tex.laceCut || 0 },
       uSilk: { value: new THREE.Vector3(...(FAB.silk || [0, 0, 1])) }, uShotA: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[0] : [1, 1, 1])) }, uShotB: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[1] : [1, 1, 1])) },
-      uWool: { value: new THREE.Vector3(...(FAB.wool || [0, 0, 0])) }, tSceneDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) } };
-    const defs = {}; if (B.tex.lc) defs.LACE = ''; if (FAB.silk) defs.SILK = ''; if (FAB.shot) defs.SHOT = ''; if (FAB.wool) defs.FUZZ = '';
+      uWool: { value: new THREE.Vector3(...(FAB.wool || [0, 0, 0])) }, tSceneDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTaaFrame: TAAF, uRmax2: { value: 2 * B.Rmax }, tScanD: { value: T_WOOL[0] }, tScanARM: { value: T_WOOL[2] }, uScanRep: { value: 2 * B.Rmax / FAB.tile }, uThreads: { value: 2 * B.Rmax * FAB.cells / FAB.tile } };
+    const defs = {}; if (FAB.scan) defs.SCAN = ''; if (L.hood) defs.HOOD = ''; if (B.tex.lc) defs.LACE = ''; if (FAB.heather) defs.HEATHER = ''; if (FAB.silk) defs.SILK = ''; if (FAB.shot) defs.SHOT = ''; if (FAB.wool) defs.FUZZ = '';
     const DISS = 'float dn = vn2(vAlphaMapUv * 46.) * 0.55 + vn2(vAlphaMapUv * 140.) * 0.3 + vn2(vAlphaMapUv * 9.) * 0.15;';
     // the same bump trick three uses for bump maps (Mikkelsen), on the lace's relief
     const BUMP = `vec3 laceBump(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDir) {
@@ -1811,17 +1840,22 @@ class GhostView {
       const m = lit ? new THREE.MeshPhysicalMaterial({
         map: ct, alphaMap: at, normalMap: nor, normalScale: new THREE.Vector2(FAB.ns, FAB.ns),
         sheen: 1, sheenColor: new THREE.Color(...L.sheen).multiplyScalar(0.7), side: THREE.DoubleSide, envMapIntensity: 0.8, ...FAB.m,
-        transparent: sheer, depthWrite: !sheer, alphaTest: sheer ? 0.004 : 0.5, alphaToCoverage: !sheer,
+        transparent: sheer, depthWrite: !sheer, alphaTest: sheer ? 0.004 : 0.001,
       }) : new THREE.MeshBasicMaterial({ alphaMap: at, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false });
-      m.defines = { ...defs, ...(variant === 'oit' ? { OIT: '' } : {}) };
+      m.defines = { ...defs, ...(variant === 'oit' ? { OIT: '' } : {}), ...(!sheer && lit ? { OPAQUE_DITHER: '' } : {}) };
       if (variant === 'oit') Object.assign(m, { transparent: true, depthWrite: false, depthTest: false, forceSinglePass: true, alphaToCoverage: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
       if (variant === 'reveal') Object.assign(m, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
+      if (variant === 'front' || variant === 'back') { m.side = variant === 'front' ? THREE.FrontSide : THREE.BackSide; m.defines.PLY = variant === 'front' ? '1.' : '-1.'; }
       m.customProgramCacheKey = () => 'ghost-' + variant + (sheer ? 's' : 'o') + Object.keys(defs).join('');
       m.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, this.u, moonU);
-        const head = 'uniform float uAppear, uTransl, uGlow, uTime; uniform vec3 uSilk, uShotA, uShotB, uWool; uniform sampler2D tSceneDepth; uniform vec2 uRes;\n' + NOISE;
+        const head = 'uniform float uAppear, uTransl, uGlow, uTime; uniform vec3 uSilk, uShotA, uShotB, uWool; uniform sampler2D tSceneDepth, tScanD, tScanARM; uniform vec2 uRes; uniform float uRmax2, uScanRep;\n' + NOISE;
         if (lit) {
           sh.vertexShader = 'varying vec3 vBakeE, vWPb;\n' + rep(sh.vertexShader, '#include <project_vertex>', WPB(''));
+          sh.vertexShader = rep(sh.vertexShader, '#include <begin_vertex>', `#include <begin_vertex>
+            #ifdef PLY
+            transformed += objectNormal * ${(L.thick || 0) / 2} * PLY;
+            #endif`);
           sh.fragmentShader = 'varying vec3 vBakeE, vWPb;\n' + MOONGLSL + MOONPCF + rep(sh.fragmentShader, '#include <lights_fragment_begin>', LFB_LIVE);
           sh.fragmentShader = head + BUMP + sh.fragmentShader;
           sh.fragmentShader = rep(sh.fragmentShader, '#include <alphamap_fragment>', 'diffuseColor.a *= ghostAlpha(vAlphaMapUv, vNormal, normalize(vViewPosition));');
@@ -1840,8 +1874,22 @@ class GhostView {
             #ifdef SHOT
             { float g = pow(1. - abs(dot(normal, normalize(vViewPosition))), 1.4); diffuseColor.rgb *= mix(uShotA, uShotB, g); }
             #endif
+            #ifdef HOOD
+            // inside the hood little light reaches: its lining reads as a dark void round the opening
+            if (!gl_FrontFacing) { float dc = length(vAlphaMapUv - 0.5) * uRmax2; diffuseColor.rgb *= mix(0.08, 1., smoothstep(0.3, 0.48, dc)); }
+            #endif
+            #ifdef SCAN
+            { vec2 su = vAlphaMapUv * uScanRep; vec3 sc = texture2D(tScanD, su).rgb, arm = texture2D(tScanARM, su).rgb;
+              // the photographed wool's own yarns and flecks, relative to its average grey, and its shadow between the yarns
+              diffuseColor.rgb *= clamp(sc / 0.3, 0., 2.2) * mix(1., arm.r, 0.85); }
+            #endif
+            #ifdef HEATHER
+            diffuseColor.rgb *= 0.75 + 0.3 * aaN(vAlphaMapUv * 1100.) + 0.15 * aaN(vAlphaMapUv * 4200.);   // fibres of slightly different blacks
+            #endif
             #ifdef FUZZ
-            { float g = pow(1. - abs(dot(normal, normalize(vViewPosition))), 3.); totalEmissiveRadiance += uWool * g * 0.05; }
+            { float g = pow(1. - abs(dot(normal, normalize(vViewPosition))), 3.); totalEmissiveRadiance += uWool * g * 0.05;
+              float sdm = (texture2D(alphaMap, vAlphaMapUv).g - 0.5) * 0.04;   // metres in from the torn edge
+              diffuseColor.rgb *= mix(0.5, 1., smoothstep(0.0, 0.014, sdm)); }   // a thick edge rolls over and shades itself
             #endif
             { ${DISS}
               float edge = smoothstep(0.08, 0.0, uAppear * 1.25 - 0.12 - dn) * step(uAppear, 0.995);
@@ -1867,6 +1915,8 @@ class GhostView {
         sh.fragmentShader = rep(sh.fragmentShader, '#include <alphatest_fragment>', `{ ${DISS} if (dn > uAppear * 1.25 - 0.12) discard; }
           #if defined(OIT) || !defined(STANDARD)
           if (gl_FragCoord.z > texture2D(tSceneDepth, gl_FragCoord.xy / uRes).x + 1e-6) discard;   // depth test against the room by hand
+          #elif defined(OPAQUE_DITHER)
+          if (diffuseColor.a < ign(gl_FragCoord.xy)) discard;   // soft torn edges, resolved over frames
           #endif
           #include <alphatest_fragment>`);
         // weighted blended OIT (McGuire & Bavoil 2013, eq. 9): premultiplied colour and coverage, weighted by depth
@@ -1878,17 +1928,32 @@ class GhostView {
       };
       return m;
     };
-    const mat = this.mat = make('lit');
+    // motion vectors for the temporal filter: screen-space motion of each fragment since the last frame
+    this.matVel = new THREE.ShaderMaterial({
+      uniforms: { alphaMap: { value: at }, uPrevVP: VEL.prev, uCurVP: VEL.cur, tSceneDepth: this.u.tSceneDepth, uRes: this.u.uRes },
+      side: THREE.DoubleSide,
+      vertexShader: `attribute vec3 prevPos; uniform mat4 uPrevVP, uCurVP; varying vec4 vC, vP; varying vec2 vUv;
+        void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vC = uCurVP * w; vP = uPrevVP * (modelMatrix * vec4(prevPos, 1.)); gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: `uniform sampler2D alphaMap, tSceneDepth; uniform vec2 uRes; varying vec4 vC, vP; varying vec2 vUv;
+        void main(){ vec2 am = texture2D(alphaMap, vUv).rg; if (am.r * step(0.5, am.g) < ${sheer ? '0.15' : '0.5'}) discard;
+          if (gl_FragCoord.z > texture2D(tSceneDepth, gl_FragCoord.xy / uRes).x + 1e-4) discard;
+          gl_FragColor = vec4((vC.xy / vC.w - vP.xy / vP.w) * 0.5, 0., 1.); }`,
+    });
+    const mat = this.mat = make(L.thick ? 'front' : 'lit');
     if (sheer) { this.matOIT = make('oit'); this.matReveal = make('reveal'); }
     const mesh = this.mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false; mesh.layers.set(sheer ? 5 : 0); mesh.layers.enable(3); mesh.renderOrder = 2;   // (sheer ones: layer 5, drawn by the transparency pass)
     mesh.visible = false; world.add(mesh);
+    if (L.thick) {   // heavy wool has a body: a second ply, a few millimetres behind the first
+      this.back = new THREE.Mesh(geo, make('back')); this.back.frustumCulled = false; this.back.layers.set(0); this.back.visible = false; world.add(this.back);
+    }
     this.active = false; this.pose = null; this.t0 = 0;
     this.frameH = new THREE.Matrix4(); this.frameT = new THREE.Matrix4();
   }
   apply(st) {   // a state from the worker
-    this.active = st.active; this.mesh.visible = st.active;
-    if (!st.active) { this.pose = null; return; }
+    this.active = st.active; this.mesh.visible = st.active; if (this.back) this.back.visible = st.active;
+    if (!st.active) { this.pose = null; this.wasActive = false; return; }
+    const pp = this.geo.attributes.prevPos; pp.array.set(this.wasActive ? this.posAttr.array : st.x); pp.needsUpdate = true; this.wasActive = true;
     this.posAttr.array.set(st.x); this.posAttr.needsUpdate = true;
     this.geo.attributes.normal.array.set(st.nrm); this.geo.attributes.normal.needsUpdate = true;
     this.u.uAppear.value = st.appear; this.pose = st.pose; this.t0 = st.t0;
@@ -1947,17 +2012,19 @@ const copyU = { tSrc: { value: null } };
 const copyMat = fsMat(copyU, 'uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tSrc, vUv); }');
 function pass(mat, target) { fsMesh.material = mat; renderer.setRenderTarget(target); renderer.render(fsScene, fsCam); }
 const HF = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
-let W = 1, H = 1, hdrRT, compRT, dofRT, volRT, volRT2, bloomRTs = [], accRT, revRT, oitRT, taaRT = [], taaValid = false;
+let MSAA = +(Q.get('msaa') || 0);   // (the temporal filter does the anti-aliasing)
+let velRT = null, W = 1, H = 1, hdrRT, compRT, dofRT, volRT, volRT2, bloomRTs = [], accRT, revRT, oitRT, taaRT = [], taaValid = false;
 function makeRTs() {
   W = Math.max(1, Math.floor(innerWidth * dpr)); H = Math.max(1, Math.floor(innerHeight * dpr));
   for (const r of [hdrRT, compRT, dofRT, volRT, volRT2, ...bloomRTs, accRT, revRT, oitRT, ...taaRT]) r && r.dispose();
-  hdrRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: LITE ? 0 : 4, depthBuffer: true, depthTexture: new THREE.DepthTexture(W, H, THREE.FloatType) });
+  hdrRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: MSAA, depthBuffer: true, depthTexture: new THREE.DepthTexture(W, H, THREE.FloatType) });
   compRT = new THREE.WebGLRenderTarget(W, H, HF); dofRT = new THREE.WebGLRenderTarget(W, H, HF);
   accRT = new THREE.WebGLRenderTarget(W, H, HF); revRT = new THREE.WebGLRenderTarget(W, H, HF); oitRT = new THREE.WebGLRenderTarget(W, H, HF);
   taaRT = [new THREE.WebGLRenderTarget(W, H, HF), new THREE.WebGLRenderTarget(W, H, HF)]; taaValid = false;
+  velRT && velRT.dispose(); velRT = new THREE.WebGLRenderTarget(W, H, { ...HF, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   const vw = Math.ceil(W / 4), vh = Math.ceil(H / 4);
   volRT = new THREE.WebGLRenderTarget(vw, vh, HF); volRT2 = new THREE.WebGLRenderTarget(vw, vh, HF);
-  reflRT.setSize(Math.ceil(W / 2), Math.ceil(H / 2));
+  reflRT.setSize(Math.ceil(W * QUAL.refl), Math.ceil(H * QUAL.refl));
   bloomRTs = []; let bw = W, bh = H;
   for (let i = 0; i < 6; i++) { bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1); bloomRTs.push(new THREE.WebGLRenderTarget(bw, bh, HF)); }
 }
@@ -2038,8 +2105,8 @@ const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 // temporal anti-aliasing: the camera is jittered by a sub-pixel Halton offset every frame; each pixel is reprojected
 // into the last frame (from its depth, the camera's motion), the history clipped to the neighbourhood's colour box
 // (variance clipping, in YCoCg, on tonemapped values) and blended in. Ghosts have no motion vectors; the clip handles them.
-const taaU = { ...camU, tCur: { value: null }, tHist: { value: null }, uPrevVP: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uValid: { value: 0 } };
-const taaMat = fsMat(taaU, DEPTHGLSL + `uniform sampler2D tCur, tHist; uniform mat4 uPrevVP; uniform vec2 uPx; uniform float uValid; varying vec2 vUv;
+const taaU = { ...camU, tVel: { value: null }, tCur: { value: null }, tHist: { value: null }, uPrevVP: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uValid: { value: 0 } };
+const taaMat = fsMat(taaU, DEPTHGLSL + `uniform sampler2D tCur, tHist, tVel; uniform mat4 uPrevVP; uniform vec2 uPx; uniform float uValid; varying vec2 vUv;
   vec3 tm(vec3 c) { return c / (1. + max(c.r, max(c.g, c.b))); }
   vec3 itm(vec3 c) { return c / max(1e-4, 1. - max(c.r, max(c.g, c.b))); }
   vec3 toY(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
@@ -2061,12 +2128,13 @@ const taaMat = fsMat(taaU, DEPTHGLSL + `uniform sampler2D tCur, tHist; uniform m
     }
     vec3 mu = m1 / 9., sg = sqrt(max(m2 / 9. - mu * mu, 0.));
     vec4 pc = uPrevVP * vec4(worldAt(vUv, dmin), 1.); vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
+    vec4 vel = texture2D(tVel, vUv); if (vel.a > 0.5) puv = vUv - vel.xy;   // the cloth knows where it was
     float ok = uValid * step(0., puv.x) * step(puv.x, 1.) * step(0., puv.y) * step(puv.y, 1.);
     vec3 cy = toY(tm(c)), hy = toY(tm(hist(puv)));
     // clip the history toward the current colour, into the neighbourhood's box
     vec3 lo = mu - 1.1 * sg, hi = mu + 1.1 * sg, ctr = 0.5 * (lo + hi), ext = 0.5 * (hi - lo) + 1e-5, v = hy - ctr, ua = abs(v / ext);
     float mx = max(ua.x, max(ua.y, ua.z)); if (mx > 1.) hy = ctr + v / mx;
-    vec3 outY = mix(cy, hy, 0.9 * ok);
+    vec3 outY = mix(cy, hy, 0.88 * ok);
     gl_FragColor = vec4(itm(clamp(fromY(outY), 0., 0.999)), 1.);
   }`);
 const compMat = fsMat(compU, `uniform sampler2D tScene, tVol; varying vec2 vUv;
@@ -2122,7 +2190,8 @@ const finMat = fsMat(finU, `uniform sampler2D tColor, tBloom; uniform float uExp
     vec2 q = vUv - 0.5;
     vec3 c = texture2D(tColor, vUv).rgb;
     vec2 px = 1. / uRes; vec3 nb = texture2D(tColor, vUv + vec2(px.x, 0.)).rgb + texture2D(tColor, vUv - vec2(px.x, 0.)).rgb + texture2D(tColor, vUv + vec2(0., px.y)).rgb + texture2D(tColor, vUv - vec2(0., px.y)).rgb;
-    c = max(c + (c - nb * 0.25) * 0.35, 0.);   // undo a little of the temporal filter's softness
+    { vec3 d = c - nb * 0.25; float ct = max(max(abs(d.r), abs(d.g)), abs(d.b)) / (0.05 + max(c.r, max(c.g, c.b)));   // contrast-adaptive sharpen: undo the temporal filter's softness, gently where edges are already hard
+      c = max(c + d * 0.6 * (1. - smoothstep(0.15, 0.8, ct)), 0.); }
     c += texture2D(tBloom, vUv).rgb * uBloom;
     c *= uExp;
     c *= 1. - 0.55 * smoothstep(0.25, 0.95, length(q * vec2(uRes.x / uRes.y, 1.) * 0.85));
@@ -2146,7 +2215,7 @@ const SHOTS = [
   [FWD.T, SPAWN_EVERY + 0.01, (u, g, P) => ({ pos: V3(-1.5 + u * 0.05, 1.75, 6.9 - u * 0.1), tgt: V3(0, 1.55, Z_POSE), fov: 30, focusG: true, k: 16 })],
 ];
 function director(t) {
-  const k = Math.floor(t / SPAWN_EVERY), g = ghosts[((k % LOOKS.length) + LOOKS.length) % LOOKS.length];
+  const k = Math.floor(t / SPAWN_EVERY), g = ghosts[((k % SHOW) + SHOW) % SHOW];
   const tau = t - k * SPAWN_EVERY;
   const P = g.pose || SIM.choreo(g.L, tau);
   for (const [a, b, fn] of SHOTS) if (tau >= a && tau < b) {
@@ -2176,12 +2245,13 @@ function placeCamera(t) {
   look.copy(s.tgt); look.x += hx * s.pos.distanceTo(s.tgt) * 0.3; look.y += hy * s.pos.distanceTo(s.tgt) * 0.3;
   camera.lookAt(look);
   frameFov(s.fov);
-  dofU.uFocus.value = s.focus; dofU.uK.value = (s.k || 6) * (H / 1080) * (s.fov < 20 ? 1.5 : 1);
+  dofU.uFocus.value = s.focus; dofU.uK.value = (s.k || 6) * 0.65 * (H / 1080) * (s.fov < 20 ? 1.4 : 1);
   // a camera cut (or a jump in time) starts the temporal filter afresh
   if (lastCamPos.distanceToSquared(camera.position) > 0.04 || Math.abs(lastFov - camera.fov) > 0.5 || Math.abs(t - lastCamT) > 0.25) taaValid = false;
   lastCamPos.copy(camera.position); lastFov = camera.fov; lastCamT = t;
   // sub-pixel jitter (Halton 2,3)
   projUn.copy(camera.projectionMatrix);
+  TAAF.value = taaFrame % 64;
   const k = (taaFrame++ % 16) + 1, hal = (b, n) => { let f = 1, r = 0; while (n > 0) { f /= b; r += f * (n % b); n = Math.floor(n / b); } return r; };
   camera.projectionMatrix.elements[8] += (hal(2, k) - 0.5) * 2 / W; camera.projectionMatrix.elements[9] += (hal(3, k) - 0.5) * 2 / H;
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
@@ -2294,7 +2364,7 @@ function renderFrame(t) {
   // the sheer ghosts: weighted blended order-independent transparency, depth-tested by hand against the room
   let colour = compRT, rev = WHITE;
   const sheerOn = ghosts.filter((g) => g.sheer && g.mesh.visible);
-  if (sheerOn.length) {
+  if (sheerOn.length && !SKIP.oit) {
     const lm = camera.layers.mask; camera.layers.set(5); scene.background = null;
     for (const g of sheerOn) { g.u.tSceneDepth.value = hdrRT.depthTexture; g.u.uRes.value.set(W, H); g.mesh.material = g.matOIT; }
     renderer.setRenderTarget(accRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
@@ -2305,22 +2375,29 @@ function renderFrame(t) {
     oitU.tBg.value = compRT.texture; oitU.tAcc.value = accRT.texture; oitU.tRev.value = revRT.texture; pass(oitMat, oitRT);
     colour = oitRT; rev = revRT.texture;
   }
+  // the cloth's motion vectors
+  VEL.cur.value.multiplyMatrices(projUn, camera.matrixWorldInverse); VEL.prev.value.copy(prevVP);
+  renderer.setRenderTarget(velRT); renderer.setClearColor(0x000000, 0); renderer.clear();
+  { const lm = camera.layers.mask; camera.layers.enable(5); scene.background = null; renderer.autoClear = false;
+    for (const g of ghosts) if (g.mesh.visible) { g.u.tSceneDepth.value = hdrRT.depthTexture; g.u.uRes.value.set(W, H); const m = g.mesh.material; g.mesh.material = g.matVel; renderer.render(g.mesh, camera); g.mesh.material = m; }
+    renderer.autoClear = true; camera.layers.mask = lm; scene.background = BG; renderer.setClearColor(0x000000, 1); }
+  taaU.tVel.value = velRT.texture;
   mark('ghosts');
   // temporal anti-aliasing
   const tw = taaRT[taaFrame & 1], th = taaRT[(taaFrame + 1) & 1];
   taaU.tCur.value = colour.texture; taaU.tHist.value = th.texture; taaU.uPx.value.set(1 / W, 1 / H); taaU.uValid.value = taaValid ? 1 : 0;
-  taaU.uPrevVP.value.copy(prevVP); pass(taaMat, tw); taaValid = !Q.has('notaa');
+  taaU.uPrevVP.value.copy(prevVP); if (!SKIP.taa) { pass(taaMat, tw); colour = tw; } taaValid = !Q.has('notaa');
   prevVP.multiplyMatrices(projUn, camera.matrixWorldInverse);
-  colour = tw;
   mark('taa');
   // depth of field
-  dofU.tRev.value = rev; dofU.tColor.value = colour.texture; dofU.uPx.value.set(1 / W, 1 / H); dofU.uMax.value = 14 * H / 1080; if (!SKIP.dof) pass(dofMat, dofRT);
+  let post = colour;
+  dofU.tRev.value = rev; dofU.tColor.value = colour.texture; dofU.uPx.value.set(1 / W, 1 / H); dofU.uMax.value = 14 * H / 1080; if (!SKIP.dof && QUAL.dof) { pass(dofMat, dofRT); post = dofRT; }
   mark('dof');
   // bloom
-  let src = dofRT;
+  let src = post;
   bloomRTs.forEach((rt, i) => { downU.tSrc.value = src.texture; downU.uPx.value.set(1 / src.width, 1 / src.height); downU.uFirst.value = i === 0 ? 1 : 0; pass(downMat, rt); src = rt; });
   for (let i = bloomRTs.length - 1; i > 0; i--) { upU.tSrc.value = bloomRTs[i].texture; upU.uPx.value.set(1 / bloomRTs[i].width, 1 / bloomRTs[i].height); renderer.autoClear = false; pass(upMat, bloomRTs[i - 1]); renderer.autoClear = true; }
-  finU.tColor.value = dofRT.texture; finU.tBloom.value = bloomRTs[0].texture; finU.uRes.value.set(W, H);
+  finU.tColor.value = post.texture; finU.tBloom.value = bloomRTs[0].texture; finU.uRes.value.set(W, H);
   pass(finMat, null);
   mark('bloom+final');
 }
@@ -2399,9 +2476,9 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight, false); makeRTs(); });
 function hud(t) {
-  const k = Math.floor(t / SPAWN_EVERY), tau = t - k * SPAWN_EVERY, L = LOOKS[((k % LOOKS.length) + LOOKS.length) % LOOKS.length];
+  const k = Math.floor(t / SPAWN_EVERY), tau = t - k * SPAWN_EVERY, L = LOOKS[((k % SHOW) + SHOW) % SHOW];
   const show = tau > 7 && tau < 17;
-  if (k !== lastLook) { lastLook = k; lookEl.innerHTML = `${L.name}<small>Look ${(k % LOOKS.length) + 1} · ${L.sub}</small>`; }
+  if (k !== lastLook) { lastLook = k; lookEl.innerHTML = `${L.name}<small>Look ${(k % SHOW) + 1} · ${L.sub}</small>`; }
   lookEl.style.opacity = show ? 1 : 0;
 }
 
@@ -2411,7 +2488,7 @@ if (showT > 0) await jump(showT); else await stepAndWait(0);
 renderer.compile(scene, camera);
 renderFrame(showT);
 const clock = new THREE.Clock();
-let frameAvg = 16, dprT = 0, upOK = true;
+let frameAvg = 16, dprT = 0, upOK = 3;
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (playing) { showT = Math.min(showT + dt, stateT + 0.08); requestStep(showT); }   // a slow frame slows the show for a moment rather than tearing the cloth
@@ -2420,9 +2497,13 @@ function frame() {
   frameAvg = frameAvg * 0.9 + dt * 1000 * 0.1; dprT += dt;
   if (dprT > 1.5) {
     dprT = 0;
-    const nd = frameAvg > 21 ? Math.max(0.6, dpr - 0.15) : frameAvg < 17.5 && dpr < MAX_DPR && upOK ? Math.min(MAX_DPR, dpr + 0.1) : dpr;
-    if (nd < dpr) upOK = false;   // once it has had to step down, stay there (no oscillating)
-    if (Math.abs(nd - dpr) > 0.01) { dpr = nd; renderer.setPixelRatio(dpr); renderer.setSize(innerWidth, innerHeight, false); makeRTs(); }
+    const nl = frameAvg > 19.5 ? Math.min(LADDER.length - 1, level + 1) : frameAvg < 13.5 && upOK > 0 ? Math.max(0, level - 1) : level;
+    if (nl !== level) {
+      if (nl < level) upOK--;   // (at most three steps back up, so it can't oscillate)
+      level = nl; QUAL = LADDER[level]; volU.uSteps.value = QUAL.haze;
+      if (Math.abs(QUAL.dpr - dpr) > 0.01) { dpr = QUAL.dpr; renderer.setPixelRatio(dpr); renderer.setSize(innerWidth, innerHeight, false); }
+      makeRTs();
+    }
   }
   renderFrame(stateT);
 }
@@ -2435,6 +2516,7 @@ window.__dbg = {
   moonRT, moonStaticRT, moonCam,
   readRT: (rt, x, y) => { const b = new Uint16Array(4); renderer.readRenderTargetPixels(rt, x, y, 1, 1, b); return Array.from(b, THREE.DataUtils.fromHalfFloat); },
   prof: () => { PROF = []; sync(); PROF.t = performance.now(); renderFrame(showT); const r = PROF; PROF = null; return r.map(([a, b]) => a + ' ' + b.toFixed(1)).join(', '); },
+  setMSAA: (n) => { MSAA = n; makeRTs(); }, setDPR: (d) => { dpr = d; renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); makeRTs(); },
   SKIP, frameMs: () => { sync(); const t0 = performance.now(); for (let i = 0; i < 5; i++) renderFrame(showT); sync(); return (performance.now() - t0) / 5; },
   stats: () => ({ frameAvg, dpr, simMs, showT, stateT }),
   texPNG: (i, which = 'alp') => { const t = BUILT[i].tex, N = t.N, c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'), im = x.createImageData(512, 512);
