@@ -1156,7 +1156,7 @@ const LOOKS = [
   { name: 'The Bride', sub: 'ivory silk tulle · 1887', fabric: 'tulle', col: [0.8, 0.78, 0.72], sheer: 0.34, lace: true, areal: 0.055, s: 0.064, Rf: 1.7, Rb: 3.3, Rs: 1.9,
     slits: 10, slitLen: 0.25, holes: 0.35, bend: 6e-4, drag: 1.0, transl: 0.6, glow: 0.012, sheen: [1, 1, 1], arms: 'clasp', seed: 3, grime: [0.55, 0.5, 0.42] },
   { name: 'The Widow', sub: 'heavy black wool', fabric: 'wool', col: [0.04, 0.038, 0.041], sheer: 1, areal: 0.11, s: 0.054, Rf: 1.7, Rb: 2.45, Rs: 1.82,
-    hood: true, hoodW: 0.095, slits: 14, slitLen: 0.5, holes: 0.35, bend: 1.2e-4, drag: 1.0, transl: 0.06, glow: 0.0, sheen: [0.2, 0.195, 0.215], arms: 'swing', seed: 11, grime: [0.16, 0.155, 0.15] },
+    hood: true, hoodW: 0.095, rim: 1.5, slits: 14, slitLen: 0.5, holes: 0.35, bend: 1.2e-4, drag: 1.0, transl: 0.06, glow: 0.0, sheen: [0.2, 0.195, 0.215], arms: 'swing', seed: 11, grime: [0.16, 0.155, 0.15] },
   { name: 'The Shroud', sub: 'burial linen', fabric: 'linen', col: [0.74, 0.7, 0.61], sheer: 1, areal: 0.16, s: 0.05, Rf: 1.68, Rb: 2.05, Rs: 1.74,
     slits: 16, slitLen: 0.4, holes: 0.42, bend: 4e-5, drag: 1.0, transl: 0.45, glow: 0.015, sheen: [0.6, 0.58, 0.52], arms: 'reach', seed: 23, grime: [0.3, 0.26, 0.2] },
   { name: 'The Moth', sub: 'grey silk chiffon, moth-eaten', fabric: 'chiffon', col: [0.6, 0.62, 0.62], sheer: 0.62, areal: 0.06, s: 0.052, Rf: 1.74, Rb: 2.6, Rs: 1.9,
@@ -1217,7 +1217,7 @@ const LADDER = [
   { dpr: Math.min(MAX_DPR, 1), dof: 1, refl: 0.5, haze: 40 }, { dpr: Math.min(MAX_DPR, 1), dof: 0, refl: 0.5, haze: 32 },
   { dpr: Math.min(MAX_DPR, 1), dof: 0, refl: 0.33, haze: 24 }, { dpr: Math.min(MAX_DPR, 0.85), dof: 0, refl: 0.33, haze: 24 },
 ];
-let level = LITE ? 4 : MAX_DPR > 1.2 ? 1 : 2, QUAL = LADDER[level];
+let level = LITE ? 4 : MAX_DPR > 1.2 ? 1 : 2, QUAL = CAPTURE ? { ...LADDER[0], dpr: +(Q.get('cdpr') || 1.5) } : LADDER[level];   // (capture: full quality, supersampled)
 let dpr = QUAL.dpr;
 renderer.setPixelRatio(dpr);
 renderer.setSize(innerWidth, innerHeight, false);
@@ -2597,7 +2597,7 @@ class GhostView {
     this.u = { uAppear: { value: 0 }, uTransl: { value: L.transl }, uGlow: { value: L.glow }, uTime: U.uTime,
       tLaceC: { value: laceC }, tLace: { value: laceTex }, uLaceTiles: { value: B.tex.laceTiles || 1 }, uLaceCut: { value: B.tex.laceCut || 0 },
       uSilk: { value: new THREE.Vector3(...(FAB.silk || [0, 0, 1])) }, uShotA: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[0] : [1, 1, 1])) }, uShotB: { value: new THREE.Vector3(...(FAB.shot ? FAB.shot[1] : [1, 1, 1])) },
-      uWool: { value: new THREE.Vector3(...(FAB.wool || [0, 0, 0])) }, tSceneDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTaaFrame: TAAF, uRmax2: { value: 2 * B.Rmax }, tScanD: { value: T_WOOL[0] }, tScanARM: { value: T_WOOL[2] }, uScanRep: { value: 2 * B.Rmax / FAB.tile }, tPrevDepth: PEEL.prev, uPeel: PEEL.on, uThreads: { value: 2 * B.Rmax * FAB.cells / FAB.tile } };
+      uWool: { value: new THREE.Vector3(...(FAB.wool || [0, 0, 0])) }, tSceneDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTaaFrame: TAAF, uRmax2: { value: 2 * B.Rmax }, tScanD: { value: T_WOOL[0] }, tScanARM: { value: T_WOOL[2] }, uScanRep: { value: 2 * B.Rmax / FAB.tile }, uRim: { value: L.rim ?? 0.25 }, tPrevDepth: PEEL.prev, uPeel: PEEL.on, uThreads: { value: 2 * B.Rmax * FAB.cells / FAB.tile } };
     const defs = {}; if (FAB.scan) defs.SCAN = ''; if (L.hood) defs.HOOD = ''; if (B.tex.lc) defs.LACE = ''; if (FAB.heather) defs.HEATHER = ''; if (FAB.silk) defs.SILK = ''; if (FAB.shot) defs.SHOT = ''; if (FAB.wool) defs.FUZZ = ''; if (L.sheer < 0.95) defs.SHEERG = '';
     const DISS = 'float dn = vn2(vAlphaMapUv * 46.) * 0.55 + vn2(vAlphaMapUv * 140.) * 0.3 + vn2(vAlphaMapUv * 9.) * 0.15;';
     // the same bump trick three uses for bump maps (Mikkelsen), on the lace's relief
@@ -2622,7 +2622,7 @@ class GhostView {
       m.customProgramCacheKey = () => 'ghost-' + variant + (sheer ? 's' : 'o') + Object.keys(defs).join('');
       m.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, this.u, moonU, this.gsh.u);
-        const head = 'uniform float uAppear, uTransl, uGlow, uTime, uPeel; uniform sampler2D tPrevDepth; uniform vec3 uSilk, uShotA, uShotB, uWool; uniform sampler2D tSceneDepth, tScanD, tScanARM; uniform vec2 uRes; uniform float uRmax2, uScanRep;\n' + NOISE;
+        const head = 'uniform float uAppear, uTransl, uGlow, uTime, uPeel, uRim; uniform sampler2D tPrevDepth; uniform vec3 uSilk, uShotA, uShotB, uWool; uniform sampler2D tSceneDepth, tScanD, tScanARM; uniform vec2 uRes; uniform float uRmax2, uScanRep;\n' + NOISE;
         if (lit) {
           sh.vertexShader = 'varying vec3 vBakeE, vWPb;\n' + rep(sh.vertexShader, '#include <project_vertex>', WPB(''));
           sh.vertexShader = rep(sh.vertexShader, '#include <begin_vertex>', `#include <begin_vertex>
@@ -2671,6 +2671,13 @@ class GhostView {
               float sdm = (texture2D(alphaMap, vAlphaMapUv).g - 0.5) * 0.04;   // metres in from the torn edge
               diffuseColor.rgb *= mix(0.5, 1., smoothstep(0.0, 0.014, sdm)); }   // a thick edge rolls over and shades itself
             #endif
+            { // backlight: cold light from the passage behind the runway (and the haze it fills) catches the edges of the
+              // cloth turned away from us, so a dark figure keeps its outline against the dark. Wool's fibres scatter it
+              // whatever their dye, so it isn't darkened by the colour.
+              vec3 Lr = normalize((viewMatrix * vec4(0., 0.35, -1., 0.)).xyz), Vv = normalize(vViewPosition);
+              float nv = abs(dot(normal, Vv)), back = saturate(dot(-Vv, Lr) * 0.6 + 0.4);
+              float rim = pow(1. - nv, 3.5) * back * saturate(dot(normal * (gl_FrontFacing ? 1. : -1.), Lr) * 0.5 + 0.6);
+              totalEmissiveRadiance += vec3(0.5, 0.62, 0.8) * 0.12 * uRim * rim * mix(1., 0.5, step(0.5, float(!gl_FrontFacing))); }
             { ${DISS}
               float edge = smoothstep(0.08, 0.0, uAppear * 1.25 - 0.12 - dn) * step(uAppear, 0.995);
               float pulse = 0.7 + 0.3 * vn2(vAlphaMapUv * 6. + uTime * 0.25);
@@ -2849,24 +2856,26 @@ const volU = {
   uSpP: { value: spots.map(() => new THREE.Vector3()) }, uSpD: { value: spots.map(() => new THREE.Vector3()) }, uSpC: { value: spots.map(() => new THREE.Vector3()) }, uSpCos: { value: spots.map(() => new THREE.Vector2()) },
   uPtP: { value: Array.from({ length: NPT }, () => new THREE.Vector3()) }, uPtC: { value: Array.from({ length: NPT }, () => new THREE.Vector3()) },
   uSteps: { value: LITE ? 24 : 40 },
+  // cold light far down the passage behind the doorway (moonlight from some window out of sight), seen only in its mist
+  uPassP: { value: V3(0, 2.4, RZB - 6.5) }, uPassC: { value: V3(0.5, 0.64, 0.9).multiplyScalar(+(Q.get('pass') || 18)) },
 };
 const volMat = fsMat(volU, NOISE + DEPTHGLSL + MOONGLSL + `
   uniform float uTime, uFrame, uDens; uniform int uSteps;
   uniform vec3 uMoonCol, uMoonDir;
   uniform vec3 uSpP[${NSP}], uSpD[${NSP}], uSpC[${NSP}]; uniform vec2 uSpCos[${NSP}];
-  uniform vec3 uPtP[${NPT}], uPtC[${NPT}];
+  uniform vec3 uPtP[${NPT}], uPtC[${NPT}], uPassP, uPassC;
   varying vec2 vUv;
   float hg(float c, float g) { float g2 = g * g; return (1. - g2) / (12.566 * pow(1. + g2 - 2. * g * c, 1.5)); }
   float density(vec3 p) {
     float n = vn3(p * 0.45 + vec3(uTime * 0.04, -uTime * 0.01, uTime * 0.02)) * 0.65 + vn3(p * 1.3 + vec3(-uTime * 0.05, 0., uTime * 0.03)) * 0.35;
-    float h = 0.3 + 1.4 * exp(-p.y * 1.4) + 1.0 * smoothstep(-14.5, -17.5, p.z) * exp(-p.y * 0.6);
+    float h = 0.3 + 1.4 * exp(-p.y * 1.4) + 1.0 * smoothstep(-14.5, -17.5, p.z) * exp(-p.y * 0.6) + 1.2 * smoothstep(${(RZB + 0.5).toFixed(2)}, ${(RZB - 2.5).toFixed(2)}, p.z) * exp(-p.y * 0.35);   // (mist pooled in the passage)
     return uDens * h * (0.3 + 1.2 * n * n);
   }
   void main() {
     float d = texture2D(tDepth, vUv).x;
     vec3 wp = worldAt(vUv, d), ro = uCamPos, rd = wp - ro; float tMax = min(length(rd), 45.); rd = normalize(rd);
     // the haze is inside the ballroom only: stop where the ray leaves the room (through a window, say)
-    { vec3 bmin = vec3(${(RX0 - 0.4).toFixed(2)}, -0.1, ${(RZB - 1.2).toFixed(2)}), bmax = vec3(${RX1.toFixed(2)}, ${HC.toFixed(2)}, ${RZF.toFixed(2)});
+    { vec3 bmin = vec3(${(RX0 - 0.4).toFixed(2)}, -0.1, ${(RZB - 8).toFixed(2)}), bmax = vec3(${RX1.toFixed(2)}, ${HC.toFixed(2)}, ${RZF.toFixed(2)});
       vec3 t1 = (bmin - ro) / rd, t2 = (bmax - ro) / rd, tf = max(t1, t2); tMax = min(tMax, min(min(tf.x, tf.y), tf.z)); }
     float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * vec2(5.588, 3.17), vec2(0.06711056, 0.00583715))));
     float dt = tMax / float(uSteps), T = 1.; vec3 L = vec3(0.);
@@ -2881,6 +2890,7 @@ const volMat = fsMat(volU, NOISE + DEPTHGLSL + MOONGLSL + `
         float cone = smoothstep(uSpCos[k].x, uSpCos[k].y, dot(l, uSpD[k]));
         S += uSpC[k] * cone / (dl * dl) * hg(dot(rd, l), 0.45);
       }
+      { vec3 l = p - uPassP; float dl2 = dot(l, l); S += uPassC / (dl2 + 1.5) * hg(dot(rd, l * inversesqrt(dl2)), 0.35); }
       float ext = s * 1.0;
       L += T * S * s * dt;
       T *= exp(-ext * dt);
@@ -3033,10 +3043,17 @@ const SHOTS = [
   [17.5, FWD.T, (u, g, P) => ({ pos: V3(-2.1 - u * 0.05, 1.45, P.z + 3.4), tgt: V3(P.x, 1.6, P.z), fov: 30, focusG: true, k: 14 })],
   [FWD.T, SPAWN_EVERY + 0.01, (u, g, P) => ({ pos: V3(-1.5 + u * 0.05, 1.75, 6.9 - u * 0.1), tgt: V3(0, 1.55, Z_POSE), fov: 30, focusG: true, k: 16 })],
 ];
+// extra shots for films (?shot=name, or __cap.shot(name) while capturing)
+const FILM_SHOTS = {
+  // tracking alongside: the whole figure and the train streaming after it
+  side: (u, g, P) => ({ pos: V3(3.5, 2.1, P.z + 2.3 - u * 0.04), tgt: V3(P.x * 0.5, 1.3, P.z - 0.75), fov: 46, focusG: true, k: 9 }),   // (a little ahead of her: three-quarter front, the train still clear behind)
+};
+let FILM_SHOT = FILM_SHOTS[Q.get('shot')] || null;
 function director(t) {
   const k = Math.floor(t / SPAWN_EVERY), g = ghosts[((k % SHOW) + SHOW) % SHOW];
   const tau = t - k * SPAWN_EVERY;
   const P = g.pose || SIM.choreo(g.L, tau);
+  if (FILM_SHOT) { const s = FILM_SHOT(tau, g, P); if (s.focusG) s.focus = Math.max(0.5, s.pos.distanceTo(headPos(g, tmpV))); return s; }
   for (const [a, b, fn] of SHOTS) if (tau >= a && tau < b) {
     const s = fn(tau - a, g, P);
     if (s.focusG) s.focus = Math.max(0.5, s.pos.distanceTo(headPos(g, tmpV)));
@@ -3379,7 +3396,13 @@ function frame() {
   renderFrame(stateT);
 }
 if (!CAPTURE && !SHOT) renderer.setAnimationLoop(frame);
-if (CAPTURE) window.__frame = async (i) => { const t = i / 30; while (stateT < t - 1e-6) await stepAndWait(Math.min(t, stateT + 1 / 30)); showT = t; renderFrame(t); return t; };
+// capture: frames rendered one at a time at exact show times (an edit can jump between moments of the show)
+if (CAPTURE) window.__cap = {
+  FLASH_AT, FLASH_P,
+  jump: async (t) => { await jump(t); showT = t; },
+  shot: (name) => { FILM_SHOT = FILM_SHOTS[name] || null; },
+  frame: async (t) => { while (stateT < t - 1e-6) await stepAndWait(Math.min(t, stateT + 1 / 30)); showT = t; renderFrame(t); return t; },
+};
 requestAnimationFrame(() => requestAnimationFrame(() => loadingEl.classList.add('done')));
 window.__ready = true;
 window.__dbg = {
