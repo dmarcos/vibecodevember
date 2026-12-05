@@ -1,0 +1,14 @@
+{
+ "n": 1536,
+ "x0": -16000.0,
+ "x1": 16000.0,
+ "z0": -26000.0,
+ "z1": 6000.0,
+ "scale": 0.05,
+ "offset": -500,
+ "originElevation": 1629.386532346059,
+ "lat": 37.026,
+ "lon": -110.074,
+ "bearing": 196.0,
+ "source": "AWS Terrain Tiles (terrarium), z13; data: USGS 3DEP / SRTM via Mapzen"
+}
