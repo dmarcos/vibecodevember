@@ -24,6 +24,21 @@
   #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #050506; font: italic 400 21px 'Cormorant Garamond', Georgia, serif; color: var(--soft); transition: opacity 1.2s; }
   #loading.done { opacity: 0; pointer-events: none; }
   #sound { position: fixed; top: 60px; right: clamp(16px, 3vw, 36px); padding: 7px 12px; background: rgba(0,0,0,.28); border: 1px solid rgba(241,237,230,.25); border-radius: 999px; color: var(--ink); font: 500 11px Inter, sans-serif; letter-spacing: .08em; cursor: pointer; backdrop-filter: blur(6px); }
+  #prompt { position: fixed; left: 50%; bottom: 13vh; transform: translateX(-50%); display: flex; align-items: center; gap: 18px; padding: 12px 22px 12px 14px; border-radius: 999px; background: rgba(20,6,4,.55); border: 1px solid rgba(255,90,60,.45); backdrop-filter: blur(6px); color: #fff3e8; font: 800 15px/1 Inter, sans-serif; letter-spacing: .18em; text-transform: uppercase; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #prompt.on { opacity: 1; animation: pulse .9s ease-in-out infinite; }
+  #prompt small { display: block; margin-top: 5px; font: 500 10px Inter, sans-serif; letter-spacing: .12em; color: rgba(255,230,215,.7); }
+  #count { --k: 1; position: relative; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font: 800 22px Inter, sans-serif; letter-spacing: 0; color: #fff; background: conic-gradient(#ff3b22 calc(var(--k) * 360deg), rgba(255,255,255,.12) 0); }
+  #count::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: #2a0a06; z-index: -1; }
+  @keyframes pulse { 50% { box-shadow: 0 0 28px rgba(255,60,30,.45); } }
+  #busted { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; }
+  #busted.on { opacity: 1; }
+  #busted div { transform: rotate(-9deg) scale(2.6); opacity: 0; padding: .06em .32em .02em; border: .09em solid #e0221a; border-radius: .08em; color: #e0221a; font: 900 clamp(80px, 15vw, 230px)/1 'Cooper Black', 'Arial Black', Impact, sans-serif; letter-spacing: .04em; text-shadow: 0 0 2px rgba(255,255,255,.2); box-shadow: inset 0 0 0 .025em rgba(224,34,26,.6); background: rgba(255,240,225,.08); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 1.75'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  #busted.on div { animation: stamp .32s cubic-bezier(.2,.9,.3,1.2) forwards; }
+  #busted p { position: absolute; bottom: 14vh; margin: 0; font: 600 12px Inter, sans-serif; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,240,230,.8); text-shadow: 0 0 8px rgba(0,0,0,.9); opacity: 0; }
+  #busted.on p { animation: fadein .6s 1.2s forwards; }
+  @keyframes stamp { to { transform: rotate(-9deg) scale(1); opacity: .93; } }
+  @keyframes fadein { to { opacity: 1; } }
+  body.shot #prompt, body.shot #busted p, body.capture #prompt, body.capture #busted p { display: none !important; }
   #sound:hover { background: rgba(0,0,0,.48); }
   body.clean #hud, body.clean .scrim, body.clean #sound, body.clean .bar { opacity: 0; pointer-events: none; }
   body.shot .bar, body.shot #hud, body.shot .scrim, body.shot #loading, body.shot #sound,
@@ -48,15 +63,17 @@
 <canvas id="c"></canvas>
 <div class="scrim"></div>
 <header class="bar"><span class="brand">Vibecodevember</span><span class="name">Anamorph</span></header>
-<div id="hud"><div id="hint"><b>space</b> pause · <b>R</b> restart · <b>C</b> free camera · <b>M</b> sound · <b>H</b> hide</div><div id="credit">Ford Mustang John Bowe 1969 by heynic / www.vecarz.com · Dodge Monaco Police 1974 by niev (Sketchfab, CC BY 4.0) · radio: “Funky Chunk” Kevin MacLeod (incompetech.com), CC BY 4.0 · engine: “Ford GT40 (1965) engine sound” by Italiansupercarvideo, Wikimedia Commons, CC BY 3.0 (looped) · siren, crash, rumble: Freesound (CC0) · terrain: AWS Terrain Tiles (USGS / SRTM) · scans &amp; skies: Poly Haven (CC0)</div></div>
+<div id="hud"><div id="hint"><b>click / W</b> press the button · <b>space</b> pause · <b>R</b> restart · <b>C</b> free camera · <b>M</b> sound · <b>H</b> hide</div><div id="credit">Ford Mustang John Bowe 1969 by heynic / www.vecarz.com · Dodge Monaco Police 1974 by niev (Sketchfab, CC BY 4.0) · radio: “Funky Chunk” Kevin MacLeod (incompetech.com), CC BY 4.0 · engine: “Ford GT40 (1965) engine sound” by Italiansupercarvideo, Wikimedia Commons, CC BY 3.0 (looped) · siren, crash, rumble: Freesound (CC0) · terrain: AWS Terrain Tiles (USGS / SRTM) · scans &amp; skies: Poly Haven (CC0)</div></div>
 <button id="sound" title="Toggle sound (M)">♪ click for sound</button>
+<div id="prompt"><span id="count">5</span><span>Hit the WALL button<small>click · tap · or press W</small></span></div>
+<div id="busted"><div>BUSTED</div><p>click or press R to try again</p></div>
 <div id="loading">driving out to the desert…</div>
 <script type="module">
 import * as THREE from 'three';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -471,20 +488,20 @@ scatter(GRASS, 2600, { xMin: 30, xMax: 220, s0: 1.4, s1: 2.8, seed: 12, sink: 0.
 
 // ============================================================================ the wall across the road
 const concMat = (rx, ry) => pbrMat(T_CONC, rx, ry, { roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8) });
-const brickMat = (rx, ry) => pbrMat(T_BRICK, rx, ry, { roughness: 1, normalScale: new THREE.Vector2(1.3, 1.3) });
+const brickMat = (rx, ry) => pbrMat(T_BRICK, rx, ry, { roughness: 1, normalScale: new THREE.Vector2(1.0, 1.0) });
 const wall = new THREE.Group(); scene.add(wall);
 const BR = 1.3, WALL_MAT_SIDE = brickMat(WALL_T / BR, WALL_H / BR), WALL_MAT_TOP = brickMat(WALL_W / BR, WALL_T / BR), WALL_MAT_BACK = brickMat(WALL_W / BR, WALL_H / BR);
 let WALL_FRONT_MAT = brickMat(WALL_W / BR, WALL_H / BR); // replaced by the mural material later
 const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(WALL_W, WALL_H, WALL_T), [WALL_MAT_SIDE, WALL_MAT_SIDE, WALL_MAT_TOP, WALL_MAT_TOP, WALL_FRONT_MAT, WALL_MAT_BACK]);
 wallMesh.position.set(0, WALL_H / 2 - 0.25, -WALL_T / 2); wallMesh.castShadow = wallMesh.receiveShadow = true; wall.add(wallMesh);
-const cap = new THREE.Mesh(new THREE.BoxGeometry(WALL_W + 0.4, 0.35, WALL_T + 0.3), concMat(WALL_W / 2.5, 0.2)); cap.position.set(0, WALL_H - 0.25 + 0.17, -WALL_T / 2); cap.castShadow = cap.receiveShadow = true; wall.add(cap);
-for (const s of [-1, 1]) { const pil = new THREE.Mesh(new THREE.BoxGeometry(0.9, WALL_H + 0.3, WALL_T + 0.5), brickMat(0.9 / BR, (WALL_H + 0.3) / BR)); pil.position.set(s * (WALL_W / 2 + 0.2), (WALL_H + 0.3) / 2 - 0.25, -WALL_T / 2); pil.castShadow = pil.receiveShadow = true; wall.add(pil); }
+const cap = new THREE.Mesh(new THREE.BoxGeometry(WALL_W + 0.4, 0.35, WALL_T + 0.3), concMat(WALL_W / 2.5, 0.2)); cap.position.set(0, WALL_H - 0.25 + 0.17, -WALL_T / 2); // (no cap: a plain brick wall)
+for (const s of [-1, 1]) { const pil = new THREE.Mesh(new THREE.BoxGeometry(0.9, WALL_H + 0.3, WALL_T + 0.5), brickMat(0.9 / BR, (WALL_H + 0.3) / BR)); pil.position.set(s * (WALL_W / 2 + 0.2), (WALL_H + 0.3) / 2 - 0.25, -WALL_T / 2); } // (no end pillars either)
 // jersey barriers flanking it, a little rubble at the foot
 {
   const bp = prototypes(M_BARRIER)[0]; var BARRIERS = [];
   for (const [x, z, ry] of []) { const b = new THREE.Mesh(bp.g, bp.mat); b.position.set(x, groundH(x, z) - 0.04, z); b.rotation.y = ry; b.scale.setScalar(1.25); b.castShadow = b.receiveShadow = true; b.userData.y0 = b.position.y; BARRIERS.push(b); scene.add(b); }
 }
-scatter(BOULDERS, 40, { xMin: 0, xMax: 15, zMin: 0.6, zMax: 2.2, s0: 0.05, s1: 0.18, seed: 9, keep: () => true, sink: 0.05, minR: 0 });
+// (no loose rocks at the foot of the wall)
 
 // ============================================================================ the mural: a hand-painted cartoon desert, drawn as vectors through the mural camera
 // Every road line, the tunnel mouth and the rocks are projected from 3D with the same camera the cartoon car is rendered with,
@@ -492,11 +509,18 @@ scatter(BOULDERS, 40, { xMin: 0, xMax: 15, zMin: 0.6, zMax: 2.2, s0: 0.05, s1: 0
 say('painting the mural…');
 const MURAL = { x0: -12.9, x1: 12.9, y0: 0.0, y1: 7.4, W: 4096 };
 MURAL.H = Math.round((MURAL.W * (MURAL.y1 - MURAL.y0)) / (MURAL.x1 - MURAL.x0));
+// The painting (assets/mural/mural.jpg) is a view down a slot canyon into a tunnel. Measured off the picture: horizon 3.83 m up
+// the wall, the tunnel floor 1.94 m up, the arch 5.7 m wide and 6.8 m tall. That pins the viewpoint it was painted from:
+// 3.83 m high, here 20 m in front of the wall. Everything is projected from there (an off-axis camera framing the painted
+// rectangle): the cartoon car, and the road we paint over the picture's own road, so the real road carries straight on into it.
+const MCAM_H = 3.83, MCAM_D = 20;
 const muralCam = new THREE.PerspectiveCamera(30, (MURAL.x1 - MURAL.x0) / (MURAL.y1 - MURAL.y0), 0.5, 3000);
-const MCAM_H = +(Q.get('mh') || 1.87);
-muralCam.position.set(0, MCAM_H, 0); muralCam.lookAt(0, MCAM_H + Math.tan(THREE.MathUtils.degToRad(7.3)) * 60, -60); muralCam.updateMatrixWorld(); muralCam.updateProjectionMatrix();
-const TUN = { x: -5.5, z: -34, r: 6.2, leg: 3.4, zExit: -84 };
-const muralPath = new THREE.CatmullRomCurve3([[0, 0, 12], [0, 0, -8], [0, 0, -16], [-1.2, 0, -24], [-4.6, 0, -30.5], [-5.5, 0, -36], [-5.5, 0, -60], [-5.5, 0, -84], [-5.4, 0, -100], [-3.5, 0, -125], [2, 0, -160], [9, 0, -200]].map((p) => new THREE.Vector3(...p)), false, 'centripetal');
+muralCam.position.set(0, MCAM_H, MCAM_D); muralCam.lookAt(0, MCAM_H, -100); muralCam.updateMatrixWorld();
+{ const n = 0.5, k = n / MCAM_D; muralCam.projectionMatrix.makePerspective(MURAL.x0 * k, MURAL.x1 * k, (MURAL.y1 - MCAM_H) * k, (MURAL.y0 - MCAM_H) * k, n, 3000); muralCam.projectionMatrixInverse.copy(muralCam.projectionMatrix).invert(); }
+const _zb = MCAM_D * 1.94 / (MCAM_H - 1.94), _s = (MCAM_D + _zb) / MCAM_D; // depth of the painted portal, and how much bigger things are there than on the wall
+const TUN = { x: 0.12 * _s, z: -_zb, r: 5.74 / 2 * _s, leg: MCAM_H + (6.78 - MCAM_H) * _s - 5.74 / 2 * _s, zExit: -115 };
+// the painted road is the real one carried on: straight down the middle, into the tunnel, out the far end
+const muralPath = new THREE.CatmullRomCurve3([12, 0, -8, TUN.z, -60, TUN.zExit, -200].map((z) => new THREE.Vector3(z < 0 ? TUN.x * Math.min(1, -z / -TUN.z) : 0, 0, z)), false, 'centripetal');
 const M_LEN0 = muralPath.getLength();
 // invisible depth stand-ins, so the 3D cartoon car is hidden by the painted rock and disappears into the tunnel
 const muralScene = new THREE.Scene();
@@ -504,115 +528,44 @@ const muralScene = new THREE.Scene();
   const face = new THREE.Shape(); face.moveTo(-200, -1); face.lineTo(200, -1); face.lineTo(200, 120); face.lineTo(-200, 120); face.closePath();
   const hole = new THREE.Path(); hole.moveTo(TUN.x - TUN.r, -0.5); hole.lineTo(TUN.x - TUN.r, TUN.leg); hole.absarc(TUN.x, TUN.leg, TUN.r, Math.PI, 0, true); hole.lineTo(TUN.x + TUN.r, -0.5); hole.closePath(); face.holes.push(hole);
   const cliffProxy = new THREE.Mesh(new THREE.ShapeGeometry(face, 48), new THREE.MeshBasicMaterial()); cliffProxy.position.z = TUN.z; cliffProxy.userData.cliff = true; muralScene.add(cliffProxy);
-  const exitProxy = cliffProxy.clone(); exitProxy.position.z = TUN.zExit; muralScene.add(exitProxy); // beyond the far portal the car shows only through the opening
+  const exitProxy = cliffProxy.clone(); exitProxy.scale.set(0.42, 0.42, 1); exitProxy.position.set(TUN.x * 0.58, 0, TUN.zExit); muralScene.add(exitProxy); // past the far portal the car shows only through the small opening
 }
 const proj = (x, y, z) => { const v = new THREE.Vector3(x, y, z).project(muralCam); return [(v.x * 0.5 + 0.5) * MURAL.W, (1 - (v.y * 0.5 + 0.5)) * MURAL.H]; };
 const pathPt = (d, lateral = 0) => { const t = clamp(d / M_LEN0), P = muralPath.getPointAt(t), T = muralPath.getTangentAt(t); return [P.x - T.z * lateral, P.z + T.x * lateral]; };
-function paintMuralCanvas() {
+const MURAL_IMG = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = AS + 'mural/mural.jpg'; });
+function paintMuralCanvas() { // the user's painting, with the road repainted from the wall's foot into the tunnel so it continues the real one
   const W = MURAL.W, H = MURAL.H, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
   const rr = mulberry32(1234), R = () => rr();
   const poly = (pts) => { x.beginPath(); pts.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.closePath(); };
-  const horizon = proj(0, 0, -2500)[1];
-  // ---- sky: yellow horizon glow up into turquoise
-  { const g = x.createLinearGradient(0, 0, 0, horizon); g.addColorStop(0, '#5fa9c2'); g.addColorStop(0.45, '#9fd0cc'); g.addColorStop(0.8, '#f4dc98'); g.addColorStop(1, '#f6c07e'); x.fillStyle = g; x.fillRect(0, 0, W, horizon + 2); }
-  // ---- cartoon cumulus
-  for (let i = 0; i < 7; i++) {
-    const cx = W * (0.35 + 0.62 * R()), cy = horizon * (0.12 + 0.45 * R()), s = H * (0.05 + 0.05 * R());
-    const lumps = [...Array(6)].map((_, k) => [cx + (k - 2.5) * s * 0.9 + (R() - 0.5) * s * 0.4, cy - Math.sin((k / 5) * Math.PI) * s * 0.8, s * (0.55 + 0.45 * Math.sin((k / 5) * Math.PI) + 0.15 * R())]);
-    x.fillStyle = '#e7c9c9'; for (const [a, b, r] of lumps) { x.beginPath(); x.arc(a + s * 0.12, b + s * 0.18, r, 0, 7); x.fill(); }
-    x.fillStyle = '#fdf4e4'; for (const [a, b, r] of lumps) { x.beginPath(); x.arc(a, b, r, 0, 7); x.fill(); }
-    x.fillStyle = '#e9d2cf'; x.beginPath(); x.ellipse(cx, cy + s * 0.55, s * 2.6, s * 0.28, 0, 0, 7); x.fill();
-  }
-  // ---- distant mesas, flat cut-paper shapes with a few strata lines
-  for (let i = 0; i < 9; i++) {
-    const wx = 20 + i * 55 + (R() - 0.5) * 30, wz = -420 - R() * 400, w = 35 + R() * 45, h = 22 + R() * 40;
-    const pts = [proj(wx - w, 0, wz), proj(wx - w * 0.8, h * 0.9, wz), proj(wx - w * 0.72, h, wz), proj(wx + w * 0.7, h, wz), proj(wx + w * 0.8, h * 0.85, wz), proj(wx + w, 0, wz)];
-    x.fillStyle = ['#c890a2', '#d6a091', '#b98aa8'][i % 3]; poly(pts); x.fill();
-    x.strokeStyle = 'rgba(120,70,100,.25)'; x.lineWidth = 3; for (let k = 1; k < 4; k++) { const [a1, b1] = proj(wx - w * 0.85, (h * k) / 4, wz), [a2, b2] = proj(wx + w * 0.85, (h * k) / 4, wz); x.beginPath(); x.moveTo(a1, b1); x.lineTo(a2, b2); x.stroke(); }
-    x.fillStyle = 'rgba(255,235,220,.35)'; poly([pts[2], pts[3], proj(wx + w * 0.68, h * 0.94, wz), proj(wx - w * 0.7, h * 0.94, wz)]); x.fill();
-  }
-  // ---- desert floor
-  { const g = x.createLinearGradient(0, horizon, 0, H); g.addColorStop(0, '#f0b679'); g.addColorStop(0.35, '#e9a865'); g.addColorStop(1, '#dc9a58'); x.fillStyle = g; x.fillRect(0, horizon, W, H - horizon); }
-  for (let i = 0; i < 1400; i++) { const yy = horizon + Math.pow(R(), 0.7) * (H - horizon), k = (yy - horizon) / (H - horizon); x.strokeStyle = R() < 0.5 ? 'rgba(170,95,50,.25)' : 'rgba(255,220,170,.3)'; x.lineWidth = 1 + k * 4; const xx = R() * W, l = 6 + k * 50; x.beginPath(); x.moveTo(xx, yy); x.lineTo(xx + l, yy + (R() - 0.5) * 2); x.stroke(); }
-  // ---- the cliff: banded red rock with a ragged top, falling away to the right
-  const cliffTop = (wx) => 23 + Math.round((fbm(wx * 0.05, 3.3, 3) - 0.5) * 5) * 2.2 - Math.max(0, wx - (TUN.x + 13)) * 1.05 - Math.max(0, TUN.x - 36 - wx) * 0.15;
-  const cliffPts = [], X0 = TUN.x - 80, X1 = TUN.x + 40;
-  for (let wx = X0; wx <= X1; wx += 0.5) { const top = Math.max(0, cliffTop(wx)); cliffPts.push(proj(wx, top, TUN.z)); }
-  const outline = [proj(X0, 0, TUN.z), ...cliffPts, proj(X1, 0, TUN.z)];
-  x.save(); poly(outline); x.clip();
-  const bands = ['#c4553a', '#d86f41', '#e48b50', '#b8492f', '#dd7a45', '#cc613c', '#e9995c'];
-  x.fillStyle = bands[0]; poly(outline); x.fill();
-  const wobB = (wx, k) => Math.sin(wx * 0.21 + k) * 0.25 + (vnoise(wx * 0.12, k * 3.1) - 0.5) * 0.5;
-  for (let k = 0; k < 14; k++) {
-    const y0 = k * 2.2, y1 = y0 + 2.2, top = [], bot = [];
-    for (let wx = X0; wx <= X1; wx += 1) { top.push(proj(wx, y1 + wobB(wx, k + 1) + 0.04, TUN.z)); bot.push(proj(wx, y0 + wobB(wx, k), TUN.z)); }
-    x.fillStyle = bands[k % bands.length]; poly([...bot, ...top.reverse()]); x.fill();
-  }
-  // big buttresses: soft vertical shadow and light planes, then cracks
-  for (let i = 0; i < 22; i++) {
-    const wx = X0 + 5 + i * 5.4 + (R() - 0.5) * 2, w = 1.2 + R() * 2.2, [ax] = proj(wx, 0, TUN.z), [bx] = proj(wx + w, 0, TUN.z), g = x.createLinearGradient(ax, 0, bx, 0);
-    g.addColorStop(0, 'rgba(90,30,40,0)'); g.addColorStop(0.5, 'rgba(90,30,40,.28)'); g.addColorStop(1, 'rgba(90,30,40,0)'); x.fillStyle = g; x.fillRect(ax, 0, bx - ax, H);
-    if (R() < 0.6) { const lx = proj(wx + w + 0.4, 0, TUN.z)[0], g2 = x.createLinearGradient(lx, 0, lx + (bx - ax) * 0.6, 0); g2.addColorStop(0, 'rgba(255,215,160,.0)'); g2.addColorStop(0.5, 'rgba(255,215,160,.22)'); g2.addColorStop(1, 'rgba(255,215,160,0)'); x.fillStyle = g2; x.fillRect(lx, 0, (bx - ax) * 0.6, H); }
-  }
-  x.strokeStyle = 'rgba(80,25,30,.45)'; x.lineCap = 'round';
-  for (let i = 0; i < 40; i++) { let wx = X0 + R() * (X1 - X0), wy = 2 + R() * 18; x.lineWidth = 3 + R() * 4; x.beginPath(); x.moveTo(...proj(wx, wy, TUN.z)); for (let k = 0; k < 5; k++) { wx += (R() - 0.5) * 0.9; wy -= 0.8 + R() * 1.2; x.lineTo(...proj(wx, Math.max(0, wy), TUN.z)); } x.stroke(); }
-  // sun-catching rim along the skyline
-  x.restore(); x.strokeStyle = '#f7c38a'; x.lineWidth = 9; x.beginPath(); cliffPts.forEach(([a, b], i) => (i ? x.lineTo(a, b + 4) : x.moveTo(a, b + 4))); x.stroke();
-  x.strokeStyle = '#6a2a2c'; x.lineWidth = 5; x.beginPath(); cliffPts.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.stroke();
-  // ---- the tunnel: chunky stone ring, black mouth
-  const arch = (r, y0 = 0) => { const pts = [proj(TUN.x - r, y0, TUN.z)]; for (let a = Math.PI; a >= 0; a -= Math.PI / 96) pts.push(proj(TUN.x + Math.cos(a) * r, TUN.leg + Math.sin(a) * r, TUN.z)); pts.push(proj(TUN.x + r, y0, TUN.z)); return pts; };
-  x.fillStyle = '#8c3a2b'; poly(arch(TUN.r + 1.5)); x.fill();
-  x.strokeStyle = '#5a2224'; x.lineWidth = 6; poly(arch(TUN.r + 1.5)); x.stroke();
-  for (let i = 0; i <= 13; i++) { const a = Math.PI - (i / 13) * Math.PI; x.beginPath(); x.moveTo(...proj(TUN.x + Math.cos(a) * TUN.r, TUN.leg + Math.sin(a) * TUN.r, TUN.z)); x.lineTo(...proj(TUN.x + Math.cos(a) * (TUN.r + 1.5), TUN.leg + Math.sin(a) * (TUN.r + 1.5), TUN.z)); x.stroke(); }
-  for (const sd of [-1, 1]) for (let y = 0.8; y < TUN.leg; y += 1.1) { x.beginPath(); x.moveTo(...proj(TUN.x + sd * TUN.r, y, TUN.z)); x.lineTo(...proj(TUN.x + sd * (TUN.r + 1.5), y, TUN.z)); x.stroke(); }
-  x.strokeStyle = 'rgba(255,200,150,.45)'; x.lineWidth = 7; x.beginPath(); arch(TUN.r + 1.4).slice(1, 60).forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.stroke();
-  const mouth = arch(TUN.r);
-  const archZ = (r, z) => { const pts = [proj(TUN.x - r, 0, z)]; for (let a = Math.PI; a >= 0; a -= Math.PI / 96) pts.push(proj(TUN.x + Math.cos(a) * r, TUN.leg + Math.sin(a) * r, z)); pts.push(proj(TUN.x + r, 0, z)); return pts; };
-  const dMouth = 12 - TUN.z, dExit = 12 - TUN.zExit + 1.2, dStart = 12 + 6;
-  const strip = (lat0, lat1, d0, d1, col) => { const a = [], bb = []; for (let d = d0; d <= d1; d += 0.25) { const [px, pz] = pathPt(d, lat0), [qx, qz] = pathPt(d, lat1); a.push(proj(px, 0.02, pz)); bb.push(proj(qx, 0.02, qz)); } x.fillStyle = col; poly([...a, ...bb.reverse()]); x.fill(); };
+  x.drawImage(MURAL_IMG, 0, 0, W, H);
+  const archZ = (r, z, cx = TUN.x, leg = TUN.leg) => { const pts = [proj(cx - r, 0, z)]; for (let a = Math.PI; a >= 0; a -= Math.PI / 96) pts.push(proj(cx + Math.cos(a) * r, leg + Math.sin(a) * r, z)); pts.push(proj(cx + r, 0, z)); return pts; };
+  const mouth = archZ(TUN.r, TUN.z);
+  const dMouth = (() => { for (let d = 0; d < 200; d += 0.05) if (pathPt(d)[1] <= TUN.z) return d; return 40; })();
+  const dExit = (() => { for (let d = dMouth; d < 400; d += 0.1) if (pathPt(d)[1] <= TUN.zExit) return d; return 150; })();
+  const strip = (lat0, lat1, d0, d1, col) => { const a = [], bb = []; for (let d = d0; d <= d1; d += 0.25) { const [px, pz] = pathPt(d, lat0), [qx, qz] = pathPt(d, lat1); a.push(proj(px, 0.01, pz)); bb.push(proj(qx, 0.01, qz)); } x.fillStyle = col; poly([...a, ...bb.reverse()]); x.fill(); };
   const mix3 = (c0, c1, t) => `rgb(${c0.map((v, i) => Math.round(v + (c1[i] - v) * t)).join(',')})`;
-  // ---- inside the tunnel: rings of wall receding toward a bright far portal
-  x.save(); poly(mouth); x.clip();
-  const NR = 60;
-  for (let i = 0; i <= NR; i++) { const t = i / NR, z = lerp(TUN.z, TUN.zExit, t), lit = Math.pow(t, 2.4); x.fillStyle = mix3([20, 12, 15], [150, 104, 82], lit); poly(archZ(TUN.r, z)); x.fill(); if (i % 6 === 3) { x.strokeStyle = `rgba(0,0,0,${0.35 - lit * 0.2})`; x.lineWidth = 3; poly(archZ(TUN.r * 0.995, z)); x.stroke(); } }
-  // daylight through the far portal: sky, desert, the road carrying on
-  const exitArch = archZ(TUN.r, TUN.zExit);
-  x.save(); poly(exitArch); x.clip();
-  { const g = x.createLinearGradient(0, 0, 0, horizon); g.addColorStop(0, '#8fc8d0'); g.addColorStop(0.75, '#fbe6ad'); g.addColorStop(1, '#fbd090'); x.fillStyle = g; x.fillRect(0, 0, W, horizon); }
-  x.fillStyle = '#f2bc80'; x.fillRect(0, horizon, W, H - horizon);
-  for (let i = 0; i < 3; i++) { const wx = -60 + i * 50, wz = -500 - i * 120; x.fillStyle = ['#dca596', '#e8b39d', '#cfa0ab'][i]; poly([proj(wx - 40, 0, wz), proj(wx - 30, 45, wz), proj(wx + 25, 45, wz), proj(wx + 35, 0, wz)]); x.fill(); }
-  strip(-ROAD_HALF, ROAD_HALF, dExit - 1.5, dExit + 120, '#a89aa6');
-  for (const lat of [-0.13, 0.13]) strip(lat - 0.05, lat + 0.05, dExit - 1.5, dExit + 120, '#f6c64a');
+  const grain = (n, a) => { for (let i = 0; i < n; i++) { const xx = R() * W, yy = R() * H, l = 4 + R() * 22, an = (R() - 0.5) * 0.6; x.strokeStyle = R() < 0.55 ? `rgba(255,240,215,${a * R()})` : `rgba(80,60,40,${a * R()})`; x.lineWidth = 0.8 + R() * 2; x.beginPath(); x.moveTo(xx, yy); x.lineTo(xx + Math.cos(an) * l, yy + Math.sin(an) * l); x.stroke(); } };
+  const d0 = 12 - 0.3; // the wall's foot
+  // ---- inside the tunnel: flat deep blue, the road pale blue-grey at the mouth narrowing to teal-slate, a small cyan way out
+  x.save(); poly(archZ(TUN.r + 0.04, TUN.z)); x.clip();
+  x.fillStyle = '#0a2c96'; x.fillRect(0, 0, W, H);
+  const ex = TUN.x * 0.58; x.fillStyle = '#47cbe0'; poly(archZ(TUN.r * 0.42, TUN.zExit, ex, TUN.leg * 0.42)); x.fill();
+  { const hw = (d) => lerp(ROAD_HALF + 0.4, TUN.r * 0.42, Math.pow(clamp((d - dMouth) / (dExit - dMouth)), 0.8)); // the road funnels into the far opening
+    const band = (d0b, d1b, col, k = 1) => { const a = [], bb = []; for (let d = d0b; d <= d1b; d += 0.25) { const [px, pz] = pathPt(d, -hw(d) * k), [qx, qz] = pathPt(d, hw(d) * k); a.push(proj(px, 0.01, pz)); bb.push(proj(qx, 0.01, qz)); } x.fillStyle = col; poly([...a, ...bb.reverse()]); x.fill(); };
+    band(dMouth - 0.5, dExit, '#94b8d0'); band(dMouth + (dExit - dMouth) * 0.22, dExit, '#4f7d89'); band(dMouth + (dExit - dMouth) * 0.5, dExit, '#366d75');
+    band(dMouth - 0.5, dExit, '#e9eef0', 0.034); }
   x.restore();
-  // the road through the tunnel, darkest just inside the mouth, catching light near the far end
-  for (let d = dMouth - 1; d < dExit; d += 1.5) { const t = clamp((d - dMouth) / (dExit - dMouth)), lit = Math.pow(t, 2.2); strip(-ROAD_HALF, ROAD_HALF, d, d + 1.6, mix3([28, 20, 24], [170, 150, 160], lit)); for (const lat of [-0.13, 0.13]) strip(lat - 0.05, lat + 0.05, d, d + 1.6, mix3([60, 45, 20], [240, 190, 70], lit)); }
-  // glow spilling in around the far opening
-  { const [ex, ey] = proj(TUN.x, TUN.leg * 0.8, TUN.zExit), [er] = proj(TUN.x + TUN.r * 2.2, 0, TUN.zExit), rad = er - ex, g = x.createRadialGradient(ex, ey, rad * 0.25, ex, ey, rad);
-    g.addColorStop(0, 'rgba(255,236,190,.55)'); g.addColorStop(1, 'rgba(255,236,190,0)'); x.globalCompositeOperation = 'lighter'; x.fillStyle = g; x.fillRect(0, 0, W, H); x.globalCompositeOperation = 'source-over'; }
-  // the mouth's own shadow: the first few metres are near black
-  { const [, my] = proj(TUN.x, TUN.leg + TUN.r, TUN.z), [, by] = proj(TUN.x, 0, TUN.z), g = x.createRadialGradient(...proj(TUN.x, TUN.leg * 0.7, TUN.zExit), 1, ...proj(TUN.x, TUN.leg * 0.7, TUN.zExit), (by - my) * 1.05);
-    g.addColorStop(0, 'rgba(10,6,8,0)'); g.addColorStop(0.55, 'rgba(10,6,8,.25)'); g.addColorStop(1, 'rgba(10,6,8,.92)'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
-  x.restore();
-  // ---- the road outside, projected from the same path the car follows
+  x.strokeStyle = '#13183a'; x.lineWidth = 5; poly(mouth); x.stroke();
+  // ---- the road from the foot of the wall to the portal: the painting's flat tan, the real road's lines
   x.save(); x.beginPath(); x.rect(0, 0, W, H); mouth.forEach(([a, bb], i) => (i ? x.lineTo(a, bb) : x.moveTo(a, bb))); x.closePath(); x.clip('evenodd');
-  strip(-ROAD_HALF, ROAD_HALF, dStart, dMouth, '#827889');
-  for (const sd of [-1, 1]) strip(sd * ROAD_HALF, sd * (ROAD_HALF + 0.5), dStart, dMouth, 'rgba(150,90,55,.55)');
-  for (const lat of [-0.13, 0.13]) strip(lat - 0.05, lat + 0.05, dStart, dMouth, '#f2b632');
-  for (const sd of [-1, 1]) strip(sd * 4.38 - 0.075, sd * 4.38 + 0.075, dStart, dMouth, '#f6f1e2');
+  strip(-ROAD_HALF - 1.2, ROAD_HALF + 1.2, d0, dMouth + 0.6, '#c9a676');
+  for (const sd of [-1, 1]) strip(sd * (ROAD_HALF + 1.2) - 0.06, sd * (ROAD_HALF + 1.2) + 0.06, d0, dMouth + 0.6, 'rgba(110,60,30,.55)');
+  strip(-ROAD_HALF, ROAD_HALF, d0, dMouth + 0.6, '#b59e71');
+  for (const lat of [-0.13, 0.13]) strip(lat - 0.05, lat + 0.05, d0, dMouth + 0.6, '#f1cf5a');
+  for (const sd of [-1, 1]) strip(sd * 4.38 - 0.075, sd * 4.38 + 0.075, d0, dMouth + 0.6, '#f4efe2');
+  { const a = [], bb = []; for (let d = d0; d <= dMouth + 0.6; d += 0.25) { const [px, pz] = pathPt(d, -ROAD_HALF - 1.2), [qx, qz] = pathPt(d, ROAD_HALF + 1.2); a.push(proj(px, 0.01, pz)); bb.push(proj(qx, 0.01, qz)); } poly([...a, ...bb.reverse()]); x.clip(); grain(14000, 0.14); }
   x.restore();
-  // ---- round boulders at the cliff foot, saguaros framing the road
-  const boulder = (wx, wz, r, col) => { const [cx, cy] = proj(wx, r * 0.55, wz), [ex] = proj(wx + r, r * 0.55, wz), rad = ex - cx;
-    const g = x.createRadialGradient(cx - rad * 0.35, cy - rad * 0.4, rad * 0.1, cx, cy, rad * 1.1); g.addColorStop(0, '#f0a06a'); g.addColorStop(0.5, col); g.addColorStop(1, '#7c2f2a');
-    x.fillStyle = g; x.beginPath(); x.ellipse(cx, cy, rad, rad * 0.62, 0, 0, 7); x.fill(); x.strokeStyle = '#5a2224'; x.lineWidth = 4; x.stroke(); };
-  for (let i = 0; i < 9; i++) { const left = i < 5, wx = TUN.x + (left ? -12 - i * 6 : 12 + (i - 5) * 6) + (R() - 0.5) * 2; boulder(wx, TUN.z + 7 + R() * 3, 1.8 + R() * 1.6, ['#c9603f', '#b8513a', '#d9774b'][i % 3]); }
-  const cactus = (wx, wz, s) => { const P = (a, b) => proj(wx + a * s, b * s, wz), lw = (P(0.45, 0)[0] - P(0, 0)[0]);
-    const limb = (pts, w) => { x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = '#2f5a36'; x.lineWidth = w + 7; x.beginPath(); pts.forEach((p, i) => (i ? x.lineTo(...P(...p)) : x.moveTo(...P(...p)))); x.stroke(); x.strokeStyle = '#5b9a52'; x.lineWidth = w; x.stroke(); x.strokeStyle = 'rgba(200,240,160,.45)'; x.lineWidth = w * 0.18; x.stroke(); };
-    limb([[0, 0], [0, 5.2]], lw * 1.6); limb([[0, 2], [0.95, 2], [0.95, 3.6]], lw * 1.05); limb([[0, 2.8], [-0.8, 2.8], [-0.8, 4.1]], lw * 0.95); };
-  cactus(-15, -20, 1.2); cactus(17, -24, 1.05); cactus(30, -38, 0.9);
-  // ---- paint texture: canvas tooth, faint brush direction, and a little colour bleed
-  const img = x.getImageData(0, 0, W, H), d = img.data;
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = (j * W + i) * 4, n = (vnoise(i * 0.35, j * 0.35) - 0.5) * 10 + (vnoise(i * 0.02, j * 0.6) - 0.5) * 8; d[k] += n; d[k + 1] += n; d[k + 2] += n; }
-  x.putImageData(img, 0, 0);
+  window.__muralCanvas = c;
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter;
   return t;
 }
@@ -623,10 +576,11 @@ const blitMat = new THREE.ShaderMaterial({ uniforms: { t: { value: null } }, dep
 const muralPaint = { texture: muralPaintTex };
 function paintMural() { renderer.setRenderTarget(muralLive); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.setRenderTarget(null); }
 
-const WALL_U = { uPort: { value: new THREE.Vector4(0, 0, 1, -1), type: 'vec4' }, uWave: { value: new THREE.Vector4(0.62, 0, 0, 0), type: 'vec4' }, uLift: { value: 0, type: 'float' }, tMural: { value: muralPaintTex, type: 'sampler2D' }, tMuralCar: { value: muralLive.texture, type: 'sampler2D' }, uDmg: { value: 0, type: 'float' }, uDmgP: { value: new THREE.Vector2(0, 0.6), type: 'vec2' } };
-WALL_FRONT_MAT = withWorld(brickMat(WALL_W / BR, WALL_H / BR), (fs) => fs.replace('#include <map_fragment>', `
+const WALL_U = { uPort: { value: new THREE.Vector4(0, 0, 1, -1), type: 'vec4' }, uWave: { value: new THREE.Vector4(0.62, 0, 0, 0), type: 'vec4' }, uLift: { value: 0, type: 'float' }, tMural: { value: muralPaintTex, type: 'sampler2D' }, tMuralCar: { value: muralLive.texture, type: 'sampler2D' }, uDmg: { value: 0, type: 'float' }, uDmgP: { value: new THREE.Vector2(0, 0.6), type: 'vec2' }, uMem: { value: new THREE.Vector4(0, 0.6, 1, 0.55), type: 'vec4' }, uMemD: { value: new THREE.Vector4(0, 0, 1, 0), type: 'vec4' }, uMemOn: { value: 0, type: 'float' }, uIsMem: { value: 0, type: 'float' } };
+const MURAL_FRAG = (fs) => fs.replace('#include <map_fragment>', `
   vec4 conc = texture2D(map, vMapUv);
   vec2 wp = vWP.xy - vec2(0., uLift); // the painting rides up with the wall
+  if (uIsMem < .5 && uMemOn > .5 && abs(wp.x - uMem.x) < 4.5 && wp.y < 4. && wp.y > -.3) discard; // the elastic patch takes over here
   vec2 muv = vec2((wp.x - (${MURAL.x0.toFixed(2)})) / ${(MURAL.x1 - MURAL.x0).toFixed(2)}, (wp.y - (${MURAL.y0.toFixed(2)})) / ${(MURAL.y1 - MURAL.y0).toFixed(2)});
   float edge = min(min(muv.x, 1. - muv.x) * 25.8, min(muv.y, 1. - muv.y) * 7.4) + (fbm2(wp * 3.) - .5) * .25;
   float paint = smoothstep(0., .04, edge);
@@ -670,7 +624,38 @@ WALL_FRONT_MAT = withWorld(brickMat(WALL_W / BR, WALL_H / BR), (fs) => fs.replac
   diffuseColor *= sampledDiffuseColor;`).replace('#include <roughnessmap_fragment>', `
   float roughnessFactor = mix(mix(texture2D(roughnessMap, vMapUv).g, .72, .6), .3, clamp(abs(wSlope) * .1, 0., .25)); // wet sheen on the moving surface`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
   if (abs(wSlope) > 1e-4) normal = normalize(normal - (viewMatrix * vec4(wGradV * .2, 0., 0.)).xyz);`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  totalEmissiveRadiance += vec3(0.);`), WALL_U, 'mural');
+  totalEmissiveRadiance += vec3(0.);`);
+WALL_FRONT_MAT = withWorld(brickMat(WALL_W / BR, WALL_H / BR), MURAL_FRAG, WALL_U, 'mural');
+// ---- the elastic patch: where the car hits, the painted wall is a rubber sheet. The car's nose pushes a dent the shape of
+// its front into it, it stretches like a trampoline, the car punches through, and the sheet snaps back, overshoots and wobbles flat
+const MEMBRANE = (() => {
+  const MW = 9, MH = 4, g = new THREE.PlaneGeometry(MW, MH, 300, 140).translate(0, MH / 2, 0);
+  const mat = withWorld(brickMat(WALL_W / BR, WALL_H / BR), MURAL_FRAG, { ...WALL_U, uIsMem: { value: 1, type: 'float' } }, 'mural-mem');
+  const fb = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh) => { fb(sh);
+    sh.vertexShader = `uniform vec4 uMem; uniform vec4 uMemD;
+      float memD(vec2 p) { // how far the sheet is pushed in at wall point p
+        vec2 q = p - uMem.xy, hb = mix(uMem.zw, vec2(.95), uMemD.y); float rad = mix(.3, .95, uMemD.y);
+        vec2 dq = abs(q) - hb + rad; float r = length(max(dq, 0.)) + min(max(dq.x, dq.y), 0.) - rad;
+        float outP = .45 * (1. - smoothstep(0., .6, r)) + .55 * exp(-max(r, 0.) / 1.9); // a steep sock around the car, then a wide tension cone
+        float prof = r < 0. ? uMemD.z : outP * mix(smoothstep(0., .35, r), 1., uMemD.z);
+        float edge = (1. - smoothstep(3.4, 4.45, abs(q.x))) * (1. - smoothstep(3.1, 3.95, p.y));
+        return uMemD.x * prof * edge;
+      }
+` + sh.vertexShader.replace('#include <beginnormal_vertex>', `vec3 w0 = (modelMatrix * vec4(position, 1.)).xyz; float e = .03;
+        float dX = (memD(w0.xy + vec2(e, 0.)) - memD(w0.xy - vec2(e, 0.))) / (2. * e), dY = (memD(w0.xy + vec2(0., e)) - memD(w0.xy - vec2(0., e))) / (2. * e);
+        vec3 objectNormal = normalize(vec3(dX, dY, 1.));
+        #ifdef USE_TANGENT
+        vec3 objectTangent = vec3(tangent.xyz);
+        #endif`).replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.z -= memD(w0.xy);');
+  };
+  mat.customProgramCacheKey = () => 'mural-mem';
+  // wall-space UVs, so the bricks and the painting line up with the wall around it
+  const uv = g.attributes.uv, P = g.attributes.position;
+  const m = new THREE.Mesh(g, mat); m.position.set(LANE, -0.25 + 0.25, 0.002); m.receiveShadow = true; m.visible = false;
+  for (let i = 0; i < P.count; i++) uv.setXY(i, (P.getX(i) + LANE + WALL_W / 2) / WALL_W, (P.getY(i) + 0.25) / WALL_H);
+  scene.add(m); return m;
+})();
 wallMesh.material[4] = WALL_FRONT_MAT;
 
 // ============================================================================ cars: real GLBs when present (assets/cars/torino.glb, crash.glb), otherwise built stand-ins
@@ -743,18 +728,25 @@ function chromeDetail(m) {
   m.customProgramCacheKey = () => 'chrome';
   return m;
 }
+const WS = { uWsC: { value: new THREE.Vector3() }, uWsU: { value: new THREE.Vector3(1, 0, 0) }, uWsV: { value: new THREE.Vector3(0, 1, 0) }, uWsN: { value: new THREE.Vector3(0, 0, 1) }, uWsR: { value: new THREE.Vector4(1, -1, 1, -1) } }; // the windscreen's plane and extent in car space
 function carPaint(color, cop, carSpace, base = null, dims = { value: new THREE.Vector3(2.67, 1.48, 0.99) }) {
   const m = base || new THREE.MeshPhysicalMaterial({ color, metalness: 0.0, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.015, envMapIntensity: 1.0, specularIntensity: 0.12 });
   m.userData.dims = dims;
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uW2C = carSpace; sh.uniforms.uCop = { value: cop ? 1 : 0 }; sh.uniforms.tPolice = { value: policeTex }; sh.uniforms.uSunW = { value: SUN_DIR }; sh.uniforms.uDims = dims; sh.uniforms.uStripe = { value: !cop && base ? 1 : 0 }; Object.assign(sh.uniforms, BEACON);
+    sh.uniforms.uW2C = carSpace; sh.uniforms.uCop = { value: cop ? 1 : 0 }; sh.uniforms.tPolice = { value: policeTex }; sh.uniforms.uSunW = { value: SUN_DIR }; sh.uniforms.uDims = dims; sh.uniforms.uStripe = { value: !cop && base ? 1 : 0 }; Object.assign(sh.uniforms, BEACON, WS);
     sh.vertexShader = 'varying vec3 vWPc;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPc = (modelMatrix * vec4(transformed, 1.)).xyz;');
-    sh.fragmentShader = 'varying vec3 vWPc; uniform mat4 uW2C; uniform float uCop, uStripe; uniform sampler2D tPolice; uniform vec3 uSunW, uDims;\n' + GLSL_NOISE + BEACON_GLSL + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    sh.fragmentShader = 'varying vec3 vWPc; uniform mat4 uW2C; uniform float uCop, uStripe; uniform sampler2D tPolice; uniform vec3 uSunW, uDims; uniform vec3 uWsC, uWsU, uWsV, uWsN; uniform vec4 uWsR;\n' + GLSL_NOISE + BEACON_GLSL + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      if (uStripe > .5) { // metallic flop: the base coat darkens and deepens toward glancing angles
+        float ndv = abs(dot(normalize(normal), normalize(vViewPosition))); diffuseColor.rgb *= mix(.45, 1.05, pow(ndv, .6)); }
       totalEmissiveRadiance += beaconHL(normal, vViewPosition) * (1. - uCop) * (.12 + .5 * pow(1. - abs(dot(normalize(normal), normalize(vViewPosition))), 4.));
-      { vec3 cpf = (uW2C * vec4(vWPc, 1.)).xyz; vec3 cell = floor(cpf * 650.); float fl = step(.9, fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
+      { vec3 cpf = (uW2C * vec4(vWPc, 1.)).xyz; vec3 cell = floor(cpf * 900.); float fl = step(.88, fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453)) * (1. - smoothstep(.5, 1.4, length(fwidth(cpf * 900.))));
         vec3 sv = normalize((viewMatrix * vec4(uSunW, 0.)).xyz), rv = reflect(-normalize(vViewPosition), normalize(normal + (vec3(fract(cell.x * .37), fract(cell.y * .71), fract(cell.z * .53)) - .5) * .6));
-        totalEmissiveRadiance += vec3(1., .9, .78) * fl * pow(max(dot(rv, sv), 0.), 80.) * 2.6 * (1. - uCop) * smoothstep(14., 3., length(vViewPosition)); }`).replace('#include <color_fragment>', `#include <color_fragment>
+        totalEmissiveRadiance += mix(vec3(1.), diffuseColor.rgb * 4., .35) * fl * pow(max(dot(rv, sv), 0.), 60.) * 3.2 * (1. - uCop); }`).replace('#include <color_fragment>', `#include <color_fragment>
       vec3 cp = (uW2C * vec4(vWPc, 1.)).xyz;
+      float wsFrit = 0.;
+      if (uStripe > .5) { // body panels lying on or just behind the windscreen (the old race car's sun strip): a matte black frit band, cut per pixel
+        vec3 dq = cp - uWsC; float du = dot(dq, uWsU), dv = dot(dq, uWsV), dn = dot(dq, uWsN);
+        wsFrit = step(uWsR.x - .07, du) * step(du, uWsR.y + .07) * step(uWsR.z - .03, dv) * step(dv, uWsR.w + .025) * step(-.3, dn) * step(dn, .075); }
       if (uCop > .5) { // 70s black-and-white: white doors and roof, POLICE on the doors
         float door = step(-.95, cp.z) * step(cp.z, .6) * step(cp.y, 1.0);
         float roof = step(1.16, cp.y) * step(abs(cp.z), 1.35);
@@ -764,15 +756,16 @@ function carPaint(color, cop, carSpace, base = null, dims = { value: new THREE.V
         diffuseColor.rgb = col;
       }
       if (uStripe > .5) { // Road-Runner purple with sunflower-yellow rally stripes, a side stripe and a pinstripe, over a flake mid coat
+        vec3 nC = normalize(mat3(uW2C) * (vec4(normalize(vNormal), 0.) * viewMatrix).xyz); // surface normal in car space: stripes only on the panels they belong to
         float ax = abs(cp.x), aaS = fwidth(ax) * 1.5;
-        float rally = (smoothstep(.055 - aaS, .055 + aaS, ax) - smoothstep(.2 - aaS, .2 + aaS, ax)) * step(.55, cp.y);
+        float rally = (smoothstep(.055 - aaS, .055 + aaS, ax) - smoothstep(.2 - aaS, .2 + aaS, ax)) * step(.84, cp.y) * max(max(step(1.12, cp.y), step(.62, cp.z)), step(cp.z, -1.25)) * smoothstep(.55, .8, nC.y); // the up-facing outer skin only: not the cage inside, not the nose or tail panels
         float side = smoothstep(uDims.z * .8, uDims.z * .9, ax), zf = (cp.z + uDims.x) / (2. * uDims.x), aaY = fwidth(cp.y) * 1.5;
         float band = (smoothstep(.655 - aaY, .655 + aaY, cp.y) - smoothstep(.725 - aaY, .725 + aaY, cp.y - (zf - .5) * .06)) * smoothstep(.06, .1, zf) * (1. - smoothstep(.82, .88, zf));
         float pin = (smoothstep(.618 - aaY, .618 + aaY, cp.y) - smoothstep(.628 - aaY, .628 + aaY, cp.y)) * smoothstep(.08, .12, zf) * (1. - smoothstep(.8, .84, zf));
-        float yel = max(rally, side * max(band, pin));
-        // flake mid coat: tiny cells, each tilting the colour a little
-        float fk = fract(sin(dot(floor(cp * 900.), vec3(12.9898, 78.233, 37.719))) * 43758.5453), fd = 1. - smoothstep(3., 12., length(vViewPosition));
-        diffuseColor.rgb = mix(diffuseColor.rgb * (1. + (fk - .5) * .3 * fd) + vec3(.012, .006, .03) * step(.85, fk) * fd, vec3(.966, .548, .0071) * (1. + (fk - .5) * .12 * fd), yel);
+        float yel = max(rally, side * max(band, pin) * smoothstep(.45, .75, abs(nC.x)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.966, .548, .0071), yel);
+        float inner = max(float(!gl_FrontFacing), max(step(nC.y, -.35) * step(.85, cp.y), step(cp.y, 1.1) * step(.7, cp.y) * step(-1.2, cp.z) * step(cp.z, .55) * step(ax, uDims.z * .75)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.02, .019, .022), max(inner, wsFrit)); // roof lining and cage seen through the glass, and the frit: black, no paint
       }
       // desert road dust climbing the lower body
       float dust = smoothstep(.62, .12, cp.y) * (.55 + .45 * fbm2(cp.xz * 6.));
@@ -781,8 +774,16 @@ function carPaint(color, cop, carSpace, base = null, dims = { value: new THREE.V
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.08, .07, .04), bugs * .8);
       float arch = smoothstep(.75, .2, abs(abs(cp.z) - uDims.y)) * smoothstep(.9, .3, cp.y) * smoothstep(.55, .85, abs(cp.x) / uDims.z);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.35, .25, .19), arch * .45 * (.6 + .4 * fbm2(cp.zy * 9.)));`).replace('#include <clearcoat_normal_fragment_begin>', `#include <clearcoat_normal_fragment_begin>
-      { vec3 cpk = (uW2C * vec4(vWPc, 1.)).xyz; clearcoatNormal = normalize(clearcoatNormal + (vec3(vn(cpk.xz * 170.), vn(cpk.zy * 170. + 3.), vn(cpk.xy * 170. + 7.)) - .5) * .045); }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor = mix(roughnessFactor, .85, smoothstep(.62, .12, (uW2C * vec4(vWPc, 1.)).y) * .6);`);
+      { vec3 cpk = (uW2C * vec4(vWPc, 1.)).xyz; clearcoatNormal = normalize(clearcoatNormal + (vec3(vn(cpk.xz * 80.), vn(cpk.zy * 80. + 3.), vn(cpk.xy * 80. + 7.)) - .5) * .008); }`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      if (uStripe > .5) { // metallic flake: ~0.5 mm aluminium platelets at random tilts in the base coat; they fade out once smaller than a pixel
+        vec3 cpf = (uW2C * vec4(vWPc, 1.)).xyz * 2000.; vec3 cl = floor(cpf);
+        vec3 rnd = fract(sin(vec3(dot(cl, vec3(127.1, 311.7, 74.7)), dot(cl, vec3(269.5, 183.3, 246.1)), dot(cl, vec3(113.5, 271.9, 124.6)))) * 43758.5453) - .5;
+        float foot = length(fwidth(cpf)), amp = .55 * (1. - smoothstep(.4, 1.3, foot));
+        normal = normalize(normal + (viewMatrix * vec4(rnd, 0.)).xyz * amp);
+      }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, .85, smoothstep(.62, .12, (uW2C * vec4(vWPc, 1.)).y) * .6);
+      roughnessFactor = mix(roughnessFactor, .75, wsFrit);`).replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      material.clearcoat *= 1. - wsFrit;`);
   };
   m.customProgramCacheKey = () => 'carpaint' + (base ? 'b' : '') + (cop ? 'c' : '');
   return m;
@@ -968,7 +969,7 @@ function genericCar(gltf, opts = {}) {
         const p = new THREE.MeshPhysicalMaterial(); THREE.MeshStandardMaterial.prototype.copy.call(p, m);
         if (m.normalMap) { p.normalMap = m.normalMap; p.normalScale = m.normalScale; }
         if (!opts.cop && !Q.has('livery')) { p.map = null; p.normalMap = null; p.color.set(Q.get('paint') ? '#' + Q.get('paint') : '#351D7D'); } // solid paint instead of the race-car decals
-        p.metalness = opts.cop ? 0.25 : 0.22; p.roughness = opts.cop ? 0.38 : 0.42; p.clearcoat = 1; p.clearcoatRoughness = 0.015; p.specularIntensity = 0.25; p.envMapIntensity = 1;
+        p.metalness = opts.cop ? 0.25 : 0.6; p.roughness = opts.cop ? 0.38 : 0.34; p.clearcoat = 1; p.clearcoatRoughness = 0.015; p.specularIntensity = 0.25; p.envMapIntensity = 1;
         carPaint(null, !!opts.cop, carSpace, p, dims); m = p; paint = paint || p;
       } else if (/chrome|metal_polished|mirror/.test(n)) { m = chromeDetail(new THREE.MeshStandardMaterial({ color: '#f6f7f8', metalness: 1, roughness: /mirror/.test(n) ? 0.0 : 0.02, envMapIntensity: 1.55, map: m.map })); }
       else if (opts.cop && /^rim/.test(m.name.toLowerCase())) { m = new THREE.MeshStandardMaterial({ name: m.name, color: '#1d1e20', roughness: 0.45, metalness: 0.3, envMapIntensity: 1 }); }
@@ -977,6 +978,10 @@ function genericCar(gltf, opts = {}) {
       return m;
     });
     if (o.material.length === 1) o.material = o.material[0];
+    // the GLB's normals were quantised to 8 bits: in a mirror clear coat that reads as zigzag reflections across the doors. Rebuild them, smooth up to a 40° crease
+    if ([].concat(o.material).some((m) => m.customProgramCacheKey && /carpaint/.test(m.customProgramCacheKey())) && o.geometry.attributes.position.count < 400000) {
+      const gg = o.geometry.clone(); gg.deleteAttribute('normal'); o.geometry = toCreasedNormals(gg, THREE.MathUtils.degToRad(40));
+    }
   });
   // spin each wheel about its own hub (only nodes that are wheel-sized)
   const wheels = [];
@@ -1052,6 +1057,15 @@ function rebuildTyres(car, letters) {
   }
 }
 rebuildTyres(CARS.A, true); rebuildTyres(CARS.B, false);
+// the race car's sun strip across the top of the windscreen is painted body material lying on the glass: cut it away so the screen is clean
+{ const g = CARS.A.g; g.updateMatrixWorld(true); const inv = g.matrixWorld.clone().invert(), pts = [], nrm = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3(), n = new THREE.Vector3();
+  const tris = (o, fn) => { const M = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld), P = o.geometry.attributes.position, I = o.geometry.index, cnt = I ? I.count : P.count; for (let t = 0; t < cnt; t += 3) { const ia = I ? I.getX(t) : t, ib = I ? I.getX(t + 1) : t + 1, ic = I ? I.getX(t + 2) : t + 2; a.fromBufferAttribute(P, ia).applyMatrix4(M); b.fromBufferAttribute(P, ib).applyMatrix4(M); cc.fromBufferAttribute(P, ic).applyMatrix4(M); n.subVectors(b, a).cross(cc.clone().sub(a)); const ar = n.length(); if (ar > 0) n.divideScalar(ar); fn(t, a, b, cc, n, ar); } };
+  g.traverse((o) => { if (o.isMesh && CARS.A.glass.includes(o.material) && /window/i.test(o.material.name)) tris(o, (t, A, B, C, N, ar) => { const cz = (A.z + B.z + C.z) / 3; const cy = (A.y + B.y + C.y) / 3; if (cz > 0.0 && cz < 0.9 && cy > 0.75 && Math.abs(N.z) > 0.3 && Math.abs(N.y) > 0.3) { pts.push(A.clone(), B.clone(), C.clone()); nrm.addScaledVector(N.z * N.y > 0 ? N : N.clone().negate(), ar); } }); });
+  if (pts.length) { nrm.normalize(); const ctr = pts.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(pts.length), U = new THREE.Vector3(1, 0, 0), V = new THREE.Vector3().crossVectors(nrm, U).normalize();
+    let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9; for (const p of pts) { const d = p.clone().sub(ctr); u0 = Math.min(u0, d.dot(U)); u1 = Math.max(u1, d.dot(U)); v0 = Math.min(v0, d.dot(V)); v1 = Math.max(v1, d.dot(V)); }
+    WS.uWsC.value.copy(ctr); WS.uWsU.value.copy(U); WS.uWsV.value.copy(V); WS.uWsN.value.copy(nrm); WS.uWsR.value.set(u0, u1, v0, v1);
+    const cut = 0;
+    window.__strip = [cut, pts.length]; } }
 for (const k of ['A', 'B']) { const c = CARS[k]; c.root = new THREE.Group(); c.root.add(c.g); scene.add(c.root); c.g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.layers.enable(CAR_LAYER); } }); }
 // the cop's gumball: a flashing red light on the roof
 const gumball = new THREE.PointLight('#ff2010', 0, 40, 1.6);
@@ -1116,7 +1130,8 @@ const muralCarScene = new THREE.Scene();
 const MC_H = new THREE.HemisphereLight('#fff2dc', '#6b4f86', 1.6); muralCarScene.add(MC_H);
 const MC_D = new THREE.DirectionalLight('#fff4e0', 3.2); MC_D.position.set(-40, 60, 50); muralCarScene.add(MC_D);
 const TOON_M = toonClone(CARS.A);
-TOON_M.g.traverse((o) => { if (o.material === inkMat) o.material = muralInk; if (o.isMesh && o.material !== muralInk) for (const m of [].concat(o.material)) m.clippingPlanes = []; });
+const MURAL_CLIP = [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)]; // only what's already through the wall is painted
+TOON_M.g.traverse((o) => { if (o.material === inkMat) o.material = muralInk; if (o.isMesh) for (const m of [].concat(o.material)) m.clippingPlanes = MURAL_CLIP; });
 const muralCar = new THREE.Group(); muralCar.add(TOON_M.g); muralCarScene.add(muralCar);
 const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
 
@@ -1192,13 +1207,13 @@ const GLASS_N = 1400, glassCubes = new THREE.InstancedMesh(new THREE.BoxGeometry
 glassCubes.frustumCulled = false; glassCubes.count = 0; scene.add(glassCubes);
 // brick fragments and half bricks knocked out of the wall
 const brickPieceMat = pbrMat(T_BRICK, 0.15, 0.15, { roughness: 1 });
-const BRICK_N = 120, bricks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.21, 0.065, 0.1), brickPieceMat, BRICK_N); bricks.castShadow = true; bricks.frustumCulled = false; bricks.count = 0; scene.add(bricks);
+const BRICK_N = 300, bricks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.21, 0.065, 0.1), brickPieceMat, BRICK_N); bricks.castShadow = true; bricks.frustumCulled = false; bricks.count = 0; scene.add(bricks);
 // paint chips and trim: real triangles cut from the cop's own front panels
 const CHIPS = [];
 {
   const body = CRUSH.find((c) => /Carrosserie|body|hood/i.test(c.o.name + ' ' + (c.o.material.name || ''))) || CRUSH[0], rr = mulberry32(5), zF = CARS.B.L / 2;
   const cand = []; for (let t = 0; t < body.rest.length / 9; t++) { const z = body.rest[t * 9 + 2]; if (z > zF - 0.9) cand.push(t); }
-  for (let i = 0; i < Math.min(70, cand.length); i++) {
+  for (let i = 0; i < Math.min(150, cand.length); i++) {
     const t = cand[Math.floor(rr() * cand.length)], pts = [0, 1, 2].map((k) => new THREE.Vector3(body.rest[t * 9 + k * 3], body.rest[t * 9 + k * 3 + 1], body.rest[t * 9 + k * 3 + 2]));
     const ctr = pts[0].clone().add(pts[1]).add(pts[2]).multiplyScalar(1 / 3), g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => p.sub(ctr).multiplyScalar(1 + rr() * 1.5)));
     g.computeVertexNormals();
@@ -1224,7 +1239,7 @@ function crashEvent(imp, carMatrix) {
   const rr = mulberry32(99);
   // torn-off grille and headlights: keep their world pose, then let them fly
   for (const D of DETACH) { D.o.updateWorldMatrix(true, false); scene.attach(D.o); D.free = true; D.v.set((rr() - 0.5) * 3, 1.5 + rr() * 2.5, 2.5 + rr() * 3.5); D.w.set((rr() - 0.5) * 8, (rr() - 0.5) * 8, (rr() - 0.5) * 8); }
-  for (const C of CHIPS) { C.p.copy(C.local).applyMatrix4(carMatrix); C.v.set((rr() - 0.5) * 6, 1 + rr() * 5, 1.5 + rr() * 6); C.r.set(rr() * 6, rr() * 6, rr() * 6); C.w.set((rr() - 0.5) * 30, (rr() - 0.5) * 30, (rr() - 0.5) * 30); C.m.visible = true; }
+  for (const C of CHIPS) { C.p.copy(C.local).applyMatrix4(carMatrix); C.v.set((rr() - 0.5) * 10, 1.5 + rr() * 7, 2.5 + rr() * 9); C.r.set(rr() * 6, rr() * 6, rr() * 6); C.w.set((rr() - 0.5) * 30, (rr() - 0.5) * 30, (rr() - 0.5) * 30); C.m.visible = true; }
   glassParts.length = 0;
   const cq = new THREE.Quaternion(), cs = new THREE.Vector3(), cpos = new THREE.Vector3(); carMatrix.decompose(cpos, cq, cs);
   const burst = GLASS_MESH.filter((g) => !g.front), totA = burst.reduce((s, g) => s + g.area, 0);
@@ -1240,16 +1255,19 @@ function crashEvent(imp, carMatrix) {
     const s = 0.006 + rr() * 0.011;
     glassParts.push({ p: lp.applyMatrix4(carMatrix), v: lv.applyQuaternion(cq), r: new THREE.Euler(rr() * 6, rr() * 6, rr() * 6), w: new THREE.Vector3((rr() - 0.5) * 30, (rr() - 0.5) * 30, (rr() - 0.5) * 30), s });
   }
-  if (LOOSE) { // the wheel: tear it off, bounce it back off the wall and out to the side
-    const L = LOOSE, w = L.w; w.updateWorldMatrix(true, false); w.getWorldPosition(L.p); scene.attach(w); w.userData.free = true; L.free = true; L.rolling = false;
+  if (LOOSE) { // the wheel: the front one nearer the camera tears off and comes straight at the lens
+    const L = LOOSE, near = CARS.B.wheels.filter((q) => q.position.z > 0).map((q) => { q.updateWorldMatrix(true, false); return [q, q.getWorldPosition(new THREE.Vector3()).distanceTo(camera.position)]; }).sort((a, b) => a[1] - b[1])[0];
+    if (near) { L.w = near[0]; L.parent = near[0].parent; L.m = near[0].matrix.clone(); L.side = Math.sign(near[0].position.x) || 1; }
+    const w = L.w; w.updateWorldMatrix(true, false); w.getWorldPosition(L.p); scene.attach(w); w.userData.free = true; L.free = true; L.rolling = false;
     if (w.userData.blur) for (const d of w.userData.blur) d.material.opacity = 0;
     { const ty = w.children.find((o) => o.name === 'tyre_lathe'); if (ty) ty.rotation.x = 0; if (w.userData.tyreU) w.userData.tyreU.value = 0; }
-    const sx = Math.sign(L.p.x - cpos.x) || 1; // bounce back off the wall (+z) and out to the wheel's own side
-    L.v.set(sx * (1.9 + rr() * 0.3), 3.0 + rr() * 0.4, 1.0 + rr() * 0.3);
+    const toCam = new THREE.Vector3().subVectors(camera.position, L.p).setY(0), dist = toCam.length(); toCam.normalize();
+    const side = new THREE.Vector3(-toCam.z, 0, toCam.x).multiplyScalar(1.1), vH = 15;
+    L.v.copy(toCam).multiplyScalar(vH).addScaledVector(side, 1).setY(3.4 + 9.81 * dist / vH * 0.18); // a low arc that reaches the lens before it lands
     L.yaw = Math.atan2(L.v.x, L.v.z); L.lean = 0.25 * L.side; L.leanV = 0; L.spin = 0; L.om = 28;
   }
   brickParts.length = 0;
-  for (let i = 0; i < BRICK_N; i++) { const s = rr() < 0.25 ? 1 : 0.35 + rr() * 0.5; brickParts.push({ p: new THREE.Vector3(imp.x + (rr() - 0.5) * 2.4, 0.15 + rr() * 1.4, 0.12), v: new THREE.Vector3((rr() - 0.5) * 3.5, rr() * 2.5, 0.8 + rr() * 3.5), r: new THREE.Euler(rr() * 6, rr() * 6, rr() * 6), w: new THREE.Vector3((rr() - 0.5) * 12, (rr() - 0.5) * 12, (rr() - 0.5) * 12), s }); }
+  for (let i = 0; i < BRICK_N; i++) { const s = rr() < 0.25 ? 1 : 0.35 + rr() * 0.5; brickParts.push({ p: new THREE.Vector3(imp.x + (rr() - 0.5) * 3.0, 0.15 + rr() * 1.7, 0.12), v: new THREE.Vector3((rr() - 0.5) * 7, rr() * 5, 1.5 + rr() * 7), r: new THREE.Euler(rr() * 6, rr() * 6, rr() * 6), w: new THREE.Vector3((rr() - 0.5) * 12, (rr() - 0.5) * 12, (rr() - 0.5) * 12), s }); }
 }
 function stepLoose(dt) {
   const L = LOOSE; if (!L || !L.free || dt <= 0) return;
@@ -1325,20 +1343,21 @@ const CONES = [].map(([x, z]) => {
   g.position.set(x, 0, z); scene.add(g); return { g, home: new THREE.Vector3(x, 0, z), v: new THREE.Vector3(), w: new THREE.Vector3(), r: new THREE.Euler(), hit: false };
 });
 // skid marks: dark rubber ribbons laid down behind the braking wheels
-const SKID_MAX = 260;
-const skids = [0, 1, 2, 3].map(() => {
+const SKID_MAX = 700;
+const skids = [0, 1, 2, 3, 4, 5, 6, 7].map(() => { // 0-3 the cop, 4-7 the Mustang
   const g = new THREE.BufferGeometry(), pos = new Float32Array(SKID_MAX * 2 * 3), al = new Float32Array(SKID_MAX * 2), idx = [];
   for (let i = 0; i < SKID_MAX - 1; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('alpha', new THREE.BufferAttribute(al, 1)); g.setIndex(idx); g.setDrawRange(0, 0);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, vertexShader: 'attribute float alpha; varying float vA; void main(){ vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'varying float vA; void main(){ gl_FragColor = vec4(.02, .018, .016, vA); }' }));
   m.frustumCulled = false; scene.add(m); return { g, n: 0, last: null };
 });
-function skidAt(k, p, w, a) {
-  const S = skids[k]; if (S.n >= SKID_MAX) return;
+function skidAt(k, p, w, a, px = 1, pz = 0) { // a rubber ribbon w wide across (px, pz); a gap in the trail starts a fresh stroke
+  const S = skids[k]; if (S.n >= SKID_MAX - 1) return;
   if (S.last && S.last.distanceTo(p) < 0.12) return;
-  const pos = S.g.attributes.position.array, al = S.g.attributes.alpha.array, i = S.n * 2;
-  pos[i * 3] = p.x - w; pos[i * 3 + 1] = 0.035; pos[i * 3 + 2] = p.z; pos[i * 3 + 3] = p.x + w; pos[i * 3 + 4] = 0.035; pos[i * 3 + 5] = p.z;
-  al[i] = al[i + 1] = a; S.n++; S.last = p.clone();
+  const pos = S.g.attributes.position.array, al = S.g.attributes.alpha.array;
+  const put = (aa) => { const i = S.n * 2; pos[i * 3] = p.x - w * px; pos[i * 3 + 1] = 0.035; pos[i * 3 + 2] = p.z - w * pz; pos[i * 3 + 3] = p.x + w * px; pos[i * 3 + 4] = 0.035; pos[i * 3 + 5] = p.z + w * pz; al[i] = al[i + 1] = aa; S.n++; };
+  if (S.last && S.last.distanceTo(p) > 0.8) put(0);
+  put(a * (0.8 + 0.2 * Math.random())); S.last = p.clone();
   S.g.attributes.position.needsUpdate = S.g.attributes.alpha.needsUpdate = true; S.g.setDrawRange(0, Math.max(0, (S.n - 1) * 6));
 }
 function resetCrash() {
@@ -1396,7 +1415,7 @@ function stepSparks(dt) {
 }
 
 // ============================================================================ live reflections: a cube map captured at the car, so chrome and paint reflect the real desert, road and wall
-const cubeRT = new THREE.WebGLCubeRenderTarget(384, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+const cubeRT = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
 const cubeCam = new THREE.CubeCamera(0.6, 4000, cubeRT); scene.add(cubeCam);
 for (const k of ['A', 'B']) CARS[k].g.traverse((o) => { if (o.isMesh && !o.userData.skip) for (const m of [].concat(o.material)) if (m.isMeshStandardMaterial) { m.envMap = cubeRT.texture; } });
 // spin blur: at speed a real wheel smears into a disc; aliased spokes would look frozen
@@ -1541,29 +1560,70 @@ const RADIO = (() => {
 // ============================================================================ the big red button, bolted under the dash on the driver's side ("WALL")
 const BTN = (() => {
   const root = new THREE.Group(); root.position.set(-0.19, -0.165, 0.07); root.scale.setScalar(0.5); RADIO.g.add(root);
-  const hazard = canvasTex(512, 512, (x, w, h) => {
-    x.fillStyle = '#d29a17'; x.fillRect(0, 0, w, h); x.save(); x.beginPath(); x.rect(0, 0, w, h); x.rect(70, 70, w - 140, h - 140); x.clip('evenodd');
-    x.fillStyle = '#16140f'; for (let i = -w; i < w * 2; i += 64) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 32, 0); x.lineTo(i + 32 - h, h); x.lineTo(i - h, h); x.fill(); } x.restore();
-    const rr = mulberry32(9); for (let i = 0; i < 1600; i++) { x.fillStyle = `rgba(${90 + rr() * 60},${50 + rr() * 30},20,${rr() * 0.2})`; x.beginPath(); x.arc(rr() * w, rr() * h, rr() * 3, 0, 7); x.fill(); }
-  });
-  const paint = new THREE.MeshStandardMaterial({ color: '#d29a17', roughness: 0.45, metalness: 0.2 }), top = new THREE.MeshStandardMaterial({ map: hazard, roughness: 0.4, metalness: 0.2 });
-  const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.13, 0.3).translate(0, 0.065, 0), [paint, paint, top, paint, paint, paint]); root.add(box);
-  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.015, 0.36).translate(0, -0.008, -0.03), new THREE.MeshStandardMaterial({ color: '#2b2a28', roughness: 0.5, metalness: 0.6 })); root.add(bracket);
-  const chromeM = new THREE.MeshStandardMaterial({ color: '#f0f0f0', metalness: 1, roughness: 0.12, envMapIntensity: 1.4 });
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.104, 0.011, 18, 72).rotateX(-Math.PI / 2), chromeM); ring.position.y = 0.136; root.add(ring);
+  const rr = mulberry32(9);
+  // worn painted steel: chipped edges down to grey metal, rust in the chips, scratches, grime; colour + roughness + height→normal from the same canvas
+  const wearSet = (draw, W = 512, H = 512) => {
+    const col = document.createElement('canvas'), hgt = document.createElement('canvas'), rgh = document.createElement('canvas'); for (const cv of [col, hgt, rgh]) { cv.width = W; cv.height = H; }
+    const cx = col.getContext('2d'), hx = hgt.getContext('2d'), gx = rgh.getContext('2d');
+    hx.fillStyle = '#808080'; hx.fillRect(0, 0, W, H); gx.fillStyle = 'rgb(0,110,0)'; gx.fillRect(0, 0, W, H);
+    draw(cx, hx, gx, W, H);
+    // chips, concentrated along the edges
+    for (let i = 0; i < 260; i++) { const e = rr(), side = Math.floor(rr() * 4), t = rr(), d = Math.pow(rr(), 3) * W * 0.12, px = side === 0 ? d : side === 1 ? W - d : t * W, py = side === 2 ? d : side === 3 ? H - d : t * H, r = 2 + Math.pow(e, 2) * 12;
+      cx.fillStyle = rr() < 0.4 ? '#7a4a2a' : '#8d8b86'; cx.beginPath(); for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283, q = r * (0.6 + rr() * 0.6); k ? cx.lineTo(px + Math.cos(a) * q, py + Math.sin(a) * q) : cx.moveTo(px + Math.cos(a) * q, py + Math.sin(a) * q); } cx.fill();
+      hx.fillStyle = '#5a5a5a'; hx.beginPath(); hx.arc(px, py, r, 0, 7); hx.fill(); gx.fillStyle = 'rgb(0,170,0)'; gx.beginPath(); gx.arc(px, py, r, 0, 7); gx.fill(); }
+    for (let i = 0; i < 70; i++) { const sx = rr() * W, sy = rr() * H, l = 20 + rr() * 90, a = rr() * 6.28; cx.strokeStyle = 'rgba(220,215,200,0.35)'; cx.lineWidth = 0.8; cx.beginPath(); cx.moveTo(sx, sy); cx.lineTo(sx + Math.cos(a) * l, sy + Math.sin(a) * l); cx.stroke(); hx.strokeStyle = '#6a6a6a'; hx.lineWidth = 1; hx.beginPath(); hx.moveTo(sx, sy); hx.lineTo(sx + Math.cos(a) * l, sy + Math.sin(a) * l); hx.stroke(); }
+    const gr = cx.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, 'rgba(40,25,10,0)'); gr.addColorStop(1, 'rgba(40,25,10,0.35)'); cx.fillStyle = gr; cx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 900; i++) { cx.fillStyle = `rgba(60,40,20,${rr() * 0.12})`; cx.fillRect(rr() * W, rr() * H, 2 + rr() * 6, 2 + rr() * 6); }
+    const hd = hx.getImageData(0, 0, W, H).data, nimg = hx.createImageData(W, H), at = (x, y) => hd[(((y + H) % H) * W + ((x + W) % W)) * 4] / 255;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const dx = (at(x + 1, y) - at(x - 1, y)) * 3, dy = (at(x, y + 1) - at(x, y - 1)) * 3, l = Math.hypot(dx, dy, 1), i = (y * W + x) * 4; nimg.data[i] = (-dx / l * 0.5 + 0.5) * 255; nimg.data[i + 1] = (dy / l * 0.5 + 0.5) * 255; nimg.data[i + 2] = (1 / l * 0.5 + 0.5) * 255; nimg.data[i + 3] = 255; }
+    hx.putImageData(nimg, 0, 0);
+    const map = new THREE.CanvasTexture(col); map.colorSpace = THREE.SRGBColorSpace; const nrm = new THREE.CanvasTexture(hgt), rgm = new THREE.CanvasTexture(rgh); for (const t of [map, nrm, rgm]) t.anisotropy = Math.min(8, ANISO);
+    return new THREE.MeshStandardMaterial({ map, normalMap: nrm, roughnessMap: rgm, roughness: 1, metalness: 0.25, envMapIntensity: 0.9 });
+  };
+  const sideM = wearSet((cx, hx, gx, W, H) => { cx.fillStyle = '#d29a17'; cx.fillRect(0, 0, W, H); cx.fillStyle = 'rgba(30,20,8,0.85)'; cx.font = 'bold 54px Helvetica, Arial, sans-serif'; cx.textAlign = 'center'; cx.fillText('DANGER', W / 2, H * 0.62); cx.font = 'bold 26px Helvetica, Arial, sans-serif'; cx.fillText('DO NOT PRESS', W / 2, H * 0.78); });
+  const topM = wearSet((cx, hx, gx, W, H) => { cx.fillStyle = '#d29a17'; cx.fillRect(0, 0, W, H); cx.save(); cx.beginPath(); cx.rect(0, 0, W, H); cx.rect(70, 70, W - 140, H - 140); cx.clip('evenodd'); cx.fillStyle = '#16140f'; for (let i = -W; i < W * 2; i += 64) { cx.beginPath(); cx.moveTo(i, 0); cx.lineTo(i + 32, 0); cx.lineTo(i + 32 - H, H); cx.lineTo(i - H, H); cx.fill(); } cx.restore();
+    for (const [px, py] of [[36, 36], [W - 36, 36], [36, H - 36], [W - 36, H - 36]]) { const g = cx.createRadialGradient(px - 3, py - 3, 1, px, py, 12); g.addColorStop(0, '#f2f2f0'); g.addColorStop(1, '#6d6d6a'); cx.fillStyle = g; cx.beginPath(); cx.arc(px, py, 12, 0, 7); cx.fill(); cx.strokeStyle = '#2a2a28'; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(px - 8, py); cx.lineTo(px + 8, py); cx.moveTo(px, py - 8); cx.lineTo(px, py + 8); cx.stroke(); hx.fillStyle = '#c0c0c0'; hx.beginPath(); hx.arc(px, py, 12, 0, 7); hx.fill(); gx.fillStyle = 'rgb(0,60,0)'; gx.beginPath(); gx.arc(px, py, 12, 0, 7); gx.fill(); } });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.13, 0.3).translate(0, 0.065, 0), [sideM, sideM, topM, sideM, sideM, sideM]); root.add(box);
+  // base bracket: rusty dark steel, bolted
+  const steelM = wearSet((cx, hx, gx, W, H) => { cx.fillStyle = '#34322f'; cx.fillRect(0, 0, W, H); for (let i = 0; i < 160; i++) { const g = cx.createRadialGradient(0, 0, 0, 0, 0, 20); g.addColorStop(0, 'rgba(120,60,25,0.5)'); g.addColorStop(1, 'rgba(120,60,25,0)'); cx.save(); cx.translate(rr() * W, rr() * H); cx.fillStyle = g; cx.fillRect(-20, -20, 40, 40); cx.restore(); } });
+  steelM.metalness = 0.6;
+  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.016, 0.38).translate(0, -0.008, -0.03), steelM); root.add(bracket);
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.016).translate(0, -0.06, -0.212), steelM); root.add(lip);
+  const chromeM = new THREE.MeshPhysicalMaterial({ color: '#efefed', metalness: 1, roughness: 0.14, envMapIntensity: 1.5, clearcoat: 0.3 });
+  for (const [x, z] of [[-0.16, 0.13], [0.16, 0.13], [-0.16, -0.19], [0.16, -0.19]]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 6), chromeM); b.position.set(x, 0.004, z); root.add(b); }
+  // knurled chrome guard ring
+  const ringG = new THREE.TorusGeometry(0.104, 0.012, 20, 180).rotateX(-Math.PI / 2); { const p = ringG.attributes.position; for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getZ(i), p.getX(i)), r = Math.hypot(p.getX(i), p.getZ(i)); if (r > 0.108) { const k = 1 - 0.012 * (Math.round((a + Math.PI) / (2 * Math.PI) * 120) % 2); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } } ringG.computeVertexNormals(); }
+  const ring = new THREE.Mesh(ringG, chromeM); ring.position.y = 0.136; root.add(ring);
   const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.104, 0.012, 64), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.6 })); seat.position.y = 0.136; root.add(seat);
   const cap = new THREE.Group(); cap.position.y = 0.142; root.add(cap);
+  // the dome: moulded red lens with fresnel rings, fine scratches, a chrome reflector and bulb inside
+  const lensN = canvasTex(512, 512, (x, w, h) => { const im = x.createImageData(w, h); for (let y = 0; y < h; y++) for (let X = 0; X < w; X++) { const dx = X - w / 2, dy = y - h / 2, r = Math.hypot(dx, dy), s = Math.cos(r * 0.42) * 0.5, i = (y * w + X) * 4; im.data[i] = 128 + (dx / (r + 1e-3)) * s * 90; im.data[i + 1] = 128 + (dy / (r + 1e-3)) * s * 90; im.data[i + 2] = 255; im.data[i + 3] = 255; } x.putImageData(im, 0, 0); }, false);
+  const lensR = canvasTex(512, 512, (x, w, h) => { x.fillStyle = 'rgb(0,30,0)'; x.fillRect(0, 0, w, h); for (let i = 0; i < 140; i++) { x.strokeStyle = `rgba(0,${120 + rr() * 100},0,0.7)`; x.lineWidth = 0.7; x.beginPath(); const sx = rr() * w, sy = rr() * h; x.moveTo(sx, sy); x.lineTo(sx + (rr() - 0.5) * 120, sy + (rr() - 0.5) * 120); x.stroke(); } for (let i = 0; i < 10; i++) { const g = x.createRadialGradient(0, 0, 0, 0, 0, 40); g.addColorStop(0, 'rgba(0,140,0,0.5)'); g.addColorStop(1, 'rgba(0,140,0,0)'); x.save(); x.translate(rr() * w, rr() * h); x.fillStyle = g; x.fillRect(-40, -40, 80, 80); x.restore(); } }, false);
   const prof = [[0.0, 0.0], [0.091, 0.0], [0.093, 0.012], [0.091, 0.03], [0.083, 0.042], [0.068, 0.0485], [0.04, 0.0502], [0.0, 0.0505]].map(([r, y]) => new THREE.Vector2(r, y));
-  const domeMat = new THREE.MeshPhysicalMaterial({ color: '#8a0200', emissive: '#ff0a02', emissiveIntensity: 0.2, roughness: 0.1, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, opacity: 0.86, envMapIntensity: 0.55, specularIntensity: 0.5, side: THREE.DoubleSide, depthWrite: false });
-  const dome = new THREE.Mesh(new THREE.LatheGeometry(prof, 96), domeMat); dome.renderOrder = 2; cap.add(dome);
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.022, 24, 16), new THREE.MeshStandardMaterial({ color: '#ff6a50', emissive: '#ff2a10', emissiveIntensity: 1 })); bulb.position.y = 0.018; cap.add(bulb);
+  const domeGeo = new THREE.LatheGeometry(prof, 128); { const p = domeGeo.attributes.position, uv = domeGeo.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 0.19 + 0.5, p.getZ(i) / 0.19 + 0.5); }
+  const domeMat = new THREE.MeshPhysicalMaterial({ color: '#8a0200', emissive: '#ff0a02', emissiveIntensity: 0.2, roughness: 1, roughnessMap: lensR, normalMap: lensN, normalScale: new THREE.Vector2(0.35, 0.35), metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, transparent: true, opacity: 0.84, envMapIntensity: 0.6, specularIntensity: 0.6, side: THREE.DoubleSide, depthWrite: false });
+  const dome = new THREE.Mesh(domeGeo, domeMat); dome.renderOrder = 2; cap.add(dome);
+  const refl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.03, 0.03, 48, 1, true).translate(0, 0.016, 0), new THREE.MeshStandardMaterial({ color: '#dddddd', metalness: 1, roughness: 0.2, side: THREE.DoubleSide })); cap.add(refl);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.02, 24, 16).scale(1, 1.3, 1), new THREE.MeshStandardMaterial({ color: '#ff8a70', emissive: '#ff2a10', emissiveIntensity: 1 })); bulb.position.y = 0.02; cap.add(bulb);
   const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.012, 32), chromeM); socket.position.y = 0.006; cap.add(socket);
-  const label = canvasTex(512, 512, (x, w, h) => { x.clearRect(0, 0, w, h); x.fillStyle = 'rgba(255,248,236,0.93)'; x.font = 'bold 150px Helvetica, Arial Black, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('WALL', w / 2, h / 2 + 6); x.strokeStyle = 'rgba(255,248,236,0.9)'; x.lineWidth = 10; x.beginPath(); x.arc(w / 2, h / 2, 228, 0, 7); x.stroke(); });
+  const label = canvasTex(512, 512, (x, w, h) => { x.clearRect(0, 0, w, h); x.fillStyle = 'rgba(255,248,236,0.93)'; x.font = 'bold 150px Helvetica, Arial Black, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('WALL', w / 2, h / 2 + 6); x.strokeStyle = 'rgba(255,248,236,0.9)'; x.lineWidth = 10; x.beginPath(); x.arc(w / 2, h / 2, 228, 0, 7); x.stroke();
+    x.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(0,0,0,${rr() * 0.6})`; x.fillRect(rr() * w, rr() * h, 1 + rr() * 4, 1 + rr() * 4); } });
   const lab = new THREE.Mesh(new THREE.CircleGeometry(0.06, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: label, transparent: true, roughness: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })); lab.position.y = 0.0508; lab.renderOrder = 3; cap.add(lab);
   const lamp = new THREE.PointLight('#ff2a10', 0, 0.6, 2); lamp.position.y = 0.17; root.add(lamp);
   root.traverse((o) => { if (o.isMesh) { o.receiveShadow = true; o.layers.enable(CAR_LAYER); o.userData.skip = true; } });
   const _t = new THREE.Vector3();
-  return { root, cap, top: (v = _t) => cap.localToWorld(v.set(0, 0.05, 0)), set(blink, press) { cap.position.y = 0.142 - 0.024 * press; domeMat.emissiveIntensity = 0.15 + 2.6 * blink; bulb.material.emissiveIntensity = 0.6 + 14 * blink; lamp.intensity = 0.25 * blink; } };
+  // the console it's bolted to: a carpeted tray and the trim beside it (only shown in the close-ups, where the car's own
+  // cabin floor is hidden to get the camera in; without them you'd look straight through to the road)
+  const well = new THREE.Group(); RADIO.g.add(well); well.visible = false;
+  { const c = document.createElement('canvas'); c.width = c.height = 512; const q = c.getContext('2d'), rr = mulberry32(77); q.fillStyle = '#1d1511'; q.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 60000; i++) { const v = 14 + rr() * 22 | 0; q.fillStyle = `rgba(${v + 9},${v + 4},${v},${0.35 + rr() * 0.5})`; q.fillRect(rr() * 512, rr() * 512, 1 + rr() * 1.6, 1 + rr() * 1.6); }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.colorSpace = THREE.SRGBColorSpace;
+    const carpet = new THREE.MeshStandardMaterial({ map: t, roughness: 1, metalness: 0, bumpMap: t, bumpScale: 0.6 });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4).rotateX(-Math.PI / 2), carpet); floor.position.set(-0.2, -0.1745, 0.5); floor.receiveShadow = true; floor.name = 'btn_carpet'; well.add(floor);
+    const trim = new THREE.MeshStandardMaterial({ color: '#141312', roughness: 0.55, metalness: 0 });
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.9, 1.6), trim); side.position.set(-0.78, 0.2, 0.55); well.add(side);
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.03, 0.03), trim); lip.position.set(-0.1, -0.16, 0.92); well.add(lip); }
+  return { root, cap, well, top: (v = _t) => cap.localToWorld(v.set(0, 0.05, 0)), set(blink, press) { cap.position.y = 0.142 - 0.024 * press; domeMat.emissiveIntensity = 0.15 + 2.6 * blink; bulb.material.emissiveIntensity = 0.6 + 14 * blink; lamp.intensity = 0.25 * blink; } };
 })();
 
 // ============================================================================ timeline (story time s; slow motion scales how fast s runs)
@@ -1572,26 +1632,32 @@ TOON_A.g.traverse((o) => { if (o.isMesh) o.layers.enable(CAR_LAYER); });
 const LA = CARS.A.L, LB = CARS.B.L, A_V = 44;
 // storyboard: Mustang close → radio → cop with lights → lights in the Mustang's glass → crane out over the long empty road
 //             → the WALL button → the wall rises out of the road → the Mustang goes through the painting → the cop doesn't
-const T_RADIO = 2.6, T_COP = 5.0, T_GLASS = 7.2, T_PAN = 9.4, T_BTN = 15.0, T_PRESS = 16.05, T_WALLSHOT = 17.0, T_RISE0 = 17.35, T_RISE1 = 19.7, T_APPR = 20.6;
-const S_ENTER = 21.6, A_Z0 = S_ENTER * A_V + LA / 2;
-const S_W0 = (A_Z0 - LA / 2 - 30) / A_V, S_W1 = (A_Z0 - LA / 2 - 9) / A_V, S_HIDE = (A_Z0 + LA / 2 + 0.6) / A_V;
+const T_RADIO = 2.6, T_COP = 5.0, T_GLASS = 7.2, T_PAN = 9.4, T_BTN = 15.0, T_WALLSHOT = 17.0, T_RISE0 = 17.35, T_RISE1 = 19.7, T_APPR = 20.6;
+let T_PRESS = 16.05; const T_PRESS0 = 16.05, T_HOLD = T_PRESS0 - 0.06, T_WINDOW = 5; // the player gets five seconds to hit the button
+const S_ENTER = 21.6, T_PUSH = 0.12, P_MAX = 1.35, S_TOUCH = S_ENTER - T_PUSH, A_Z0 = S_TOUCH * A_V + LA / 2; // nose meets the wall at S_TOUCH, stretches it, breaks through at S_ENTER
+const P_TAU = P_MAX / A_V, pushP = (t) => P_MAX * (1 - Math.exp(-clamp(t, 0, T_PUSH) / P_TAU)) / (1 - Math.exp(-T_PUSH / P_TAU)); // hits at full speed, the sheet brakes it to a stop
+const heroZ = (s) => s < S_TOUCH ? A_Z0 - A_V * s : s < S_ENTER ? LA / 2 - pushP(s - S_TOUCH) : LA / 2 - P_MAX - A_V * (s - S_ENTER);
+const S_W0 = (A_Z0 - LA / 2 - 30) / A_V, S_W1 = (A_Z0 - LA / 2 - 9) / A_V, S_HIDE = S_ENTER + (LA - P_MAX + 0.6) / A_V;
 // the cop: right on his tail at first, losing ground while the wall comes up, then he can't stop for it
-const B_V = 44, B_DEC = 9.5, B_BRAKE_F = 32, B_T1 = 20.0, gapB = (s) => 26 + 234 * smooth(12.5, B_T1, s);
-const zB1 = A_Z0 - A_V * B_T1 + gapB(B_T1), B_S0 = 0;
-const S_BRAKE = B_T1 + (zB1 - LB / 2 - B_BRAKE_F) / B_V;
-const TAU_I = (B_V - Math.sqrt(B_V * B_V - 2 * B_DEC * (B_BRAKE_F - 0.1))) / B_DEC, V_IMPACT = B_V - B_DEC * TAU_I, S_IMPACT = S_BRAKE + TAU_I;
+// the cop: glued to the Mustang's tail until the wall is up. Then he stamps on the brakes (skidding), crawls while the Mustang
+// vanishes into the painting, decides it's a real tunnel, floors it, and hits the wall at full throttle.
+const B_V = 44, B_GAP = 26, B_SLOW = 12, B_BRK = 1.5, B_ACC = 11, B_S0 = 0, B_GO = S_HIDE + 1.9;
+const COPRUN = (() => { const dt = 0.002, zs = [], vs = []; let s = T_RISE1, z = A_Z0 - A_V * T_RISE1 + B_GAP, v = B_V;
+  while (z - LB / 2 > 0.1 && zs.length < 200000) { zs.push(z); vs.push(v); if (s < T_RISE1 + B_BRK) v = lerp(B_V, B_SLOW, (s - T_RISE1) / B_BRK); else if (s >= B_GO) v += B_ACC * dt; z -= v * dt; s += dt; }
+  return { zs, vs, dt, s, v }; })();
 const riseK = (s) => { const x = clamp((s - T_RISE0) / (T_RISE1 - T_RISE0)); return x <= 0 ? 0 : 1 - Math.pow(1 - x, 2.2); };
-const S_END = S_IMPACT + 7.5, CRUSH_MAX = Math.min(0.95, 0.04 * V_IMPACT);
+const S_IMPACT = COPRUN.s, V_IMPACT = COPRUN.v, S_BRAKE = T_RISE1, S_CRASHSHOT = S_IMPACT - 2.2;
+const S_END = S_IMPACT + 7.5, CRUSH_MAX = Math.min(1.2, 0.045 * V_IMPACT);
 const slowWin = (s, a0, a1, b0, b1, lo) => lo + (1 - lo) * clamp(1 - smooth(a0, a1, s) + smooth(b0, b1, s));
-const timeScale = (s) => Math.min(slowWin(s, S_ENTER - 0.5, S_ENTER - 0.06, S_HIDE + 0.25, S_HIDE + 0.9, 0.14), slowWin(s, S_IMPACT - 0.3, S_IMPACT - 0.04, S_IMPACT + 0.55, S_IMPACT + 1.0, 0.18));
+const timeScale = (s) => Math.min(slowWin(s, S_TOUCH - 0.45, S_TOUCH - 0.02, S_HIDE + 0.25, S_HIDE + 0.9, 0.14), slowWin(s, S_IMPACT - 0.3, S_IMPACT - 0.04, S_IMPACT + 0.55, S_IMPACT + 1.0, 0.18));
+const MEM_RT = (() => { const ds = 0.0005, n = Math.ceil(3 / ds), a = new Float32Array(n + 1); for (let i = 1; i <= n; i++) a[i] = a[i - 1] + ds / timeScale(S_ENTER + i * ds); return (s) => a[clamp(Math.floor((s - S_ENTER) / ds), 0, n)]; })(); // real seconds since the break-through
 // how far the painted car has driven (integrated once: fast like the real one, settling into a cartoon cruise)
-const MD = (() => { const ds = 0.002, n = Math.ceil(8 / ds), a = new Float32Array(n + 1); for (let i = 1; i <= n; i++) { const s = S_ENTER + i * ds; a[i] = a[i - 1] + lerp(A_V, 15, smooth(S_ENTER, S_ENTER + 0.5, s)) * ds; } return (s) => (s <= S_ENTER ? 0 : a[Math.min(n, Math.floor((s - S_ENTER) / 0.002))]); })();
-const M_LEN = muralPath.getLength(), M_START = 12 - (-13.75 + LA / 2), M_GONE = (() => { for (let i = 0; i <= 2000; i++) { const t = i / 2000; if (muralPath.getPointAt(t).z <= TUN.zExit + 0.5) return t * M_LEN; } return M_LEN - 2; })(); // gone the moment it's out of the tunnel
+const MD = (() => { const ds = 0.002, n = Math.ceil(8 / ds), a = new Float32Array(n + 1); for (let i = 1; i <= n; i++) { const s = S_ENTER + i * ds; a[i] = a[i - 1] + lerp(A_V, 24, smooth(S_ENTER, S_ENTER + 0.5, s)) * ds; } return (s) => (s <= S_ENTER ? 0 : a[Math.min(n, Math.floor((s - S_ENTER) / 0.002))]); })();
+const M_LEN = muralPath.getLength(), M_START = 12 - LA / 2 + P_MAX, M_GONE = (() => { for (let i = 0; i <= 2000; i++) { const t = i / 2000; if (muralPath.getPointAt(t).z <= TUN.zExit + 0.5) return t * M_LEN; } return M_LEN - 2; })(); // gone the moment it's out of the tunnel
 function carB(s) { // centre z, speed, braking flag, post-impact tau
-  if (s < B_T1) return { z: A_Z0 - A_V * s + gapB(s), v: B_V, brake: 0, tau: -1, vis: true };
-  if (s < S_BRAKE) return { z: zB1 - B_V * (s - B_T1), v: B_V, brake: 0, tau: -1, vis: true };
-  if (s < S_IMPACT) { const t = s - S_BRAKE; return { z: B_BRAKE_F + LB / 2 - (B_V * t - 0.5 * B_DEC * t * t), v: B_V - B_DEC * t, brake: 1, tau: -1, vis: true }; }
-  const tau = s - S_IMPACT, c = CRUSH_MAX * (1 - Math.pow(1 - clamp(tau / 0.09), 2)), reb = tau > 0.09 ? 0.9 * (1 - Math.exp(-(tau - 0.09) * 2.6)) : 0;
+  if (s < T_RISE1) return { z: A_Z0 - A_V * s + B_GAP, v: B_V, brake: 0, tau: -1, vis: true };
+  if (s < S_IMPACT) { const k = Math.min(COPRUN.zs.length - 1, Math.floor((s - T_RISE1) / COPRUN.dt)); return { z: COPRUN.zs[k], v: COPRUN.vs[k], brake: s < T_RISE1 + B_BRK ? 1 : 0, tau: -1, vis: true }; }
+  const tau = s - S_IMPACT, c = CRUSH_MAX * (1 - Math.pow(1 - clamp(tau / 0.07), 2)), reb = tau > 0.07 ? 1.4 * (1 - Math.exp(-(tau - 0.07) * 2.2)) : 0;
   return { z: 0.1 + LB / 2 - c + reb, v: 0, brake: 0, tau, c, vis: true };
 }
 
@@ -1627,11 +1693,11 @@ function shotAt(s, A, B) { // camera position/target into _cp/_ct; fov, hand-hel
   } else if (s < S_HIDE + 0.15) { // 8: wide, the slow-motion approach and the transformation
     const u = ease((s - T_APPR) / (S_HIDE + 0.15 - T_APPR));
     _cp.set(lerp(-6.5, -5.2, u), lerp(1.5, 1.9, u), lerp(38, 22, u)); _ct.set(lerp(2.2, 0.8, u), lerp(1.2, 2.2, u), lerp(14, 0, u)); fov = lerp(36, 40, u); hand = 0.003; mb = 0.6;
-  } else if (s < S_BRAKE - 2.0) { // 9: the painted car drives off into the painted tunnel
-    const u = ease((s - S_HIDE - 0.15) / (S_BRAKE - 2.0 - S_HIDE - 0.15));
+  } else if (s < S_CRASHSHOT) { // 9: the painted car drives off into the painted tunnel
+    const u = ease((s - S_HIDE - 0.15) / (S_CRASHSHOT - S_HIDE - 0.15));
     _cp.set(lerp(9, 4.5, u), lerp(2.1, 2.3, u), lerp(20, 15.5, u)); _ct.set(lerp(-1.2, -2.2, u), lerp(2.2, 2.8, u), 0); fov = 40; hand = 0.002;
   } else if (s < S_IMPACT + 0.9) { // 10: the cop wasn't in on the joke
-    const u = ease((s - S_BRAKE + 2.0) / (S_IMPACT + 0.9 - S_BRAKE + 2.0));
+    const u = ease((s - S_CRASHSHOT) / (S_IMPACT + 0.9 - S_CRASHSHOT));
     _cp.set(lerp(-10.5, -9.5, u), lerp(1.05, 1.15, u), lerp(17, 15.5, u)); _ct.set(lerp(2.5, 0.8, u), 1.3, lerp(10, 1.5, u)); fov = 40; hand = 0.003; mb = 0.8;
   } else { // 11: aftermath
     const u = ease((s - S_IMPACT - 0.9) / (S_END - S_IMPACT - 0.9));
@@ -1757,24 +1823,24 @@ const SFX = {
 };
 
 // ============================================================================ main loop
-let s = Q.has('s') ? +Q.get('s') : 0, prevS = -1, paused = SHOT && Q.has('s'), free = false, clockT = 0;
+let s = Q.has('failnow') ? T_HOLD : Q.has('s') ? +Q.get('s') : 0, prevS = -1, paused = SHOT && Q.has('s'), free = false, clockT = 0;
 const controls = new OrbitControls(camera, canvas); controls.enabled = false; controls.enableDamping = true;
 const events = [
   [T_RADIO, () => radioOn()],
-  [T_PRESS, () => { SFX.click(); shake.a = 0.01; }],
   [T_RISE0, () => SFX.rumble()],
   [T_RISE1, () => SFX.thunk()],
-  [S_ENTER - 0.01, () => { SFX.boing(); SFX.whistle(); }],
+  [S_TOUCH - 0.002, () => SFX.boing()],
+  [S_ENTER, () => SFX.whistle()],
   [S_ENTER + 0.9, () => SFX.honk()],
   [S_IMPACT, () => {
-    SFX.crash(); shake.a = 0.06;
+    SFX.crash(); shake.a = 0.14;
     const imp = new THREE.Vector3(LANE, 0.6, 0.35), rr = mulberry32(99);
     CARS.B.g.updateWorldMatrix(true, false); crashEvent(imp, CARS.B.g.matrixWorld);
-    for (let i = 0; i < 60; i++) puff(imp.clone().add(new THREE.Vector3((rr() - 0.5) * 2.4, rr() * 1.6, rr() * 0.5)), new THREE.Vector3((rr() - 0.5) * 5, rr() * 2, 0.8 + rr() * 3.5), { size: 0.35 + rr() * 0.6, grow: 2.4, life: 1.8 + rr() * 2, col: rr() < 0.6 ? [0.58, 0.38, 0.3] : [0.62, 0.55, 0.5], a: 0.32, drag: 1.6, rise: 0.15 });
+    for (let i = 0; i < 150; i++) puff(imp.clone().add(new THREE.Vector3((rr() - 0.5) * 2.4, rr() * 1.6, rr() * 0.5)), new THREE.Vector3((rr() - 0.5) * 5, rr() * 2, 0.8 + rr() * 3.5), { size: 0.35 + rr() * 0.6, grow: 2.4, life: 1.8 + rr() * 2, col: rr() < 0.6 ? [0.58, 0.38, 0.3] : [0.62, 0.55, 0.5], a: 0.32, drag: 1.6, rise: 0.15 });
     for (const c of CONES) { const dx = c.home.x - LANE, k = Math.max(0, 1 - Math.abs(dx) / 7); if (k > 0) { c.hit = true; c.v.set(Math.sign(dx || 1) * (2 + 5 * k), 2 + 4 * k * rr(), 2 + 5 * k * rr()); c.w.set((rr() - 0.5) * 14, (rr() - 0.5) * 8, (rr() - 0.5) * 14); } }
   }],
 ];
-const RADIO_HIDE = []; CARS.A.g.traverse((o) => { if (o.isMesh && !o.userData.skip && o.visible && !RADIO.g.children.includes(o) && /interior|black|^$|material$|white|blue/.test([].concat(o.material).map((m) => m.name || '').join(' '))) { let inW = false; for (let p = o; p; p = p.parent) if (CARS.A.wheels.includes(p)) inW = true; if (!inW) RADIO_HIDE.push(o); } });
+const RADIO_HIDE = []; CARS.A.g.traverse((o) => { if (o.isMesh && !o.userData.skip && o.visible && !(() => { for (let p = o; p; p = p.parent) if (p === RADIO.g) return true; return false; })() && /interior|black|^$|material$|white|blue/.test([].concat(o.material).map((m) => m.name || '').join(' '))) { let inW = false; for (let p = o; p; p = p.parent) if (CARS.A.wheels.includes(p)) inW = true; if (!inW) RADIO_HIDE.push(o); } });
 const _m4b = new THREE.Matrix4(), _m4c = new THREE.Matrix4(), _q4b = new THREE.Quaternion();
 const BEAC_L = (() => { const g = CARS.B.g; g.updateMatrixWorld(true); const inv = g.matrixWorld.clone().invert(), r = new THREE.Box3(), b = new THREE.Box3();
   for (const o of CARS.B.beacon || []) (o.userData.blue ? b : r).union(new THREE.Box3().setFromObject(o).applyMatrix4(inv));
@@ -1786,17 +1852,120 @@ function spinWheels(wheels, v, R, dt) { // true rolling rate; a 180° shutter sm
 }
 let cubeTick = 0;
 function updateReflections(focus) {
-  if (Q.has("nocube") || cubeTick++ % 18) return;
-  const hide = [CARS.A.root, CARS.B.root, softPts, sparks, wipeFX, glassShards, ...debris.map((d) => d.im), ...CHUNKS.flatMap((c) => [...c.full, ...c.imp])], vis = hide.map((o) => o.visible);
+  if (Q.has("nocube") || cubeTick++ % 20) return;
+  const hide = [CARS.A.root, CARS.B.root, softPts, sparks, wipeFX, glassShards, ...debris.map((d) => d.im), ...CHUNKS.flatMap((c) => c.full)], vis = hide.map((o) => o.visible);
   hide.forEach((o) => (o.visible = false));
   cubeCam.position.copy(focus).setY(0.9); cubeCam.update(renderer, scene); cubeRT.texture.needsPMREMUpdate = true;
   hide.forEach((o, i) => (o.visible = vis[i]));
 }
 if (!Q.has('noblur')) { addWheelBlur(CARS.A); addWheelBlur(CARS.B); }
-function restart() { radioOff(); s = 0; prevS = -1e-4; resetCrash(); clockT = 0; for (let i = 0; i < SPK_N; i++) spk[i] = null; }
+// ============================================================================ the game: five seconds to hit WALL, or the cop pulls you over
+const GAME = { auto: !Q.has('fail') && !Q.has('manual') && (SHOT || CAPTURE || Q.has('auto') || Q.has('s')), pressed: false, t0: -1, drift: 0, fail: null, failPending: Q.has('failnow') };
+const promptEl = document.getElementById('prompt'), countEl = document.getElementById('count'), bustedEl = document.getElementById('busted');
+function pressButton() {
+  if (GAME.pressed || GAME.fail || s < T_BTN - 0.2) return;
+  GAME.pressed = true; const live = s <= T_HOLD + 0.01; T_PRESS = Math.min(s, T_HOLD) + 0.02;
+  if (live && !GAME.auto) { SFX.click(); shake.a = 0.01; }
+}
+function copSim(o) { // cop pull-over: a dynamic bicycle model with friction-circle tyres (locked wheels slide on kinetic friction)
+  const { zA0, zB0, A_V, LANE, LA, LB } = o, P = Object.assign({ vT: 50, cutLead: 3.0, brk1: 0.9, vSlide: 19, slideSteer: -0.6, hbYaw: 0.7, counter: 0.0, heroGentle: 4.5, rearBias: 0.45, mode: 0, thEnd: 1.6, tGive: 0.7 }, o.P || {});
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const g = 9.81, m = 1950, a = 1.55, b = 1.6, Lw = a + b, Iz = 3600, mu = 0.95, muK = 0.72, h = 0.55;
+  const dt = 1 / 600, N = Math.ceil(12 / dt), S = 4; // store every 4th step (150 Hz)
+  // hero: lifts and brakes gently once he sees he's out of time; hard braking set later
+  let hz = zA0, hv = A_V;
+  let x = LANE, z = zB0, th = 0, vx = 0, vz = -(P.v0B || A_V), r = 0, phase = 0, tPh = 0, tB = -1;
+  let pitch = 0, pitchV = 0, roll = 0, rollV = 0;
+  const out = { t: [], x: [], z: [], th: [], v: [], steer: [], pitch: [], roll: [], lockF: [], lockR: [], slipF: [], slipR: [], hz: [], hv: [] };
+  let delta = 0, lockF = 0, lockR = 0, aLong = 0, aLat = 0;
+  for (let i = 0; i < N; i++) {
+    const t = i * dt, fx = -Math.sin(th), fz = -Math.cos(th), rx = Math.cos(th), rz = -Math.sin(th);
+    const u = vx * fx + vz * fz, w = vx * rx + vz * rz, speed = Math.hypot(vx, vz);
+    const rel = hz - z; // how far the cop is ahead of the hero
+    // ---- driver
+    let drive = 0, brake = 0, dTarget = 0; lockF = 0; lockR = 0;
+    if (phase === 0) { // floor it, pull out into the other lane, come past
+      drive = clamp((P.vT - u) * 0.6, 0, 1) * m * 4.2;
+      const xT = LANE - (rel > -(LA + LB) / 2 - 12 ? 3.6 : 0), thD = clamp(0.07 * (x - xT), -0.08, 0.08);
+      dTarget = clamp(3.2 * (thD - th) - 0.35 * r, -0.12, 0.12);
+      if (rel > (LA + LB) / 2 + P.cutLead) { phase = 1; tPh = t; }
+    } else if (phase === 1) { // stands on the brakes (no lock), easing back toward the lane
+      brake = P.brk1; const thD = clamp(0.06 * (x - (LANE - 1.4)), -0.04, 0.04); dTarget = clamp(3 * (thD - th) - 0.5 * r, -0.06, 0.06);
+      if (u < P.vSlide) { phase = 2; tPh = t; tB = t; }
+    } else if (phase === 2) { // handbrake + hard right: the rear lets go
+      dTarget = P.slideSteer; lockR = 1; brake = 0.3;
+      if (-th > P.hbYaw) { phase = 3; tPh = t; }
+    } else { // everything locked, wheels pointed straight, it slides broadside to a stop
+      if (P.mode === 0) { dTarget = 0; lockR = 1; lockF = 1; }
+      else if (P.mode === 1) { dTarget = 0; lockF = 1; brake = 1; } // handbrake off: the rear bites and checks the rotation
+      else { lockF = 0; brake = 1; dTarget = clamp(P.counter * (th + P.thEnd) + (P.kd || 0) * r, -0.6, 0.6); if (P.rb3 !== undefined) brake = P.rb3; } // countersteer to hold it broadside
+    }
+    delta += clamp(dTarget - delta, -3.2 * dt, 3.2 * dt); // steering rate limit
+    // ---- tyres (axle pairs)
+    const Nf0 = m * g * b / Lw, Nr0 = m * g * a / Lw, dN = m * aLong * h / Lw; // braking (aLong<0) loads the front
+    const Nf = Math.max(0, Nf0 - dN), Nr = Math.max(0, Nr0 + dN);
+    const F = [];
+    for (const [arm, N, lk, d] of [[a, Nf, lockF, delta], [-b, Nr, lockR, 0]]) {
+      const ax = fx * arm, az = fz * arm, px = vx + r * az, pz = vz - r * ax; // contact point velocity
+      const cd = Math.cos(d), sd = Math.sin(d), wfx = fx * cd + rx * -sd, wfz = fz * cd + rz * -sd, wrx = rx * cd + fx * sd, wrz = rz * cd + fz * sd;
+      const vl = px * wfx + pz * wfz, vs = px * wrx + pz * wrz, sp = Math.hypot(px, pz);
+      let Fx, Fz, slip;
+      if (lk) { const k = muK * N / Math.max(sp, 0.4); Fx = -px * k; Fz = -pz * k; slip = sp; }
+      else {
+        const al = Math.atan2(vs, Math.abs(vl) + 0.3); let Fs = -mu * N * Math.tanh(al / 0.1);
+        let Fl = (arm < 0 ? drive : 0) - brake * (arm < 0 ? P.rearBias : 1) * mu * N * Math.tanh(vl / 0.5);
+        const mag = Math.hypot(Fs, Fl); if (mag > mu * N) { Fs *= mu * N / mag; Fl *= mu * N / mag; }
+        Fx = Fl * wfx + Fs * wrx; Fz = Fl * wfz + Fs * wrz; slip = Math.abs(vs) * clamp((Math.abs(al) - 0.08) / 0.1);
+      }
+      F.push([Fx, Fz, ax, az, slip]);
+    }
+    let FX = F[0][0] + F[1][0], FZ = F[0][1] + F[1][1], TQ = 0;
+    for (const [Fx, Fz, ax, az] of F) TQ += az * Fx - ax * Fz;
+    const accx = FX / m, accz = FZ / m;
+    vx += accx * dt; vz += accz * dt; r += TQ / Iz * dt;
+    if (phase === 3 && Math.hypot(vx, vz) < 0.15) { vx = vz = 0; r *= 0.9; }
+    r *= Math.exp(-0.15 * dt);
+    x += vx * dt; z += vz * dt; th += r * dt;
+    aLong = accx * fx + accz * fz; aLat = accx * rx + accz * rz;
+    // body on its springs: dives under braking, rolls to the outside
+    pitchV += (-90 * pitch - 11 * pitchV - aLong * 0.0042 * 90) * dt; pitch += pitchV * dt;
+    rollV += (-110 * roll - 12 * rollV + aLat * 0.0055 * 110) * dt; roll += rollV * dt;
+    // hero
+    if (t > P.tGive) hv = Math.max(0, hv - P.heroGentle * dt); hz -= hv * dt;
+    if (i % S === 0) { out.t.push(t); out.x.push(x); out.z.push(z); out.th.push(th); out.v.push(Math.hypot(vx, vz)); out.steer.push(delta); out.pitch.push(pitch); out.roll.push(roll); out.lockF.push(lockF); out.lockR.push(lockR); out.slipF.push(F[0][4]); out.slipR.push(F[1][4]); out.hz.push(hz); out.hv.push(hv); }
+  }
+  out.tB = tB; out.dt = dt * S; out.P = P;
+  // the hero: from the moment the cop starts to slide he stands on it, to stop just short of the cop's door
+  const n = out.t.length - 1, thE = out.th[n], ext = Math.abs(Math.sin(thE)) * 1.0 + Math.abs(Math.cos(thE)) * LB / 2;
+  const zStop = out.z[n] + ext + (P.clear || 3.2) + LA / 2, iB = Math.round(tB / out.dt), z0 = out.hz[iB], v0 = out.hv[iB];
+  const D = v0 * v0 / (2 * Math.max(0.5, z0 - zStop)); out.D = D; out.zStop = zStop;
+  let minGap = 1e9;
+  for (let i = iB; i <= n; i++) { const t = out.t[i] - out.t[iB], v = Math.max(0, v0 - D * t), tt = Math.min(t, v0 / D); out.hv[i] = v; out.hz[i] = z0 - (v0 * tt - 0.5 * D * tt * tt);
+    minGap = Math.min(minGap, out.hz[i] - LA / 2 - (out.z[i] + Math.abs(Math.sin(out.th[i])) * 1.0 + Math.abs(Math.cos(out.th[i])) * LB / 2)); }
+  out.minGap = minGap; out.heroStop = out.t[iB] + v0 / D;
+  // the Mustang's nose dives on its springs as he locks it up, and rocks back when it stops
+  out.hp = []; let hp = 0, hpV = 0;
+  for (let i = 0; i <= n; i++) { const aL = i ? (out.hv[i] - out.hv[i - 1]) / out.dt : 0; for (let k = 0; k < 4; k++) { hpV += (-95 * hp - 10 * hpV - aL * 0.0045 * 95) * out.dt / 4; hp += hpV * out.dt / 4; } out.hp.push(hp); }
+  return out;
+}
+
+const FAIL_P = { gap0: 8, v0B: 48, heroGentle: 2.5, vT: 52, cutLead: 2, vSlide: 32, hbYaw: 0.3, kd: 0.3, brk1: 1, rearBias: 0.6, tGive: 0.3, mode: 2, slideSteer: -0.35, counter: -0.5, thEnd: 1.3, rb3: 1, clear: 3.2 };
+function startFail() { // he gives up; the cop pulls out, brakes, throws it sideways across the lane, and he locks it up behind
+  const o = copSim({ zA0: 300, zB0: 300 + FAIL_P.gap0, A_V, LANE, LA, LB, P: FAIL_P }), n = o.t.length - 1;
+  let tStop = 0; for (let i = 0; i <= n; i++) if (o.v[i] > 0.05) tStop = o.t[i];
+  GAME.fail = Object.assign(o, { t0: clockT, n, tStop, stamped: false, cut1: 2.4, cut2: Math.max(tStop, o.heroStop) + 0.35 });
+  promptEl.classList.remove('on');
+  if (Q.has('ft')) { GAME.fail.t0 = clockT - +Q.get('ft'); paused = true; } // debug: freeze at a moment of the pull-over
+}
+function fv(key, t) { const F = GAME.fail, a = F[key], u = clamp(t / F.dt, 0, F.n), i = Math.min(F.n - 1, Math.floor(u)), f = u - i; return a[i] + (a[i + 1] - a[i]) * f; }
+canvas.addEventListener('pointerdown', () => { if (GAME.fail) { if (GAME.fail.stamped) restart(); } else if (s >= T_BTN - 0.2) pressButton(); });
+function restart() {
+  { const gB = CARS.B.g; if (gB.userData.rest) { gB.position.copy(gB.userData.rest); gB.rotation.copy(gB.userData.rot); for (const w of CARS.B.wheels) { w.position.copy(w.userData.rest); w.rotation.y = 0; } } }
+  GAME.pressed = false; GAME.t0 = -1; GAME.drift = 0; GAME.fail = null; GAME.failPending = false; T_PRESS = T_PRESS0; promptEl.classList.remove('on'); bustedEl.classList.remove('on'); radioOff(); s = 0; prevS = -1e-4; resetCrash(); clockT = 0; for (let i = 0; i < SPK_N; i++) spk[i] = null; }
 addEventListener('keydown', (e) => {
   if (e.code === 'Space') { paused = !paused; e.preventDefault(); }
   else if (e.key === 'r' || e.key === 'R') restart();
+  else if (e.key === 'Enter' || e.key === 'w' || e.key === 'W') { if (GAME.fail) { if (GAME.fail.stamped) restart(); } else pressButton(); }
   else if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('clean');
   else if (e.key === 'm' || e.key === 'M') setSound(!soundOn);
   else if (e.key === 'c' || e.key === 'C') { free = !free; controls.enabled = free; if (free) controls.target.copy(_ct); }
@@ -1806,34 +1975,49 @@ function setSound(on) { initAudio(); soundOn = on; if (on) AC.resume(); else if 
 soundBtn.addEventListener('click', (e) => { e.stopPropagation(); setSound(!soundOn); });
 
 const prevVP = new THREE.Matrix4(), vpNow = new THREE.Matrix4(), _pA = new THREE.Vector3(), _pB = new THREE.Vector3(), _pAprev = new THREE.Vector3(), _pBprev = new THREE.Vector3();
-let lastReal = performance.now(), muralLiveOn = false, lastShotId = -1;
+let failSkid = 0, lastReal = performance.now(), muralLiveOn = false, lastShotId = -1;
 renderer.shadowMap.autoUpdate = false; paintMural(); resize();
 function frame() {
-  const nowMs = performance.now(), dtReal = Math.min(0.05, (nowMs - lastReal) / 1000); lastReal = nowMs;
+  const nowMs = performance.now(), dtReal = Q.has('fixdt') ? +Q.get('fixdt') : Math.min(0.05, (nowMs - lastReal) / 1000); lastReal = nowMs;
   const k = timeScale(s), ds = paused ? 0 : dtReal * k; s += ds; clockT += paused ? 0 : dtReal;
   if (s > S_END) restart();
+  if (GAME.fail) s = T_HOLD; // busted: the story stops here (particles keep stepping on ds)
+  // the button: the story waits on it (the cars keep driving), five seconds on the clock
+  if (s >= T_BTN - 0.2 && !GAME.pressed && !GAME.fail) {
+    if (GAME.t0 < 0) GAME.t0 = clockT;
+    if (GAME.auto && s >= T_HOLD - 0.005) pressButton();
+    if (!GAME.pressed && s > T_HOLD) { GAME.drift += A_V * (s - T_HOLD); s = T_HOLD; }
+    const left = T_WINDOW - (clockT - GAME.t0);
+    if (!GAME.pressed) { promptEl.classList.add('on'); countEl.textContent = Math.max(1, Math.ceil(left)); countEl.style.setProperty('--k', clamp(left / T_WINDOW)); }
+    if (!GAME.pressed && left <= 0) GAME.failPending = true;
+  }
+  if (GAME.pressed) promptEl.classList.remove('on');
+  if (GAME.drift && s >= T_WALLSHOT) GAME.drift = 0; // reset on the cut to the wall
   for (const [es, fn] of events) if (es > prevS && es <= s) fn();
   if (s < prevS) resetCrash();
   // ---- car A: the Torino
-  const A = CARS.A, zA = A_Z0 - A_V * s;
-  A.root.position.set(LANE, 0.01, zA); A.root.rotation.set(0, Math.PI, 0);
+  const A = CARS.A; let zA = heroZ(s) - GAME.drift, spA = s >= S_TOUCH && s < S_ENTER ? (pushP(s - S_TOUCH + 0.002) - pushP(s - S_TOUCH)) / 0.002 : A_V, yawA = 0;
+  const FL = GAME.fail, fT = FL ? clockT - FL.t0 : 0;
+  if (FL) { zA = fv('hz', fT); spA = fv('hv', fT); yawA = -0.035 * smooth(FL.tB, FL.heroStop, fT); } // locked up, the tail wanders a touch
+  A.root.position.set(LANE, 0.01, zA); A.root.rotation.set(0, Math.PI + yawA, 0);
   { // tyres stay on the road; the body rides on its springs (slow heave and pitch, a little roll, fine road buzz)
     const T = 2 * Math.PI, g = A.g;
     if (!g.userData.rest) { g.userData.rest = g.position.clone(); g.userData.rot = g.rotation.clone(); for (const w of A.wheels) w.userData.rest = w.position.clone(); }
-    g.position.copy(g.userData.rest); g.position.y += 0.007 * Math.sin(s * T * 1.5) + 0.003 * Math.sin(s * T * 3.3 + 1) + 0.0012 * Math.sin(s * T * 11);
-    g.rotation.set(g.userData.rot.x + 0.0035 * Math.sin(s * T * 1.2 + 0.7), g.userData.rot.y, g.userData.rot.z + 0.0025 * Math.sin(s * T * 0.9 + 2));
+    const sv = FL ? T_HOLD + fT * 0.3 : s + GAME.drift / A_V;
+    g.position.copy(g.userData.rest); g.position.y += 0.007 * Math.sin(sv * T * 1.5) + 0.003 * Math.sin(sv * T * 3.3 + 1) + 0.0012 * Math.sin(sv * T * 11);
+    g.rotation.set(g.userData.rot.x + (FL ? fv('hp', fT) : 0) + 0.0035 * Math.sin(sv * T * 1.2 + 0.7) * (FL ? smooth(4, 0, fT) : 1), g.userData.rot.y, g.userData.rot.z + 0.0025 * Math.sin(sv * T * 0.9 + 2));
     g.updateMatrix(); const inv = _m4b.copy(g.matrix).invert(), restM = _m4c.compose(g.userData.rest, _q4b.setFromEuler(g.userData.rot), g.scale);
     for (const w of A.wheels) w.position.copy(w.userData.rest).applyMatrix4(restM).applyMatrix4(inv);
   }
   A.root.visible = zA > -LA / 2 - 0.4;
-  spinWheels(A.wheels, A_V, A.R, ds); spinWheels(TOON_A.wheels, A_V, A.R, ds);
+  spinWheels(A.wheels, FL && fT > FL.tB ? 0 : spA, A.R, paused ? 0 : dtReal * k); // a '69: no ABS, the wheels lock spinWheels(TOON_A.wheels, A_V, A.R, ds);
   // the car stays real right up to the wall; the magic happens only where body and wall intersect
   const frontZ = zA - LA / 2, rearZ = zA + LA / 2;
   WIPE_REAL.constant = 1e5; WIPE_TOON.constant = -1e5; TOON_A.g.visible = false;
   wipeFX.visible = false;
   WALL_U.uPort.value.set(LANE, 0.66, A.W * 0.5, s - S_ENTER); WALL_U.uWave.value.set(0.62, Q.get('wave') ? +Q.get('wave') : 1, 0, 0);
   // dust kicked up behind the Mustang at speed: a long trail off the road edge and out of the wheel wells
-  if (!paused && zA > 4) for (let n = 0; n < 2; n++) if (Math.random() < dtReal * 70 * k) puff(new THREE.Vector3(LANE + (Math.random() - 0.5) * 2.2, 0.15, zA + LA / 2 + 0.4), new THREE.Vector3((Math.random() - 0.5) * 3, 0.4 + Math.random() * 0.8, 9 + Math.random() * 9), { size: 0.6, grow: 6.5, life: 2.6, col: [0.8, 0.64, 0.5], a: 0.26, drag: 1.5 });
+  if (!paused && zA > 4 && spA > 10) for (let n = 0; n < 2; n++) if (Math.random() < dtReal * 70 * k) puff(new THREE.Vector3(LANE + (Math.random() - 0.5) * 2.2, 0.15, zA + LA / 2 + 0.4), new THREE.Vector3((Math.random() - 0.5) * 3, 0.4 + Math.random() * 0.8, 9 + Math.random() * 9), { size: 0.6, grow: 6.5, life: 2.6, col: [0.8, 0.64, 0.5], a: 0.26, drag: 1.5 });
   // ---- the wall: under the road until someone presses the button
   { const r = riseK(s); wall.visible = r > 0.002; wall.position.y = -(WALL_H + 0.8) * (1 - r) + (s > T_RISE1 ? 0.012 * Math.sin((s - T_RISE1) * 40) * Math.exp(-(s - T_RISE1) * 6) : 0); WALL_U.uLift.value = wall.position.y;
     ROAD_U_SLOT.value = smooth(T_RISE0 - 0.25, T_RISE0 + 0.05, s);
@@ -1841,12 +2025,18 @@ function frame() {
     for (const c of CONES) c.g.visible = s > T_RISE1 - 0.45 || c.hit;
     if (!paused && r > 0 && r < 1) { shake.a = Math.max(shake.a, 0.0035);
       for (let n = 0; n < 14; n++) if (Math.random() < dtReal * 45 * k) { const x = (Math.random() - 0.5) * 31, sd = Math.random() < 0.75 ? 1 : -1; puff(new THREE.Vector3(x, 0.08 + Math.random() * 0.2, sd > 0 ? 0.15 + Math.random() * 0.3 : -WALL_T - 0.2), new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.2 + Math.random() * 0.9, sd * (0.6 + Math.random() * 2.6)), { size: 0.38, grow: 3.2, life: 3.6, col: Math.random() < 0.6 ? [0.62, 0.47, 0.37] : [0.5, 0.45, 0.42], a: 0.2, drag: 1.4, rise: 0.05 }); } } }
-  { const radioShot = ((s >= T_RADIO && s < T_COP) || (s >= T_BTN && s < T_WALLSHOT)) && !free; for (const o of RADIO_HIDE) o.visible = !radioShot; RADIO.fill.intensity = radioShot ? 0.35 : 0; RADIO.sky.intensity = radioShot ? 0.25 : 0; RADIO.beam.visible = radioShot; RADIO.beam.intensity = radioShot ? 2.2 : 0; }
+  { // the rubber sheet: dented by the nose while it pushes, then it snaps back around the hole the car punches, overshoots and wobbles flat
+    const on = s >= S_TOUCH - 0.005 && s < S_ENTER + 2.5 && !Q.has('nomem'); WALL_U.uMemOn.value = on ? 1 : 0; MEMBRANE.visible = on;
+    if (on) { let D, rnd = 0, ctr = 1;
+      if (s < S_ENTER) D = pushP(s - S_TOUCH) + 0.06;
+      else { const t = MEM_RT(s); D = (P_MAX + 0.06) * Math.exp(-3.1 * t) * Math.cos(2 * Math.PI * 1.7 * t); ctr = s < S_HIDE ? 0 : smooth(0, 0.25, MEM_RT(s) - MEM_RT(S_HIDE)); rnd = smooth(0, 0.45, t); }
+      WALL_U.uMemD.value.set(D, rnd, ctr, 0); WALL_U.uMem.value.set(LANE, 0.6, A.W / 2 + 0.1, 0.56); } }
+  { const radioShot = ((s >= T_RADIO && s < T_COP) || (s >= T_BTN && s < T_WALLSHOT)) && !free && !GAME.fail; for (const o of RADIO_HIDE) o.visible = !radioShot; BTN.well.visible = radioShot && s >= T_BTN - 0.3; RADIO.fill.intensity = radioShot ? 0.35 : 0; RADIO.sky.intensity = radioShot ? 0.25 : 0; RADIO.beam.visible = radioShot; RADIO.beam.intensity = radioShot ? 2.2 : 0; }
   // ---- the button and the radio
   { const pressed = s >= T_PRESS, bl = s < T_BTN - 0.2 ? 0 : pressed ? 1 : (clockT * 2.4) % 1 < 0.5 ? 1 : 0.04; BTN.set(bl * (pressed ? 0.8 + 0.2 * Math.sin(clockT * 30) : 1), pressed ? 1 - 0.35 * Math.exp(-(s - T_PRESS) * 9) * Math.cos((s - T_PRESS) * 40) : 0);
     const tu = s < T_RADIO + 0.05 ? 0.18 : 0.18 + 0.47 * (1 - Math.exp(-(s - T_RADIO) * 2.6)) + 0.03 * Math.sin((s - T_RADIO) * 7) * Math.exp(-(s - T_RADIO) * 2.2); RADIO.set(tu, 1, clockT); }
   // ---- the painted car
-  const wasLive = muralLiveOn; muralLiveOn = !Q.has('nomural') && s > S_ENTER - 0.02 && s < S_ENTER + 7; if (wasLive && !muralLiveOn) paintMural();
+  const wasLive = muralLiveOn; muralLiveOn = !Q.has('nomural') && s >= S_ENTER && s < S_ENTER + 7; if (wasLive && !muralLiveOn) paintMural();
   if (muralLiveOn) {
     const dist = M_START + MD(s), t = clamp(dist / M_LEN), P = muralPath.getPointAt(t), Tn = muralPath.getTangentAt(t);
     muralCar.visible = dist < M_GONE;
@@ -1857,14 +2047,39 @@ function frame() {
     const zc = muralCar.position.z, inT = zc < TUN.z + 1 && zc > TUN.zExit - 1, dk = inT ? lerp(0.12, 0.75, Math.pow(clamp((TUN.z - zc) / (TUN.z - TUN.zExit)), 2.2)) : 1; MC_H.intensity = 1.6 * dk; MC_D.intensity = 3.2 * dk;
   }
   // ---- car B
-  const B = CARS.B, bs = carB(s); B.root.visible = bs.vis;
+  const B = CARS.B, bs = carB(s); B.root.visible = bs.vis; if (GAME.drift && bs.tau < 0) bs.z -= GAME.drift;
+  if (GAME.failPending && !FL) { GAME.failPending = false; startFail(); } // a cut: put them on a clear stretch well short of the wall
+  if (FL) { bs.z = fv('z', fT); bs.v = fv('v', fT); bs.brake = 0; }
   let pitch = bs.brake * 0.03, yaw = 0, lift = 0, xoff = LANE;
+  if (FL) { xoff = fv('x', fT); yaw = fv('th', fT); pitch = 0; }
   if (bs.tau >= 0) { const t = bs.tau; // off-centre hit: the rear kicks up and slews round, slams down and rocks on its springs
-    pitch = 0.24 * Math.exp(-Math.pow((t - 0.17) / 0.12, 2)) + (t > 0.32 ? 0.03 * Math.sin((t - 0.32) * 17) * Math.exp(-(t - 0.32) * 3.2) : 0);
-    yaw = 0.42 * (1 - Math.exp(-t * 2.4)); xoff += 0.95 * (1 - Math.exp(-t * 1.9)); lift = (LB / 2) * Math.sin(Math.max(0, pitch)) * 0.92; crumple(bs.c); }
+    pitch = 0.42 * Math.exp(-Math.pow((t - 0.16) / 0.13, 2)) + (t > 0.32 ? 0.05 * Math.sin((t - 0.32) * 17) * Math.exp(-(t - 0.32) * 3.0) : 0);
+    yaw = 0.62 * (1 - Math.exp(-t * 2.6)); xoff += 1.4 * (1 - Math.exp(-t * 2.0)); lift = (LB / 2) * Math.sin(Math.max(0, pitch)) * 0.92; crumple(bs.c); }
   else crumple(0);
-  B.root.position.set(xoff, 0.01 + lift, bs.z); B.root.rotation.set(pitch, Math.PI + yaw, (bs.tau >= 0 ? 0.035 * Math.sin(bs.tau * 11) * Math.exp(-bs.tau * 2.5) : 0) + yaw * 0.05 + (LOOSE && LOOSE.free ? -LOOSE.side * 0.045 * smooth(0.05, 0.35, bs.tau) : 0)); // drops onto the bare hub
-  spinWheels(B.wheels, bs.brake || bs.tau >= 0 ? 0 : bs.v, B.R, ds);
+  B.root.position.set(xoff, 0.01 + lift, bs.z); B.root.rotation.set(pitch, Math.PI + yaw, (bs.tau >= 0 ? 0.08 * Math.sin(bs.tau * 11) * Math.exp(-bs.tau * 2.2) : 0) + yaw * 0.05 + (LOOSE && LOOSE.free ? -LOOSE.side * 0.045 * smooth(0.05, 0.35, bs.tau) : 0)); // drops onto the bare hub
+  if (FL) { // per axle: locked wheels stop dead, the fronts steer; the body dives and rolls on its springs
+    const lf = fv('lockF', fT) > 0.5, lr = fv('lockR', fT) > 0.5, st = fv('steer', fT), dtt = paused ? 0 : dtReal;
+    for (const w of B.wheels) { const front = w.position.z > 0; w.rotation.order = 'YXZ'; w.rotation.y = front ? st : 0; spinWheels([w], (front ? lf : lr) ? 0 : bs.v, B.R, dtt); }
+    const gB = B.g; if (!gB.userData.rest) { gB.userData.rest = gB.position.clone(); gB.userData.rot = gB.rotation.clone(); for (const w of B.wheels) w.userData.rest = w.position.clone(); }
+    gB.rotation.set(gB.userData.rot.x + fv('pitch', fT), gB.userData.rot.y, gB.userData.rot.z - fv('roll', fT)); gB.position.copy(gB.userData.rest);
+    gB.updateMatrix(); const inv = _m4b.copy(gB.matrix).invert(), restM = _m4c.compose(gB.userData.rest, _q4b.setFromEuler(gB.userData.rot), gB.scale);
+    for (const w of B.wheels) w.position.copy(w.userData.rest).applyMatrix4(restM).applyMatrix4(inv);
+  } else spinWheels(B.wheels, bs.brake || bs.tau >= 0 ? 0 : bs.v, B.R, ds);
+  failSkid = 0;
+  if (FL && !paused) { // rubber on the road: ribbons laid across the direction of travel, wider as the car goes sideways; tyre smoke
+    const vx_ = fv('x', fT + 0.03) - xoff, vz_ = fv('z', fT + 0.03) - bs.z, vl = Math.hypot(vx_, vz_);
+    if (vl > 1e-4) {
+      const px = -vz_ / vl, pz = vx_ / vl, side = Math.abs(-Math.sin(yaw) * (vz_ / vl) + Math.cos(yaw) * (vx_ / vl)), sF = fv('slipF', fT), sR = fv('slipR', fT);
+      failSkid = clamp(Math.max(sF, sR) / 14);
+      B.wheels.forEach((w, i) => { const sl = w.position.z > 0 ? sF : sR; if (sl < 1.5) return; const p = w.getWorldPosition(_rp).clone();
+        skidAt(i, p, 0.11 + 0.1 * side, clamp(sl / 10, 0.3, 0.8), px, pz);
+        if (Math.random() < dtReal * Math.min(45, sl * 3)) puff(p.setY(0.2), new THREE.Vector3(vx_ / 0.03 * 0.25 + (Math.random() - 0.5) * 1.5, 0.3 + Math.random() * 0.6, vz_ / 0.03 * 0.25 + (Math.random() - 0.5) * 1.5), { size: 0.45, grow: 5.5, life: 3.2, col: [0.86, 0.85, 0.83], a: 0.3, drag: 1.2, rise: 0.12 }); });
+    }
+    if (fT > FL.tB && spA > 0.4) { failSkid = Math.max(failSkid, 0.7);
+      A.wheels.forEach((w, i) => { const p = w.getWorldPosition(_rp).clone(); skidAt(4 + i, p, 0.11, 0.6);
+        if (Math.random() < dtReal * Math.min(30, spA * 1.5)) puff(p.setY(0.18), new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.3 + Math.random() * 0.5, -spA * 0.2), { size: 0.4, grow: 5, life: 2.8, col: [0.86, 0.85, 0.83], a: 0.26, drag: 1.3, rise: 0.1 }); });
+    }
+  }
   if (!paused && bs.tau < 0 && !bs.brake && bs.z > 6) for (let n = 0; n < 2; n++) if (Math.random() < dtReal * 70 * k) puff(new THREE.Vector3(xoff + (Math.random() - 0.5) * 2.4, 0.15, bs.z + LB / 2 + 0.4), new THREE.Vector3((Math.random() - 0.5) * 3, 0.4 + Math.random() * 0.8, 9 + Math.random() * 9), { size: 0.6, grow: 6.5, life: 2.6, col: [0.8, 0.64, 0.5], a: 0.26, drag: 1.5 });
   if (bs.brake && !paused) {
     for (let i = 0; i < 4; i++) { const wp = B.wheels[i]; if (!wp) continue; wp.updateWorldMatrix(true, false); const p = new THREE.Vector3().setFromMatrixPosition(wp.matrixWorld); skidAt(i, p, 0.11, 0.55); if (Math.random() < dtReal * 30 * k) puff(p.setY(0.1), new THREE.Vector3((Math.random() - 0.5), 0.4, 2), { size: 0.4, grow: 4, life: 1.6, col: [0.82, 0.8, 0.78], a: 0.35 }); }
@@ -1886,7 +2101,20 @@ function frame() {
   // ---- camera
   _pA.set(LANE, 0, zA);
   const sh = shotAt(s, _pA, _pB.set(xoff, 0, bs.z));
+  if (FL) { // pulled over: tracking as the cop surges past; a wide as he throws it sideways; then over the Mustang's hood at the roadblock
+    Object.assign(sh, { ap: 0, vib: 0, near: 0.4, far: 45000 });
+    const zC = FL.z[FL.n], xC = FL.x[FL.n];
+    if (fT < FL.cut1) { const u = fT / FL.cut1; _cp.copy(_pA).add(_v.set(3.1, lerp(0.85, 1.05, u), lerp(-8.5, -7.5, u))); _ct.copy(_pA).add(_w.set(lerp(-1.4, -2.6, u), 0.8, lerp(8, 1, u))); sh.fov = 36; sh.hand = 0.006; sh.mb = 1.1; }
+    else if (fT < FL.cut2) { // on the shoulder where it'll end up: a long lens finds the cop coming, widens as it slides in
+      const u = clamp((fT - FL.cut1) / (FL.cut2 - FL.cut1)), d = Math.hypot(xoff - (LANE + 7), bs.z - (zC - 7));
+      _cp.set(LANE + 7, lerp(1.0, 1.2, u), zC - 7); _ct.set(lerp(xoff, (xoff + LANE) / 2, smooth(0.6, 1, u)), 0.85, lerp(bs.z, (bs.z + _pA.z) / 2, smooth(0.5, 1, u)));
+      sh.fov = clamp(THREE.MathUtils.radToDeg(2 * Math.atan(4.2 / d)), 5, 44); sh.hand = 0.005; sh.mb = 0.7; }
+    else { const u = ease(clamp((fT - FL.cut2) / 7)); _cp.copy(_pA).add(_v.set(lerp(3.0, 2.7, u), lerp(2.1, 1.95, u), lerp(6.5, 5.6, u))); _ct.set(lerp(xC, _pA.x, 0.3), 0.8, lerp(zC, _pA.z, 0.25)); sh.fov = 40; sh.hand = 0.003; sh.mb = 0.4; }
+    if (!FL.stamped && fT > FL.cut2 + 0.5) { FL.stamped = true; bustedEl.classList.add('on'); shake.a = 0.02; if (soundOn) { hit(95, 38, 0.6, 0.9); burst(400, 0.6, 0.35, 0.8); } }
+    if (fT > FL.cut2 + 9) restart();
+  }
   if (Q.get('copview')) { const [x, y, z] = Q.get('copview').split(',').map(Number); _cp.set(xoff + x, y, bs.z + z); _ct.set(xoff, 0.7, bs.z); sh.hand = 0; sh.fov = 32; }
+  if (Q.get('fixcam')) { const [x, y, z, tx, ty, tz] = Q.get('fixcam').split(',').map(Number); _cp.set(x, y, z); _ct.set(tx, ty, tz); sh.hand = 0; sh.fov = 40; sh.vib = 0; }
   if (Q.get('carview')) { const [x, y, z] = Q.get('carview').split(',').map(Number); _cp.copy(_pA).add(_v.set(x, y, z)); _ct.copy(_pA).add(_w.set(0, 0.6, 0)); sh.hand = 0; sh.fov = 30; }
   if (!free) {
     camera.position.copy(_cp); camera.lookAt(_ct);
@@ -1898,7 +2126,7 @@ function frame() {
     if (camera.fov !== sh.fov) { camera.fov = sh.fov; camera.updateProjectionMatrix(); INK.uPxK.value = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / 1080; softMat.uniforms.uH.value = POST.uRes.value.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)); }
   } else controls.update();
   camera.updateMatrixWorld(); updateLOD(camera);
-  { const id = [T_RADIO, T_COP, T_GLASS, T_PAN, T_BTN, T_WALLSHOT, T_APPR, S_HIDE + 0.15, S_BRAKE - 2.0, S_IMPACT + 0.9].filter((t) => s >= t).length;
+  { const id = FL ? 100 + (fT < FL.cut1 ? 0 : fT < FL.cut2 ? 1 : 2) : [T_RADIO, T_COP, T_GLASS, T_PAN, T_BTN, T_WALLSHOT, T_APPR, S_HIDE + 0.15, S_CRASHSHOT, S_IMPACT + 0.9].filter((t) => s >= t).length;
     if (id !== lastShotId || window.__frames < 2) prevVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); lastShotId = id; } // a cut: no motion blur across it
   updateReflections((s >= T_COP && s < T_GLASS) || s >= S_HIDE ? _v.set(xoff, 0, bs.z) : _v.set(LANE, 0, zA));
   aimSun(s < T_PAN ? _pA.clone().setY(0) : s < T_BTN ? _pA.clone().lerp(_pB, 0.5).setY(0) : s < T_WALLSHOT ? _pA.clone().setY(0) : new THREE.Vector3(0, 0, 6));
@@ -1910,7 +2138,7 @@ function frame() {
   // ---- audio
   if (soundOn) {
     const t = now();
-    for (const [id, pos, speed, base, on] of [['A', _pA, A_V, 46, A.root.visible && s < S_HIDE], ['B', _pB, bs.tau >= 0 ? 0 : bs.v, 64, bs.vis && bs.tau < 0]]) {
+    for (const [id, pos, speed, base, on] of [['A', _pA, spA, 46, A.root.visible && s < S_HIDE], ['B', _pB, bs.tau >= 0 ? 0 : bs.v, 64, bs.vis && bs.tau < 0]]) {
       const E = eng[id], dist = camera.position.distanceTo(pos), rel = _v.subVectors(camera.position, pos).normalize().z * -speed; // closing speed
       const dop = 343 / Math.max(120, 343 - rel), f = base * (0.75 + speed / 60) * dop * lerp(0.45, 1, k);
       for (const o of E.oscs) o.o.frequency.setTargetAtTime(f * o.m, t, 0.05);
@@ -1931,7 +2159,7 @@ function frame() {
       if (VOICES.radio) VOICES.radio.g.gain.setTargetAtTime(s < T_RADIO ? 0 : s < T_COP ? 0.55 : s < T_GLASS ? 0.08 : s < T_PAN ? 0.22 : s < T_PAN + 2 ? 0.22 * (1 - smooth(T_PAN, T_PAN + 2, s)) : 0, t, 0.12); }
     beds.wind.g.gain.setTargetAtTime(s < 10.75 ? 0.22 : 0.05, t, 0.3);
     beds.road.g.gain.setTargetAtTime(s < 10.75 ? 0.12 * k : 0, t, 0.2);
-    beds.skid.g.gain.setTargetAtTime(bs.brake ? 0.3 * Math.min(1, 25 / (camera.position.distanceTo(_pB) + 5)) : 0, t, 0.05);
+    beds.skid.g.gain.setTargetAtTime(bs.brake || failSkid ? 0.3 * (bs.brake ? 1 : 0.4 + 0.8 * failSkid) * Math.min(1, 25 / (camera.position.distanceTo(_pB) + 5)) : 0, t, 0.05);
     beds.steam.g.gain.setTargetAtTime(bs.tau > 0.3 ? 0.06 * Math.exp(-bs.tau * 0.15) : 0, t, 0.3);
   }
   // ---- render: painted car into the mural, car mask, scene, bloom, post
@@ -1954,6 +2182,7 @@ function frame() {
   vpNow.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); prevVP.copy(vpNow);
   prevS = s;
 }
+window.__G = GAME; window.__st = () => ({ s, clockT, fail: !!GAME.fail, pressed: GAME.pressed, drift: GAME.drift });
 window.__frames = 0; renderer.setAnimationLoop(() => { frame(); window.__frames++; });
 loadingEl.classList.add('done'); window.__ready = true;
 window.__SAMPLES = SAMPLES; window.__VOICES = VOICES; window.__AC = () => AC; window.__RADIO = RADIO; window.__cam = camera; window.__LOOSE = LOOSE; window.__CARS = CARS; window.__S = { S_W0, S_W1, S_ENTER, S_HIDE, B_S0, S_BRAKE, S_IMPACT, S_END, V_IMPACT };
