@@ -63,7 +63,7 @@
 <canvas id="c"></canvas>
 <div class="scrim"></div>
 <header class="bar"><span class="brand">Vibecodevember</span><span class="name">Anamorph</span></header>
-<div id="hud"><div id="hint"><b>click / W</b> press the button · <b>space</b> pause · <b>R</b> restart · <b>C</b> free camera · <b>M</b> sound · <b>H</b> hide</div><div id="credit">Ford Mustang John Bowe 1969 by heynic / www.vecarz.com · Dodge Monaco Police 1974 by niev (Sketchfab, CC BY 4.0) · radio: “Funky Chunk” Kevin MacLeod (incompetech.com), CC BY 4.0 · engine: “Ford GT40 (1965) engine sound” by Italiansupercarvideo, Wikimedia Commons, CC BY 3.0 (looped) · siren, crash, rumble: Freesound (CC0) · terrain: AWS Terrain Tiles (USGS / SRTM) · scans &amp; skies: Poly Haven (CC0)</div></div>
+<div id="hud"><div id="hint"><b>click / W</b> press the button · <b>space</b> pause · <b>R</b> restart · <b>C</b> free camera · <b>M</b> sound · <b>H</b> hide</div><div id="credit">Ford Mustang John Bowe 1969 by heynic / www.vecarz.com · Dodge Monaco Police 1974 by niev (Sketchfab, CC BY 4.0) · radio: “Funky Chunk” Kevin MacLeod (incompetech.com), CC BY 4.0 · DJ voice: macOS text-to-speech · engine: “Ford GT40 (1965) engine sound” by Italiansupercarvideo, Wikimedia Commons, CC BY 3.0 (looped) · siren, crash, rumble: Freesound (CC0) · terrain: AWS Terrain Tiles (USGS / SRTM) · scans &amp; skies: Poly Haven (CC0)</div></div>
 <button id="sound" title="Toggle sound (M)">♪ click for sound</button>
 <div id="prompt"><span id="count">5</span><span>Hit the WALL button<small>click · tap · or press W</small></span></div>
 <div id="busted"><div>BUSTED</div><p>click or press R to try again</p></div>
@@ -143,7 +143,7 @@ const model = (id) => gltfL.loadAsync(`${AS}models/${id}/${id}.gltf`);
 const optional = (p) => fetch(AS + p, { method: 'HEAD' }).then((r) => (r.ok ? gltfL.loadAsync(AS + p) : null)).catch(() => null);
 const [DEMJ, DEMB, T_BRICK, HDR, T_ASPH, T_SOIL, T_SAND, T_CLIFF, T_CONC, T_GRAV, M_SHRUB1, M_SHRUB2, M_SHRUB3, M_BRANCH, M_BOULD2, M_BOULD4, M_BARRIER, CAR_A, HERO, COP, T_DGR, M_GRASS, M_POLES] = await Promise.all([
   fetch(AS + 'terrain/height.json').then((r) => r.json()), fetch(AS + 'terrain/height.u16').then((r) => r.arrayBuffer()), pbr('brick_wall_006'),
-  new RGBELoader().setDataType(THREE.FloatType).loadAsync(AS + 'hdri/kloofendal_38d_partly_cloudy_puresky_4k.hdr'),
+  new RGBELoader().setDataType(THREE.FloatType).loadAsync(AS + 'hdri/kloofendal_43d_clear_puresky_4k.hdr'),
   pbr('asphalt_04'), pbr('red_laterite_soil_stones'), pbr('aerial_sand'), pbr('cliff_side'), pbr('concrete_layers_02'), pbr('gravel_road'),
   model('didelta_spinosa'), model('searsia_burchellii'), model('wild_rooibos_bush'), model('dry_branches_medium_01'), model('namaqualand_boulder_02'), model('namaqualand_boulder_04'), model('concrete_road_barrier'),
   optional('cars/ford_gran_torino.glb').then((g) => g || optional('cars/torino.glb')), optional('cars/hero.glb'), optional('cars/cop.glb'),
@@ -168,8 +168,28 @@ scene.backgroundRotation.set(0, ROT, 0); scene.environmentRotation.set(0, ROT, 0
 SUN_DIR.applyAxisAngle(new THREE.Vector3(0, 1, 0), -ROT);
 if (Q.has('flipsun')) SUN_DIR.applyAxisAngle(new THREE.Vector3(0, 1, 0), 2 * ROT);
 scene.environmentIntensity = 0.55; scene.backgroundIntensity = 1.0;
-const HAZE = new THREE.Color('#cbc8c4');
-scene.fog = new THREE.FogExp2(HAZE, 0.000105);
+const HAZE = new THREE.Color('#aebdd2'); // thin blue air: the buttes stay red out to the horizon
+scene.fog = new THREE.FogExp2(HAZE, 0.00006);
+// a deck of fair-weather cumulus over the clear sky: piled up toward the horizon in perspective, sunlit tops, blue-grey bellies
+const CLOUDS = (() => {
+  const m = new THREE.ShaderMaterial({ uniforms: { uSun: { value: SUN_DIR } }, transparent: true, depthWrite: false, fog: false, side: THREE.BackSide,
+    vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: GLSL_NOISE + `uniform vec3 uSun; varying vec3 vD;
+      void main(){ vec3 d = normalize(vD); if (d.y < -.005) discard;
+        vec2 uv = d.xz / (d.y + .05) * 1.25 + vec2(7.3, 2.1);
+        float n = fbm2(uv * .8) * .62 + fbm2(uv * 2.6 + 4.) * .38;
+        float band = smoothstep(.0, .025, d.y) * (1. - smoothstep(.1, .38, d.y));
+        float cov = smoothstep(.5, .66, n) * band;
+        if (cov < .004) discard;
+        float lift = fbm2(uv * .8 + vec2(.0, .06)) - fbm2(uv * .8 - vec2(.0, .06)); // which way the puff's surface leans: up = lit, down = shade
+        float sunF = .5 + .5 * dot(normalize(d.xz + 1e-4), normalize(uSun.xz + 1e-4));
+        vec3 col = mix(vec3(.58, .64, .76), vec3(1.08, 1.02, .95), clamp(.55 + lift * 5. + (n - .58) * 2.5, 0., 1.)) * (.85 + .3 * sunF);
+        col = mix(col, vec3(.8, .82, .88), (1. - smoothstep(.0, .05, d.y)) * .55);
+        gl_FragColor = vec4(col * 1.9, cov * .95); }` });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(30000, 96, 48), m); mesh.frustumCulled = false;
+  mesh.onBeforeRender = (r, sc, cam) => { mesh.position.copy(cam.position); mesh.updateMatrixWorld(); };
+  scene.add(mesh); return mesh;
+})();
 const sun = new THREE.DirectionalLight('#ffd9ae', 5.6);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 600 });
@@ -227,7 +247,7 @@ const groundMat = withWorld(pbrMat(T_SOIL, 1, 1, { normalScale: new THREE.Vector
     float slotG = uSlot * step(-1.02, vWP.z) * step(vWP.z, .02) * step(axg, 15.2); sampledDiffuseColor.rgb *= 1. - slotG * .95;
   }
   // scrub mottling and big pigment variation, the way the valley floor reads from far off
-  sampledDiffuseColor.rgb *= mix(vec3(.88, .82, .78), vec3(1.04, .97, .92), fbm2(vWP.xz * .0035));
+  sampledDiffuseColor.rgb *= mix(vec3(.88, .82, .78), vec3(1.04, .97, .92), fbm2(vWP.xz * .0035)) * vec3(1.02, .76, .58); // Monument Valley rust
   sampledDiffuseColor.rgb *= 1. - .22 * smoothstep(.55, .75, fbm2(vWP.xz * .09)) * smoothstep(30., 200., dC);
   { // the valley floor isn't one colour: dark varnished pebble pavements, pale wind-blown drifts, sandy dry washes, crusted patches
     vec2 P = vWP.xz; float flatK = smoothstep(.8, .95, normalize(vWN).y);
@@ -286,10 +306,10 @@ const rockMat = withWorld(new THREE.MeshStandardMaterial({ map: T_CLIFF.map, nor
   vec4 sampledDiffuseColor = mix(texture2D(map, vMapUv), texture2D(map, vMapUv * vec2(.23, .31) + .4), .4);
   float slope = normalize(vWN).y;
   float varnish = smoothstep(.35, .8, fbm2(vec2(vMapUv.x * 3.1, vWP.y * .012))) * smoothstep(.3, -.2, slope);
-  vec3 tint = mix(vec3(1.22, .74, .52), vec3(1.1, .8, .62), smoothstep(.3, .7, fbm2(vec2(vWP.y * .05, 3.))));
+  vec3 tint = mix(vec3(1.12, .56, .38), vec3(1.0, .6, .44), smoothstep(.3, .7, fbm2(vec2(vWP.y * .05, 3.))));
   sampledDiffuseColor.rgb *= tint * (1. - varnish * .45);
   float talus = smoothstep(.35, .75, slope);
-  vec3 sandC = vec3(.8, .55, .38) * (.85 + .3 * fbm2(vWP.xz * .05));
+  vec3 sandC = vec3(.78, .44, .29) * (.85 + .3 * fbm2(vWP.xz * .05));
   sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, sandC, talus * .75);
   diffuseColor *= sampledDiffuseColor;`).replace('#include <normal_fragment_maps>', `
   vec3 mapN = texture2D(normalMap, vMapUv).xyz * 2. - 1.; mapN.xy *= 1.4; normal = normalize(tbn * mapN);`), {}, 'rock2');
@@ -407,7 +427,7 @@ function makeImpostor(p) {
   const cam = new THREE.OrthographicCamera(-w / 2, w / 2, h, 0, -50, 50); cam.position.set(0, 0, 10); cam.lookAt(0, 0, 0);
   const m = new THREE.Mesh(p.g, p.mat); impScene.add(m); renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(impScene, cam); renderer.setRenderTarget(null); impScene.remove(m);
   const geo = mergeGeometries([new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0), new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0).rotateY(Math.PI / 2)]);
-  return { geo, mat: new THREE.MeshBasicMaterial({ map: rt.texture, alphaTest: 0.45, side: THREE.DoubleSide, color: new THREE.Color(1.0, 0.98, 0.9), fog: true }) };
+  return { geo, mat: new THREE.MeshBasicMaterial({ map: rt.texture, alphaTest: 0.45, side: THREE.DoubleSide, color: new THREE.Color(1.8, 1.7, 1.45), fog: true }) }; // (baked lighting runs darker than the live sun: lift it, or far bushes read as black specks)
 }
 // scatter in 80 m chunks: full scans near the camera, impostors beyond, everything frustum-culled per chunk
 const CHUNKS = [], CHUNK = 80;
@@ -436,19 +456,25 @@ function scatter(protos, count, { xMin = 9, xMax = 220, zMin = -380, zMax = 1120
 function updateLOD(cam) {
   for (const c of CHUNKS) { const d = Math.hypot(cam.position.x - c.c.x, cam.position.z - c.c.z), nearOn = d < c.near + CHUNK * 0.7; for (const m of c.full) { m.visible = nearOn; m.castShadow = d < 70; } for (const m of c.imp) m.visible = !nearOn; }
 }
-const ALL_SHRUBS = [...prototypes(M_SHRUB2), ...prototypes(M_SHRUB3)];
-const SHRUBS = ALL_SHRUBS.filter((p) => p.g.index.count / 3 < 60000);
-for (const p of SHRUBS) { p.mat.color.setRGB(1.35, 1.3, 1.15); }
+const ALL_SHRUBS = [...prototypes(M_SHRUB1), ...prototypes(M_SHRUB3)]; // spiny Didelta and twiggy wild rooibos read like desert scrub; the dense dark Searsia never did
+const SHRUBS = ALL_SHRUBS.filter((p) => p.g.index.count / 3 < 9000); // the lighter LODs: thousands of instances of a 40k-triangle scan sank the frame rate
+// the scans are green Karoo bushes: desert scrub here is grey-sage and sun-bleached (blackbrush, rabbitbrush, saltbush)
+const sage = (m, k = 1) => { m.color.setRGB(1, 1, 1); m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  { float L = dot(diffuseColor.rgb, vec3(.3, .59, .11)); diffuseColor.rgb = mix(vec3(L), diffuseColor.rgb, .3) * vec3(1.9, 1.82, 1.48) * ${k.toFixed(2)} + vec3(.04, .035, .02); }`); }; m.customProgramCacheKey = () => 'sage' + k; };
+for (const p of SHRUBS) sage(p.mat);
 const BRANCHES = prototypes(M_BRANCH), BOULDERS = [...prototypes(M_BOULD2), ...prototypes(M_BOULD4)];
-scatter(SHRUBS, 3600, { s0: 0.6, s1: 1.6, seed: 3 });
-scatter(SHRUBS, 1400, { xMin: 12, xMax: 90, s0: 0.4, s1: 1.1, seed: 13 });
-scatter(SHRUBS, 200, { xMin: 7, xMax: 22, s0: 0.45, s1: 1.0, seed: 4 });
-scatter(BRANCHES, 500, { xMin: 6.5, xMax: 80, s0: 0.8, s1: 2.2, seed: 5, sink: 0.01, near: 60 });
-scatter(BOULDERS, 260, { xMin: 12, xMax: 260, s0: 0.25, s1: 1.6, seed: 6, sink: 0.15, near: 90 });
+scatter(SHRUBS, 3200, { s0: 0.4, s1: 1.0, seed: 3 });
+scatter(SHRUBS, 1400, { xMin: 12, xMax: 90, s0: 0.3, s1: 0.75, seed: 13 });
+scatter(SHRUBS, 160, { xMin: 7, xMax: 22, s0: 0.3, s1: 0.7, seed: 4 });
+for (const p of BRANCHES) p.mat.color.setRGB(1.7, 1.6, 1.45); // sun-bleached grey wood, not dark sticks
+scatter(BRANCHES, 70, { xMin: 7, xMax: 60, s0: 0.5, s1: 1.2, seed: 5, sink: 0.03, near: 60 });
+for (const p of BOULDERS) p.mat.color.setRGB(1.25, 0.78, 0.58); // the local red sandstone, not grey granite
+scatter(BOULDERS, 160, { xMin: 14, xMax: 260, s0: 0.2, s1: 1.1, seed: 6, sink: 0.35, near: 90 });
 // dry bunch grass, thick along the shoulders where runoff collects
 const GRASS = prototypes(M_GRASS, 0.02); for (const p of GRASS) { p.mat.color.setRGB(1.25, 1.02, 0.62); p.mat.side = THREE.DoubleSide; p.mat.alphaTest = 0.4; }
 scatter(GRASS, 5200, { xMin: 5.4, xMax: 40, s0: 1.3, s1: 2.6, seed: 11, sink: 0.02, near: 75, shadow: false, minR: 0, keep: (x, z) => Math.abs(z) > 3 || Math.abs(x) > 16 });
 scatter(GRASS, 2600, { xMin: 30, xMax: 220, s0: 1.4, s1: 2.8, seed: 12, sink: 0.02, near: 75, shadow: false });
+// (a dense scrub carpet of card clumps looked right but cost too much frame rate: left out)
 // a wooden power line on the west side, 10 m poles every 58 m, sagging wires
 {
   const keep = [], root = M_POLES.scene; root.updateMatrixWorld(true);
@@ -518,9 +544,9 @@ const muralCam = new THREE.PerspectiveCamera(30, (MURAL.x1 - MURAL.x0) / (MURAL.
 muralCam.position.set(0, MCAM_H, MCAM_D); muralCam.lookAt(0, MCAM_H, -100); muralCam.updateMatrixWorld();
 { const n = 0.5, k = n / MCAM_D; muralCam.projectionMatrix.makePerspective(MURAL.x0 * k, MURAL.x1 * k, (MURAL.y1 - MCAM_H) * k, (MURAL.y0 - MCAM_H) * k, n, 3000); muralCam.projectionMatrixInverse.copy(muralCam.projectionMatrix).invert(); }
 const _zb = MCAM_D * 1.94 / (MCAM_H - 1.94), _s = (MCAM_D + _zb) / MCAM_D; // depth of the painted portal, and how much bigger things are there than on the wall
-const TUN = { x: 0.12 * _s, z: -_zb, r: 5.74 / 2 * _s, leg: MCAM_H + (6.78 - MCAM_H) * _s - 5.74 / 2 * _s, zExit: -115 };
+const TUN = { x: 0, z: -_zb, r: 5.74 / 2 * _s + 0.3, leg: MCAM_H + (6.78 - MCAM_H) * _s - 5.74 / 2 * _s, zExit: -115 }; // centred on the road (the picture's arch sits 25 cm right: ours is painted 30 cm wider to cover it)
 // the painted road is the real one carried on: straight down the middle, into the tunnel, out the far end
-const muralPath = new THREE.CatmullRomCurve3([12, 0, -8, TUN.z, -60, TUN.zExit, -200].map((z) => new THREE.Vector3(z < 0 ? TUN.x * Math.min(1, -z / -TUN.z) : 0, 0, z)), false, 'centripetal');
+const muralPath = new THREE.CatmullRomCurve3([12, 0, -8, TUN.z, -60, TUN.zExit, -200].map((z) => new THREE.Vector3(0, 0, z)), false, 'centripetal'); // dead straight: any drift kinks the lines where real meets painted
 const M_LEN0 = muralPath.getLength();
 // invisible depth stand-ins, so the 3D cartoon car is hidden by the painted rock and disappears into the tunnel
 const muralScene = new THREE.Scene();
@@ -528,7 +554,7 @@ const muralScene = new THREE.Scene();
   const face = new THREE.Shape(); face.moveTo(-200, -1); face.lineTo(200, -1); face.lineTo(200, 120); face.lineTo(-200, 120); face.closePath();
   const hole = new THREE.Path(); hole.moveTo(TUN.x - TUN.r, -0.5); hole.lineTo(TUN.x - TUN.r, TUN.leg); hole.absarc(TUN.x, TUN.leg, TUN.r, Math.PI, 0, true); hole.lineTo(TUN.x + TUN.r, -0.5); hole.closePath(); face.holes.push(hole);
   const cliffProxy = new THREE.Mesh(new THREE.ShapeGeometry(face, 48), new THREE.MeshBasicMaterial()); cliffProxy.position.z = TUN.z; cliffProxy.userData.cliff = true; muralScene.add(cliffProxy);
-  const exitProxy = cliffProxy.clone(); exitProxy.scale.set(0.42, 0.42, 1); exitProxy.position.set(TUN.x * 0.58, 0, TUN.zExit); muralScene.add(exitProxy); // past the far portal the car shows only through the small opening
+  const exitProxy = cliffProxy.clone(); exitProxy.scale.set(0.42, 0.42, 1); exitProxy.position.set(0, 0, TUN.zExit); muralScene.add(exitProxy); // past the far portal the car shows only through the small opening
 }
 const proj = (x, y, z) => { const v = new THREE.Vector3(x, y, z).project(muralCam); return [(v.x * 0.5 + 0.5) * MURAL.W, (1 - (v.y * 0.5 + 0.5)) * MURAL.H]; };
 const pathPt = (d, lateral = 0) => { const t = clamp(d / M_LEN0), P = muralPath.getPointAt(t), T = muralPath.getTangentAt(t); return [P.x - T.z * lateral, P.z + T.x * lateral]; };
@@ -549,17 +575,20 @@ function paintMuralCanvas() { // the user's painting, with the road repainted fr
   // ---- inside the tunnel: flat deep blue, the road pale blue-grey at the mouth narrowing to teal-slate, a small cyan way out
   x.save(); poly(archZ(TUN.r + 0.04, TUN.z)); x.clip();
   x.fillStyle = '#0a2c96'; x.fillRect(0, 0, W, H);
-  const ex = TUN.x * 0.58; x.fillStyle = '#47cbe0'; poly(archZ(TUN.r * 0.42, TUN.zExit, ex, TUN.leg * 0.42)); x.fill();
+  const ex = 0; x.fillStyle = '#47cbe0'; poly(archZ(TUN.r * 0.42, TUN.zExit, ex, TUN.leg * 0.42)); x.fill();
   { const hw = (d) => lerp(ROAD_HALF + 0.4, TUN.r * 0.42, Math.pow(clamp((d - dMouth) / (dExit - dMouth)), 0.8)); // the road funnels into the far opening
     const band = (d0b, d1b, col, k = 1) => { const a = [], bb = []; for (let d = d0b; d <= d1b; d += 0.25) { const [px, pz] = pathPt(d, -hw(d) * k), [qx, qz] = pathPt(d, hw(d) * k); a.push(proj(px, 0.01, pz)); bb.push(proj(qx, 0.01, qz)); } x.fillStyle = col; poly([...a, ...bb.reverse()]); x.fill(); };
     band(dMouth - 0.5, dExit, '#94b8d0'); band(dMouth + (dExit - dMouth) * 0.22, dExit, '#4f7d89'); band(dMouth + (dExit - dMouth) * 0.5, dExit, '#366d75');
-    band(dMouth - 0.5, dExit, '#e9eef0', 0.034); }
+    const line = (k0, k1, col) => { const a = [], bb = []; for (let d = dMouth - 0.5; d <= dExit; d += 0.25) { const [px, pz] = pathPt(d, hw(d) * k0), [qx, qz] = pathPt(d, hw(d) * k1); a.push(proj(px, 0.01, pz)); bb.push(proj(qx, 0.01, qz)); } x.fillStyle = col; poly([...a, ...bb.reverse()]); x.fill(); };
+    for (const sd of [-1, 1]) line(sd * (4.38 - 0.075) / (ROAD_HALF + 0.4), sd * (4.38 + 0.075) / (ROAD_HALF + 0.4), '#e9eef0');
+    for (const sd of [-1, 1]) line(sd * (0.13 - 0.05) / (ROAD_HALF + 0.4), sd * (0.13 + 0.05) / (ROAD_HALF + 0.4), '#e4c24e'); } // and the double yellow down the middle // the white edge lines carry on inside too
   x.restore();
   x.strokeStyle = '#13183a'; x.lineWidth = 5; poly(mouth); x.stroke();
   // ---- the road from the foot of the wall to the portal: the painting's flat tan, the real road's lines
   x.save(); x.beginPath(); x.rect(0, 0, W, H); mouth.forEach(([a, bb], i) => (i ? x.lineTo(a, bb) : x.moveTo(a, bb))); x.closePath(); x.clip('evenodd');
-  strip(-ROAD_HALF - 1.2, ROAD_HALF + 1.2, d0, dMouth + 0.6, '#c9a676');
-  for (const sd of [-1, 1]) strip(sd * (ROAD_HALF + 1.2) - 0.06, sd * (ROAD_HALF + 1.2) + 0.06, d0, dMouth + 0.6, 'rgba(110,60,30,.55)');
+  // beyond the lines it carries on like the real roadside: a strip of blacktop, then the rust-red dirt and gravel to the rock
+  strip(-ROAD_HALF - 2.4, ROAD_HALF + 2.4, d0, dMouth + 0.6, '#d0804f');
+  strip(-ROAD_HALF - 0.9, ROAD_HALF + 0.9, d0, dMouth + 0.6, '#bd8a60');
   strip(-ROAD_HALF, ROAD_HALF, d0, dMouth + 0.6, '#b59e71');
   for (const lat of [-0.13, 0.13]) strip(lat - 0.05, lat + 0.05, d0, dMouth + 0.6, '#f1cf5a');
   for (const sd of [-1, 1]) strip(sd * 4.38 - 0.075, sd * 4.38 + 0.075, d0, dMouth + 0.6, '#f4efe2');
@@ -580,7 +609,7 @@ const WALL_U = { uPort: { value: new THREE.Vector4(0, 0, 1, -1), type: 'vec4' },
 const MURAL_FRAG = (fs) => fs.replace('#include <map_fragment>', `
   vec4 conc = texture2D(map, vMapUv);
   vec2 wp = vWP.xy - vec2(0., uLift); // the painting rides up with the wall
-  if (uIsMem < .5 && uMemOn > .5 && abs(wp.x - uMem.x) < 4.5 && wp.y < 4. && wp.y > -.3) discard; // the elastic patch takes over here
+  if (uIsMem < .5 && uMemOn > .5 && abs(wp.x - uMem.x) < 6. && wp.y < 6. && wp.y > -.3) discard; // the elastic patch takes over here
   vec2 muv = vec2((wp.x - (${MURAL.x0.toFixed(2)})) / ${(MURAL.x1 - MURAL.x0).toFixed(2)}, (wp.y - (${MURAL.y0.toFixed(2)})) / ${(MURAL.y1 - MURAL.y0).toFixed(2)});
   float edge = min(min(muv.x, 1. - muv.x) * 25.8, min(muv.y, 1. - muv.y) * 7.4) + (fbm2(wp * 3.) - .5) * .25;
   float paint = smoothstep(0., .04, edge);
@@ -629,18 +658,21 @@ WALL_FRONT_MAT = withWorld(brickMat(WALL_W / BR, WALL_H / BR), MURAL_FRAG, WALL_
 // ---- the elastic patch: where the car hits, the painted wall is a rubber sheet. The car's nose pushes a dent the shape of
 // its front into it, it stretches like a trampoline, the car punches through, and the sheet snaps back, overshoots and wobbles flat
 const MEMBRANE = (() => {
-  const MW = 9, MH = 4, g = new THREE.PlaneGeometry(MW, MH, 300, 140).translate(0, MH / 2, 0);
+  const MW = 12, MH = 6, g = new THREE.PlaneGeometry(MW, MH, 360, 180).translate(0, MH / 2, 0);
   const mat = withWorld(brickMat(WALL_W / BR, WALL_H / BR), MURAL_FRAG, { ...WALL_U, uIsMem: { value: 1, type: 'float' } }, 'mural-mem');
   const fb = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh) => { fb(sh);
     sh.vertexShader = `uniform vec4 uMem; uniform vec4 uMemD;
       float memD(vec2 p) { // how far the sheet is pushed in at wall point p
-        vec2 q = p - uMem.xy, hb = mix(uMem.zw, vec2(.95), uMemD.y); float rad = mix(.3, .95, uMemD.y);
+        vec2 q = p - uMem.xy, hb = mix(uMem.zw, vec2(.95), uMemD.y); float rad = mix(.5, .95, uMemD.y);
         vec2 dq = abs(q) - hb + rad; float r = length(max(dq, 0.)) + min(max(dq.x, dq.y), 0.) - rad;
-        float outP = .45 * (1. - smoothstep(0., .6, r)) + .55 * exp(-max(r, 0.) / 1.9); // a steep sock around the car, then a wide tension cone
-        float prof = r < 0. ? uMemD.z : outP * mix(smoothstep(0., .35, r), 1., uMemD.z);
-        float edge = (1. - smoothstep(3.4, 4.45, abs(q.x))) * (1. - smoothstep(3.1, 3.95, p.y));
-        return uMemD.x * prof * edge;
+        float rc = uMemD.w > 0. ? uMemD.w : 3.7; float outP = pow(clamp(1. - r / rc, 0., 1.), 1.15); // a cone: the sheet runs straight from the fingertip down to the wall // a steep sock around the car, then a wide tension cone
+        float prof = r < 0. ? uMemD.z * (1. - .12 * smoothstep(-.5, 0., r)) + (1. - uMemD.z) * 0. : outP * mix(smoothstep(0., .35, r), 1., uMemD.z) * (1. - .12 * uMemD.z); // rounded tip
+        float edge = (1. - smoothstep(5.2, 5.95, abs(q.x))) * (1. - smoothstep(5.1, 5.95, p.y));
+        float jag = 1.; if (uMemD.w > 0.) { // a crash dent: brickwork shoved in brick by brick, not a smooth sheet
+          float row = floor(p.y / .076); vec2 cell = vec2(floor(p.x / .225 + mod(row, 2.) * .5), row);
+          jag = .7 + .6 * fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453); }
+        return uMemD.x * prof * edge * jag;
       }
 ` + sh.vertexShader.replace('#include <beginnormal_vertex>', `vec3 w0 = (modelMatrix * vec4(position, 1.)).xyz; float e = .03;
         float dX = (memD(w0.xy + vec2(e, 0.)) - memD(w0.xy - vec2(e, 0.))) / (2. * e), dY = (memD(w0.xy + vec2(0., e)) - memD(w0.xy - vec2(0., e))) / (2. * e);
@@ -743,10 +775,11 @@ function carPaint(color, cop, carSpace, base = null, dims = { value: new THREE.V
         vec3 sv = normalize((viewMatrix * vec4(uSunW, 0.)).xyz), rv = reflect(-normalize(vViewPosition), normalize(normal + (vec3(fract(cell.x * .37), fract(cell.y * .71), fract(cell.z * .53)) - .5) * .6));
         totalEmissiveRadiance += mix(vec3(1.), diffuseColor.rgb * 4., .35) * fl * pow(max(dot(rv, sv), 0.), 60.) * 3.2 * (1. - uCop); }`).replace('#include <color_fragment>', `#include <color_fragment>
       vec3 cp = (uW2C * vec4(vWPc, 1.)).xyz;
-      float wsFrit = 0.;
+      float wsFrit = 0., wsIn = 0.;
       if (uStripe > .5) { // body panels lying on or just behind the windscreen (the old race car's sun strip): a matte black frit band, cut per pixel
         vec3 dq = cp - uWsC; float du = dot(dq, uWsU), dv = dot(dq, uWsV), dn = dot(dq, uWsN);
-        wsFrit = step(uWsR.x - .07, du) * step(du, uWsR.y + .07) * step(uWsR.z - .03, dv) * step(dv, uWsR.w + .025) * step(-.3, dn) * step(dn, .075); }
+        wsFrit = step(uWsR.x - .07, du) * step(du, uWsR.y + .07) * step(uWsR.z - .03, dv) * step(dv, uWsR.w + .025) * step(-.3, dn) * step(dn, .075);
+        if (wsFrit > .5 && dn > -.035) discard; } // lying on the glass itself: gone (it would z-fight the glass)
       if (uCop > .5) { // 70s black-and-white: white doors and roof, POLICE on the doors
         float door = step(-.95, cp.z) * step(cp.z, .6) * step(cp.y, 1.0);
         float roof = step(1.16, cp.y) * step(abs(cp.z), 1.35);
@@ -765,11 +798,11 @@ function carPaint(color, cop, carSpace, base = null, dims = { value: new THREE.V
         float yel = max(rally, side * max(band, pin) * smoothstep(.45, .75, abs(nC.x)));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.966, .548, .0071), yel);
         float inner = max(float(!gl_FrontFacing), max(step(nC.y, -.35) * step(.85, cp.y), step(cp.y, 1.1) * step(.7, cp.y) * step(-1.2, cp.z) * step(cp.z, .55) * step(ax, uDims.z * .75)));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.02, .019, .022), max(inner, wsFrit)); // roof lining and cage seen through the glass, and the frit: black, no paint
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.02, .019, .022), max(inner, wsFrit)); wsIn = max(inner, wsFrit); // roof lining and cage seen through the glass, and the frit: black, no paint
       }
       // desert road dust climbing the lower body
       float dust = smoothstep(.62, .12, cp.y) * (.55 + .45 * fbm2(cp.xz * 6.));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.56, .4, .3), dust * .55);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.56, .4, .3), dust * (uCop > .5 ? .3 : .55));
       float bugs = smoothstep(uDims.x - .3, uDims.x - .05, cp.z) * step(.82, vn(cp.xy * 60.)) * step(.3, cp.y);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.08, .07, .04), bugs * .8);
       float arch = smoothstep(.75, .2, abs(abs(cp.z) - uDims.y)) * smoothstep(.9, .3, cp.y) * smoothstep(.55, .85, abs(cp.x) / uDims.z);
@@ -782,8 +815,9 @@ function carPaint(color, cop, carSpace, base = null, dims = { value: new THREE.V
         normal = normalize(normal + (viewMatrix * vec4(rnd, 0.)).xyz * amp);
       }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = mix(roughnessFactor, .85, smoothstep(.62, .12, (uW2C * vec4(vWPc, 1.)).y) * .6);
-      roughnessFactor = mix(roughnessFactor, .75, wsFrit);`).replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-      material.clearcoat *= 1. - wsFrit;`);
+      roughnessFactor = mix(roughnessFactor, .85, wsIn);`).replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+      metalnessFactor *= 1. - wsIn; // matte black trim and lining: no metallic sheen to mirror the sky`).replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      material.clearcoat *= 1. - wsIn;`);
   };
   m.customProgramCacheKey = () => 'carpaint' + (base ? 'b' : '') + (cop ? 'c' : '');
   return m;
@@ -969,17 +1003,18 @@ function genericCar(gltf, opts = {}) {
         const p = new THREE.MeshPhysicalMaterial(); THREE.MeshStandardMaterial.prototype.copy.call(p, m);
         if (m.normalMap) { p.normalMap = m.normalMap; p.normalScale = m.normalScale; }
         if (!opts.cop && !Q.has('livery')) { p.map = null; p.normalMap = null; p.color.set(Q.get('paint') ? '#' + Q.get('paint') : '#351D7D'); } // solid paint instead of the race-car decals
-        p.metalness = opts.cop ? 0.25 : 0.6; p.roughness = opts.cop ? 0.38 : 0.34; p.clearcoat = 1; p.clearcoatRoughness = 0.015; p.specularIntensity = 0.25; p.envMapIntensity = 1;
+        p.metalness = opts.cop ? 0 : 0.6; p.roughness = opts.cop ? 0.55 : 0.34; p.clearcoat = 1; p.clearcoatRoughness = opts.cop ? 0.03 : 0.015; p.specularIntensity = opts.cop ? 0.08 : 0.25; p.envMapIntensity = opts.cop ? 0.6 : 1; // the cop: plain solid enamel (no metallic) so the black stays black
         carPaint(null, !!opts.cop, carSpace, p, dims); m = p; paint = paint || p;
       } else if (/chrome|metal_polished|mirror/.test(n)) { m = chromeDetail(new THREE.MeshStandardMaterial({ color: '#f6f7f8', metalness: 1, roughness: /mirror/.test(n) ? 0.0 : 0.02, envMapIntensity: 1.55, map: m.map })); }
+      else if (opts.cop && /^interior$/.test(m.name.toLowerCase())) { m = new THREE.MeshPhysicalMaterial({ name: m.name, color: '#26272b', roughness: 0.55, metalness: 0, sheen: 0.4, sheenColor: new THREE.Color('#55565c'), envMapIntensity: 0.5 }); } // dark vinyl, not a pale grey that glowed pink in the desert light
       else if (opts.cop && /^rim/.test(m.name.toLowerCase())) { m = new THREE.MeshStandardMaterial({ name: m.name, color: '#1d1e20', roughness: 0.45, metalness: 0.3, envMapIntensity: 1 }); }
       else if (/tire|tyre/.test(n)) { m = new THREE.MeshStandardMaterial({ name: m.name, color: '#161616', roughness: 0.88, metalness: 0, normalMap: m.normalMap, envMapIntensity: 0.5 }); }
-      if (opts.cop && (/beacon|siren|strobe|gyro/.test(n) || (/redglass|blueglass|redline|blueline/.test(n) && new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).y > box.max.y - 0.35))) { m = m.clone(); m.emissive = new THREE.Color(/blue/.test(n) ? '#1f4dff' : '#ff1a12'); m.emissiveIntensity = 1; m.depthWrite = true; o.userData.blue = /blue/.test(n); beacon.push(o); }
+      if (opts.cop && (/beacon|siren|strobe|gyro/.test(n) || (/redglass|blueglass|redline|blueline/.test(n) && new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).y > box.max.y - 0.35))) { m = m.clone(); m.emissive = new THREE.Color(/blue/.test(n) ? '#1f4dff' : '#ff0700'); m.emissiveIntensity = 1; m.depthWrite = true; if (!/blue/.test(n)) m.color.set('#9a0602'); m.opacity = Math.max(m.opacity, 0.88); m.roughness = 0.12; m.envMapIntensity = 0.8; /* deep-coloured lenses, so you don't see straight through to the rotators */ o.userData.blue = /blue/.test(n); beacon.push(o); }
       return m;
     });
     if (o.material.length === 1) o.material = o.material[0];
     // the GLB's normals were quantised to 8 bits: in a mirror clear coat that reads as zigzag reflections across the doors. Rebuild them, smooth up to a 40° crease
-    if ([].concat(o.material).some((m) => m.customProgramCacheKey && /carpaint/.test(m.customProgramCacheKey())) && o.geometry.attributes.position.count < 400000) {
+    if ([].concat(o.material).some((m) => (m.customProgramCacheKey && /carpaint/.test(m.customProgramCacheKey())) || m.userData.op0 !== undefined) && o.geometry.attributes.position.count < 400000) { // (the glass too: its quantised normals drew a jagged band in the windscreen's reflection)
       const gg = o.geometry.clone(); gg.deleteAttribute('normal'); o.geometry = toCreasedNormals(gg, THREE.MathUtils.degToRad(40));
     }
   });
@@ -1049,14 +1084,26 @@ function rebuildTyres(car, letters) {
     for (let i = 0; i < P.count; i++) { let x = P.getX(i), y = P.getY(i); const b = smooth(-rOut * 0.55, -rOut, y); x = xc + (x - xc) * (1 + 0.045 * b); if (y < flat) y = flat + (y - flat) * 0.08; P.setX(i, x); P.setY(i, y); }
     geo.computeVertexNormals();
     const mir = w.position.x > 0; if (mir) { const U = geo.attributes.uv; for (let i = 0; i < U.count; i++) U.setX(i, 1 - U.getX(i)); } // read the right way round on both sides
-    const u = { value: 0 }, mat = new THREE.MeshStandardMaterial({ map: TX.map, normalMap: TX.nrm, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.88, metalness: 0, envMapIntensity: 0.55, name: 'tyre_lathe' });
-    mat.onBeforeCompile = (s) => { s.uniforms.uSpin = u; s.vertexShader = 'uniform float uSpin;\n' + s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\nvMapUv.x -= uSpin;\n#endif\n#ifdef USE_NORMALMAP\nvNormalMapUv.x -= uSpin;\n#endif'); };
+    const u = { value: 0 }, us = { value: 0 }, mat = new THREE.MeshStandardMaterial({ map: TX.map, normalMap: TX.nrm, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.88, metalness: 0, envMapIntensity: 0.55, name: 'tyre_lathe' });
+    mat.onBeforeCompile = (s) => { s.uniforms.uSpin = u; s.uniforms.uSmear = us; s.vertexShader = 'uniform float uSpin;\n' + s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\nvMapUv.x -= uSpin;\n#endif\n#ifdef USE_NORMALMAP\nvNormalMapUv.x -= uSpin;\n#endif');
+      // at speed the sidewall lettering smears into rings: average the texture along the direction of rotation over one shutter's worth of turn
+      s.fragmentShader = 'uniform float uSmear;\n' + s.fragmentShader.replace('#include <map_fragment>', `#ifdef USE_MAP
+        vec4 sampledDiffuseColor = vec4(0.); for (int i = 0; i < 12; i++) sampledDiffuseColor += texture2D(map, vMapUv + vec2((float(i) + .5) / 12. - .5, 0.) * vec2(uSmear, 0.));
+        diffuseColor *= sampledDiffuseColor / 12.;
+        #endif`).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, clamp(uSmear * 3., 0., 1.)));'); };
     mat.customProgramCacheKey = () => 'tyreL';
-    const t = new THREE.Mesh(geo, mat); t.castShadow = t.receiveShadow = true; t.name = 'tyre_lathe'; w.add(t); w.userData.tyreU = u; w.userData.tyreMir = mir;
+    const t = new THREE.Mesh(geo, mat); t.castShadow = t.receiveShadow = true; t.name = 'tyre_lathe'; w.add(t); w.userData.tyreU = u; w.userData.tyreS = us; w.userData.tyreMir = mir;
     car.R = rOut;
   }
 }
 rebuildTyres(CARS.A, true); rebuildTyres(CARS.B, false);
+{ // the cop's red light-bar lens came through the model conversion with most of its triangles missing (it looked smashed):
+  // rebuild it as the mirror image of the intact blue one
+  let blue = null, red = null; CARS.B.g.traverse((o) => { if (o.isMesh && o.name === 'blueline') blue = o; if (o.isMesh && o.name === 'redline') red = o; });
+  if (blue && red) { CARS.B.g.updateMatrixWorld(true); const gW = CARS.B.g.matrixWorld, gI = gW.clone().invert();
+    const geo = blue.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(gI, blue.matrixWorld)).applyMatrix4(new THREE.Matrix4().makeScale(-1, 1, 1)).applyMatrix4(new THREE.Matrix4().copy(red.matrixWorld).invert().multiply(gW));
+    red.geometry = geo; }
+}
 // the race car's sun strip across the top of the windscreen is painted body material lying on the glass: cut it away so the screen is clean
 { const g = CARS.A.g; g.updateMatrixWorld(true); const inv = g.matrixWorld.clone().invert(), pts = [], nrm = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3(), n = new THREE.Vector3();
   const tris = (o, fn) => { const M = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld), P = o.geometry.attributes.position, I = o.geometry.index, cnt = I ? I.count : P.count; for (let t = 0; t < cnt; t += 3) { const ia = I ? I.getX(t) : t, ib = I ? I.getX(t + 1) : t + 1, ic = I ? I.getX(t + 2) : t + 2; a.fromBufferAttribute(P, ia).applyMatrix4(M); b.fromBufferAttribute(P, ib).applyMatrix4(M); cc.fromBufferAttribute(P, ic).applyMatrix4(M); n.subVectors(b, a).cross(cc.clone().sub(a)); const ar = n.length(); if (ar > 0) n.divideScalar(ar); fn(t, a, b, cc, n, ar); } };
@@ -1207,7 +1254,7 @@ const GLASS_N = 1400, glassCubes = new THREE.InstancedMesh(new THREE.BoxGeometry
 glassCubes.frustumCulled = false; glassCubes.count = 0; scene.add(glassCubes);
 // brick fragments and half bricks knocked out of the wall
 const brickPieceMat = pbrMat(T_BRICK, 0.15, 0.15, { roughness: 1 });
-const BRICK_N = 300, bricks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.21, 0.065, 0.1), brickPieceMat, BRICK_N); bricks.castShadow = true; bricks.frustumCulled = false; bricks.count = 0; scene.add(bricks);
+const BRICK_N = 360, bricks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.21, 0.065, 0.1), brickPieceMat, BRICK_N); bricks.castShadow = true; bricks.frustumCulled = false; bricks.count = 0; scene.add(bricks);
 // paint chips and trim: real triangles cut from the cop's own front panels
 const CHIPS = [];
 {
@@ -1222,6 +1269,10 @@ const CHIPS = [];
   }
 }
 const glassParts = [], brickParts = [];
+// the lamps: headlight and front-lamp glass, and the light-bar lenses, burst on impact into clear, red and blue shards
+const LENS_N = 330, lensShards = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(1).scale(1, 0.3, 0.8), new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.06, transparent: true, opacity: 0.85, clearcoat: 1, envMapIntensity: 2, emissive: '#000000' }), LENS_N);
+lensShards.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(LENS_N * 3), 3); lensShards.frustumCulled = false; lensShards.count = 0; scene.add(lensShards);
+const lensParts = [], BROKEN_LIGHTS = [];
 // the cop's windows, from their rest shape in car space: side and rear glass is tempered and bursts; the windscreen is laminated and only crazes
 const GLASS_MESH = CRUSH.filter((e) => CARS.B.glass.includes(e.o.material)).map((e) => {
   const R = e.rest, n = R.length / 9, cum = new Float32Array(n); let tot = 0, cx = 0, cz = 0, x0 = 1e9, x1 = -1e9; const a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3();
@@ -1236,6 +1287,16 @@ const LOOSE = (() => {
   const bb = new THREE.Box3().setFromObject(w); return { w, parent: w.parent, m: w.matrix.clone(), free: false, p: new THREE.Vector3(), v: new THREE.Vector3(), yaw: 0, lean: 0, leanV: 0, spin: 0, om: 0, r: CARS.B.R, hw: 0.11, side: Math.sign(w.position.x) || 1, rolling: false };
 })();
 function crashEvent(imp, carMatrix) {
+  { if (!BROKEN_LIGHTS.length) { CARS.B.g.updateMatrixWorld(true); const inv = CARS.B.g.matrixWorld.clone().invert();
+      CARS.B.g.traverse((o) => { if (!o.isMesh) return; const lc = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).applyMatrix4(inv);
+        if (/^(redline|blueline)$/.test(o.name)) BROKEN_LIGHTS.push({ o, kind: /red/.test(o.name) ? 'r' : 'b' });
+        else if (/headlight_glass|front_light_00|lamp_glass/.test(o.name) && lc.z > CARS.B.L / 2 - 0.8) BROKEN_LIGHTS.push({ o, kind: 'c' }); }); }
+    const rl = mulberry32(7), col = { c: [0.85, 0.92, 1], r: [1, 0.04, 0.02], b: [0.05, 0.15, 1] }; lensParts.length = 0;
+    for (const B of BROKEN_LIGHTS) { const c = new THREE.Box3().setFromObject(B.o).getCenter(new THREE.Vector3()); B.o.visible = false; const bar = B.kind !== 'c';
+      for (let i = 0; i < (bar ? 75 : 22) && lensParts.length < LENS_N; i++) lensParts.push({ p: c.clone().add(new THREE.Vector3((rl() - 0.5) * (bar ? 0.4 : 0.2), (rl() - 0.5) * 0.08, (rl() - 0.5) * 0.15)),
+        v: bar ? new THREE.Vector3((rl() - 0.5) * 3, 0.8 + rl() * 2.5, -(2.5 + rl() * 6)) : new THREE.Vector3((rl() - 0.5) * 4, 0.6 + rl() * 3, 0.5 + rl() * 3.5),
+        r: new THREE.Euler(rl() * 6, rl() * 6, rl() * 6), w: new THREE.Vector3((rl() - 0.5) * 40, (rl() - 0.5) * 40, (rl() - 0.5) * 40), s: 0.008 + rl() * 0.018, c: col[B.kind] }); }
+    lensParts.forEach((q, i) => lensShards.setColorAt(i, new THREE.Color(...q.c))); if (lensShards.instanceColor) lensShards.instanceColor.needsUpdate = true; }
   const rr = mulberry32(99);
   // torn-off grille and headlights: keep their world pose, then let them fly
   for (const D of DETACH) { D.o.updateWorldMatrix(true, false); scene.attach(D.o); D.free = true; D.v.set((rr() - 0.5) * 3, 1.5 + rr() * 2.5, 2.5 + rr() * 3.5); D.w.set((rr() - 0.5) * 8, (rr() - 0.5) * 8, (rr() - 0.5) * 8); }
@@ -1267,7 +1328,9 @@ function crashEvent(imp, carMatrix) {
     L.yaw = Math.atan2(L.v.x, L.v.z); L.lean = 0.25 * L.side; L.leanV = 0; L.spin = 0; L.om = 28;
   }
   brickParts.length = 0;
-  for (let i = 0; i < BRICK_N; i++) { const s = rr() < 0.25 ? 1 : 0.35 + rr() * 0.5; brickParts.push({ p: new THREE.Vector3(imp.x + (rr() - 0.5) * 3.0, 0.15 + rr() * 1.7, 0.12), v: new THREE.Vector3((rr() - 0.5) * 7, rr() * 5, 1.5 + rr() * 7), r: new THREE.Euler(rr() * 6, rr() * 6, rr() * 6), w: new THREE.Vector3((rr() - 0.5) * 12, (rr() - 0.5) * 12, (rr() - 0.5) * 12), s }); }
+  for (let i = 0; i < 300; i++) { const s = rr() < 0.25 ? 1 : 0.35 + rr() * 0.5; brickParts.push({ p: new THREE.Vector3(imp.x + (rr() - 0.5) * 3.0, 0.15 + rr() * 1.7, 0.12), v: new THREE.Vector3((rr() - 0.5) * 7, rr() * 5, 1.5 + rr() * 7), r: new THREE.Euler(rr() * 6, rr() * 6, rr() * 6), w: new THREE.Vector3((rr() - 0.5) * 12, (rr() - 0.5) * 12, (rr() - 0.5) * 12), s }); }
+  // loosened bricks and chunks that hang on the crater rim for a moment and then let go, for a couple of seconds after
+  for (let i = 0; i < BRICK_N - 300; i++) { const a = rr() * Math.PI * 2, rad = 0.9 + rr() * 0.9, s = rr() < 0.4 ? 1 : 0.4 + rr() * 0.5; brickParts.push({ p: new THREE.Vector3(imp.x + Math.cos(a) * rad * 1.3, Math.max(0.1, 0.7 + Math.sin(a) * rad), 0.02), v: new THREE.Vector3((rr() - 0.5) * 0.6, 0, 0.2 + rr() * 0.6), r: new THREE.Euler(0, (rr() - 0.5) * 0.3, 0), w: new THREE.Vector3((rr() - 0.5) * 4, (rr() - 0.5) * 4, (rr() - 0.5) * 4), s, delay: 0.15 + Math.pow(rr(), 1.6) * 1.8 }); }
 }
 function stepLoose(dt) {
   const L = LOOSE; if (!L || !L.free || dt <= 0) return;
@@ -1291,30 +1354,36 @@ function stepLoose(dt) {
   L.w.position.copy(L.p); L.w.rotation.set(L.spin, L.yaw, L.lean, 'YZX');
 }
 function stepCrash(dt) {
+  lensParts.forEach((q, i) => { if (dt > 0) stepBody(q, dt, q.s * 0.3); lensShards.setMatrixAt(i, _m4.compose(q.p, _q4.setFromEuler(q.r), new THREE.Vector3(q.s, q.s, q.s))); });
+  lensShards.count = lensParts.length; lensShards.instanceMatrix.needsUpdate = true;
   stepLoose(dt);
   for (const D of DETACH) if (D.free && dt > 0) { const q = { p: D.o.position, v: D.v, r: D.o.rotation, w: D.w }; stepBody(q, dt, 0.08); }
   for (const C of CHIPS) if (C.m.visible) { if (dt > 0) stepBody(C, dt, 0.01); C.m.position.copy(C.p); C.m.rotation.copy(C.r); }
   glassParts.forEach((q, i) => { if (dt > 0) stepBody(q, dt, q.s * 0.5); glassCubes.setMatrixAt(i, _m4.compose(q.p, _q4.setFromEuler(q.r), new THREE.Vector3(q.s, q.s, q.s))); });
   glassCubes.count = glassParts.length; glassCubes.instanceMatrix.needsUpdate = true;
-  brickParts.forEach((q, i) => { if (dt > 0) stepBody(q, dt, 0.035 * q.s); bricks.setMatrixAt(i, _m4.compose(q.p, _q4.setFromEuler(q.r), new THREE.Vector3(q.s, q.s, q.s))); });
+  brickParts.forEach((q, i) => { if (dt > 0) { if (q.delay > 0) q.delay -= dt; else stepBody(q, dt, 0.035 * q.s); } bricks.setMatrixAt(i, _m4.compose(q.p, _q4.setFromEuler(q.r), new THREE.Vector3(q.s, q.s, q.s))); });
   bricks.count = brickParts.length; bricks.instanceMatrix.needsUpdate = true;
 }
 const debris = [], glassShards = glassCubes; // (names other code hides from the reflection pass)
 // soft particles: dust, concrete powder, radiator steam, tyre smoke
-const SOFT_N = 900;
+const SOFT_N = 1600;
 const softGeo = new THREE.BufferGeometry();
-const sPos = new Float32Array(SOFT_N * 3), sSize = new Float32Array(SOFT_N), sAlpha = new Float32Array(SOFT_N), sCol = new Float32Array(SOFT_N * 3), sSeed = new Float32Array(SOFT_N);
-softGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3)); softGeo.setAttribute('size', new THREE.BufferAttribute(sSize, 1)); softGeo.setAttribute('alpha', new THREE.BufferAttribute(sAlpha, 1)); softGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 3)); softGeo.setAttribute('seed', new THREE.BufferAttribute(sSeed, 1));
+const sPos = new Float32Array(SOFT_N * 3), sSize = new Float32Array(SOFT_N), sAlpha = new Float32Array(SOFT_N), sCol = new Float32Array(SOFT_N * 3), sSeed = new Float32Array(SOFT_N), sAge = new Float32Array(SOFT_N);
+softGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3)); softGeo.setAttribute('size', new THREE.BufferAttribute(sSize, 1)); softGeo.setAttribute('alpha', new THREE.BufferAttribute(sAlpha, 1)); softGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 3)); softGeo.setAttribute('seed', new THREE.BufferAttribute(sSeed, 1)); softGeo.setAttribute('age', new THREE.BufferAttribute(sAge, 1));
 const softMat = new THREE.ShaderMaterial({
   uniforms: { uSun: { value: SUN_DIR }, uH: { value: 800 } }, transparent: true, depthWrite: false,
-  vertexShader: `attribute float size, alpha, seed; attribute vec3 color; varying float vA, vS; varying vec3 vC; uniform float uH;
-    void main(){ vA = alpha; vC = color; vS = seed; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = size * uH / -mv.z; }`,
-  fragmentShader: GLSL_NOISE + `varying float vA, vS; varying vec3 vC; uniform vec3 uSun;
+  vertexShader: `attribute float size, alpha, seed, age; attribute vec3 color; varying float vA, vS, vG; varying vec3 vC; uniform float uH;
+    void main(){ vA = alpha; vC = color; vS = seed; vG = age; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = size * uH / -mv.z; }`,
+  // billowing puffs: two octaves of churning noise eat into a soft ball (more ragged as it ages), lit from the sun with a darker core
+  fragmentShader: GLSL_NOISE + `varying float vA, vS, vG; varying vec3 vC; uniform vec3 uSun;
     void main(){ vec2 q = gl_PointCoord * 2. - 1.; float r = length(q); if (r > 1.) discard;
-      float n = fbm2(q * 1.7 + vS * 13.);
-      float a = smoothstep(1., .2, r + (n - .5) * .7) * vA;
-      float lit = .72 + .45 * clamp(dot(normalize(vec3(q.x, -q.y, .6)), normalize(vec3(uSun.x, uSun.y, .3))), 0., 1.);
-      gl_FragColor = vec4(vC * lit, a); }`,
+      float ang = vS * 6.283 + vG * (vS - .5) * 2.4, ca = cos(ang), sa = sin(ang); vec2 p = vec2(ca * q.x - sa * q.y, sa * q.x + ca * q.y);
+      float n = fbm2(p * 1.5 + vS * 13. + vG * .9) * .62 + fbm2(p * 4.3 - vS * 7. - vG * 1.6) * .38;
+      float dens = smoothstep(1., .12, r + (n - .5) * (.8 + .5 * vG));
+      vec3 N = normalize(vec3(p.x, -p.y, sqrt(max(0., 1. - r * r)) + .25) + vec3((n - .5) * .8));
+      float lit = .5 + .62 * clamp(dot(N, normalize(uSun + vec3(0., .25, .3))), 0., 1.);
+      vec3 c = vC * lit * (1. - .28 * smoothstep(.55, 0., r) * n) + vC * .08 * smoothstep(.6, 1., r);
+      gl_FragColor = vec4(c, dens * vA); }`,
 });
 const softPts = new THREE.Points(softGeo, softMat); softPts.frustumCulled = false; scene.add(softPts);
 const soft = []; let softI = 0;
@@ -1325,13 +1394,13 @@ function stepSoft(dt) {
   for (let i = 0; i < SOFT_N; i++) {
     const q = soft[i];
     if (!q || q.age > q.life) { sAlpha[i] = 0; sSize[i] = 0; continue; }
-    q.age += dt; q.v.multiplyScalar(Math.exp(-q.drag * dt)); q.v.y += q.rise * dt; q.p.addScaledVector(q.v, dt);
+    q.age += dt; q.v.multiplyScalar(Math.exp(-q.drag * dt)); q.v.y += q.rise * dt; q.p.addScaledVector(q.v, dt); q.p.x += 0.9 * dt; q.p.z -= 0.35 * dt; // and a light breeze takes it all
     const u = q.age / q.life;
     sPos[i * 3] = q.p.x; sPos[i * 3 + 1] = q.p.y; sPos[i * 3 + 2] = q.p.z;
     sSize[i] = q.size * (1 + q.grow * Math.sqrt(u)); sAlpha[i] = q.a * Math.min(1, u * 8) * (1 - u) * (1 - u);
-    sCol[i * 3] = q.col[0]; sCol[i * 3 + 1] = q.col[1]; sCol[i * 3 + 2] = q.col[2]; sSeed[i] = q.seed;
+    sCol[i * 3] = q.col[0]; sCol[i * 3 + 1] = q.col[1]; sCol[i * 3 + 2] = q.col[2]; sSeed[i] = q.seed; sAge[i] = u;
   }
-  for (const k of ['position', 'size', 'alpha', 'color', 'seed']) softGeo.attributes[k].needsUpdate = true;
+  for (const k of ['position', 'size', 'alpha', 'color', 'seed', 'age']) softGeo.attributes[k].needsUpdate = true;
 }
 // traffic cones by the wall
 const coneTex = (() => { const c = document.createElement('canvas'); c.width = 8; c.height = 256; const x = c.getContext('2d'); x.fillStyle = '#ff5a14'; x.fillRect(0, 0, 8, 256); x.fillStyle = '#f2f2ee'; x.fillRect(0, 70, 8, 34); x.fillRect(0, 130, 8, 22); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
@@ -1361,6 +1430,7 @@ function skidAt(k, p, w, a, px = 1, pz = 0) { // a rubber ribbon w wide across (
   S.g.attributes.position.needsUpdate = S.g.attributes.alpha.needsUpdate = true; S.g.setDrawRange(0, Math.max(0, (S.n - 1) * 6));
 }
 function resetCrash() {
+  for (const B of BROKEN_LIGHTS) B.o.visible = true; lensParts.length = 0; lensShards.count = 0;
   crumple(0); crushNow = -1; crumple(0);
   for (const D of DETACH) if (D.free) { D.parent.add(D.o); D.o.matrix.copy(D.m); D.o.matrix.decompose(D.o.position, D.o.quaternion, D.o.scale); D.o.rotation.setFromQuaternion(D.o.quaternion); D.free = false; }
   for (const C of CHIPS) C.m.visible = false;
@@ -1417,7 +1487,7 @@ function stepSparks(dt) {
 // ============================================================================ live reflections: a cube map captured at the car, so chrome and paint reflect the real desert, road and wall
 const cubeRT = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
 const cubeCam = new THREE.CubeCamera(0.6, 4000, cubeRT); scene.add(cubeCam);
-for (const k of ['A', 'B']) CARS[k].g.traverse((o) => { if (o.isMesh && !o.userData.skip) for (const m of [].concat(o.material)) if (m.isMeshStandardMaterial) { m.envMap = cubeRT.texture; } });
+for (const k of ['A', 'B']) CARS[k].g.traverse((o) => { if (o.isMesh && !o.userData.skip && !o.userData.skyEnv) for (const m of [].concat(o.material)) if (m.isMeshStandardMaterial) { m.envMap = cubeRT.texture; } });
 // spin blur: at speed a real wheel smears into a disc; aliased spokes would look frozen
 const wheelBlurTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), cx = 128;
   let g = x.createRadialGradient(cx, cx, 0, cx, cx, 128); g.addColorStop(0, '#3a3a3a'); g.addColorStop(0.12, '#8d8d8d'); g.addColorStop(0.2, '#5a5a5a'); g.addColorStop(0.45, '#b4b4b4'); g.addColorStop(0.58, '#9a9a9a'); g.addColorStop(0.66, '#d0d0d0'); g.addColorStop(0.7, '#2a2a2a'); g.addColorStop(0.73, '#191919'); g.addColorStop(0.98, '#121212'); g.addColorStop(1, 'rgba(18,18,18,0)');
@@ -1525,10 +1595,10 @@ const RADIO = (() => {
   };
   const dialTex = canvasTex(DW, DH, (x) => { const gr = x.createLinearGradient(0, 0, 0, DH); gr.addColorStop(0, '#1d130a'); gr.addColorStop(1, '#090604'); x.fillStyle = gr; x.fillRect(0, 0, DW, DH); drawScale(x, false); x.fillStyle = '#3a0905'; x.beginPath(); x.arc(DW * 0.5 - 150, DH * 0.9, 12, 0, 7); x.fill(); });
   const dialGlow = canvasTex(DW, DH, (x) => { x.fillStyle = '#000'; x.fillRect(0, 0, DW, DH); const gr = x.createRadialGradient(DW / 2, DH * 0.5, 20, DW / 2, DH * 0.5, DW * 0.55); gr.addColorStop(0, '#46240a'); gr.addColorStop(1, '#120700'); x.fillStyle = gr; x.fillRect(0, 0, DW, DH); drawScale(x, true); x.fillStyle = '#ff2a10'; x.beginPath(); x.arc(DW * 0.5 - 150, DH * 0.9, 12, 0, 7); x.fill(); });
-  const dialMat = new THREE.MeshStandardMaterial({ map: dialTex, emissiveMap: dialGlow, emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.6 });
-  add(new THREE.Mesh(new THREE.PlaneGeometry(dial.w + 0.003, dial.h + 0.003), dialMat), 0, dial.y, -0.0035);
+  const dialMat = new THREE.MeshStandardMaterial({ map: dialTex, emissiveMap: dialGlow, emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.6, envMapIntensity: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }); // (it shares a plane with the panel behind: without the offset the two z-fought in blocks)
+  add(new THREE.Mesh(new THREE.PlaneGeometry(dial.w + 0.003, dial.h + 0.003), dialMat), 0, dial.y, -0.0028);
   const smudge = canvasTex(512, 128, (x, w, h) => { x.clearRect(0, 0, w, h); const rr = mulberry32(17); for (let i = 0; i < 8; i++) { const gr = x.createRadialGradient(0, 0, 0, 0, 0, 22); gr.addColorStop(0, 'rgba(255,255,255,0.18)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.save(); x.translate(rr() * w, rr() * h); x.fillStyle = gr; x.fillRect(-22, -22, 44, 44); x.restore(); } for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(255,255,255,${rr() * 0.5})`; x.fillRect(rr() * w, rr() * h, 1.4, 1.4); } });
-  const dg = add(new THREE.Mesh(new THREE.PlaneGeometry(dial.w + 0.003, dial.h + 0.003), new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.05, map: smudge, roughness: 0.04, envMapIntensity: 2.4, depthWrite: false })), 0, dial.y, 0.0012); dg.renderOrder = 2;
+  const dg = add(new THREE.Mesh(new THREE.PlaneGeometry(dial.w + 0.003, dial.h + 0.003), new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.05, map: smudge, roughness: 0.06, envMapIntensity: 0.9, depthWrite: false })), 0, dial.y, 0.0012); dg.renderOrder = 2; dg.userData.skyEnv = true; // reflects the sky, not the blocky low-res cube grab
   const needle = new THREE.Group(); g.add(needle);
   { const n = new THREE.Mesh(new THREE.BoxGeometry(0.0007, dial.h * 0.92, 0.0004), new THREE.MeshStandardMaterial({ color: '#ff3a12', emissive: '#ff3a12', emissiveIntensity: 1.5 })); n.position.set(0, dial.y, -0.002); needle.add(n);
     const tip = new THREE.Mesh(new THREE.BoxGeometry(0.0022, 0.0022, 0.001), chromeM); tip.position.set(0, dial.y + dial.h * 0.47, -0.0018); needle.add(tip); }
@@ -1546,6 +1616,20 @@ const RADIO = (() => {
     add(new THREE.Mesh(bodyG, blackM), x, 0, 0.0128);
     const cp = add(new THREE.Mesh(capG, [chromeM, new THREE.MeshStandardMaterial({ map: capTex(label), metalness: 0.9, roughness: 0.3, envMapIntensity: 1.4 }), chromeM]), x, 0, 0.0198); cp.rotation.z = x < 0 ? 0.35 : -0.5;
   }
+  // ---- the walnut wings: a perforated speaker grille on the left, tone and balance sliders on the right
+  { const SX = -(AW / 2 - 0.0245), GW = 0.032, GH = 0.07;
+    const holes = canvasTex(256, 512, (x, w, h) => { x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.fillStyle = '#000'; for (let j = 0; j < 46; j++) for (let i = 0; i < 22; i++) { x.beginPath(); x.arc(8 + i * 11 + (j % 2) * 5.5, 8 + j * 11, 3.6, 0, 7); x.fill(); } }, false);
+    add(new THREE.Mesh(new THREE.PlaneGeometry(GW, GH), new THREE.MeshStandardMaterial({ color: '#080706', roughness: 0.9 })), SX, 0, -0.0032); // the cloth behind
+    add(new THREE.Mesh(new THREE.PlaneGeometry(GW, GH), new THREE.MeshPhysicalMaterial({ color: '#b9bcbf', metalness: 1, roughness: 0.38, alphaMap: holes, alphaTest: 0.5, anisotropy: 0.6, envMapIntensity: 1.2 })), SX, 0, -0.0012);
+    const fr = rrShape(GW + 0.006, GH + 0.006, 0.004, SX); fr.holes.push(rrPath(GW, GH, 0.002, SX)); add(new THREE.Mesh(extr(fr, 0.0022, 0.0008, 3), chromeM), 0, 0, -0.004);
+    const RX = AW / 2 - 0.0245, slotM = new THREE.MeshStandardMaterial({ color: '#050505', roughness: 0.7 });
+    [[RX - 0.0085, 0.006], [RX + 0.0085, -0.004]].forEach(([x, k]) => {
+      const sl = rrShape(0.0042, 0.05, 0.0019, x, 0.006); add(new THREE.Mesh(extr(sl, 0.001, 0), slotM), 0, 0, -0.0045);
+      const ft = rrShape(0.0062, 0.054, 0.003, x, 0.006); ft.holes.push(rrPath(0.0042, 0.05, 0.0019, x, 0.006)); add(new THREE.Mesh(extr(ft, 0.0014, 0.0005, 2), chromeM), 0, 0, -0.004);
+      const tab = add(new THREE.Mesh(new THREE.BoxGeometry(0.0092, 0.0058, 0.0062, 2, 2, 2), chromeM), x, 0.006 + k, 0.0005); tab.geometry.translate(0, 0, 0.0005);
+      for (let r = 0; r < 4; r++) add(new THREE.Mesh(new THREE.BoxGeometry(0.0094, 0.0004, 0.0004), blackM), x, 0.006 + k - 0.0018 + r * 0.0012, 0.0039); });
+    const lab = canvasTex(256, 64, (x, w, h) => { x.clearRect(0, 0, w, h); x.fillStyle = '#f0e2c2'; x.font = '600 26px Helvetica, Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('TONE', w * 0.27, h / 2); x.fillText('BAL', w * 0.73, h / 2); });
+    add(new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.0085), new THREE.MeshStandardMaterial({ map: lab, transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 })), RX, -0.0355, -0.0045 + 0.0062); }
   add(new THREE.Mesh(new THREE.BoxGeometry(FW - 0.004, FH - 0.004, 0.13).translate(0, 0, -0.07), blackM));
   // ---- light in the cabin: warm fill, cool skylight, and a raking sunbeam from the side window that throws real shadows
   const fill = new THREE.PointLight('#ffe2c4', 0, 1.5, 2); fill.position.set(0.05, 0.2, 0.45); g.add(fill);
@@ -1591,9 +1675,23 @@ const BTN = (() => {
   const lip = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.016).translate(0, -0.06, -0.212), steelM); root.add(lip);
   const chromeM = new THREE.MeshPhysicalMaterial({ color: '#efefed', metalness: 1, roughness: 0.14, envMapIntensity: 1.5, clearcoat: 0.3 });
   for (const [x, z] of [[-0.16, 0.13], [0.16, 0.13], [-0.16, -0.19], [0.16, -0.19]]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 6), chromeM); b.position.set(x, 0.004, z); root.add(b); }
-  // knurled chrome guard ring
-  const ringG = new THREE.TorusGeometry(0.104, 0.012, 20, 180).rotateX(-Math.PI / 2); { const p = ringG.attributes.position; for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getZ(i), p.getX(i)), r = Math.hypot(p.getX(i), p.getZ(i)); if (r > 0.108) { const k = 1 - 0.012 * (Math.round((a + Math.PI) / (2 * Math.PI) * 120) % 2); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } } ringG.computeVertexNormals(); }
-  const ring = new THREE.Mesh(ringG, chromeM); ring.position.y = 0.136; root.add(ring);
+  // the bezel: a turned aluminium ring. Chamfered lips, a flat face with lathe rings, a knurled grip band, a flange on the box.
+  // Circumferential tool marks: the anisotropic highlight streaks across them, the way real turned aluminium catches light
+  const ringG = (() => {
+    const prof = [[0.0935, -0.010], [0.0935, 0.003], [0.0950, 0.0075], [0.0985, 0.0104], [0.1010, 0.0110], [0.1120, 0.0110], [0.1148, 0.0098], [0.1166, 0.0072], [0.1170, 0.0040],
+      [0.1170, -0.0080], [0.1176, -0.0094], [0.1215, -0.0112], [0.1240, -0.0122], [0.1246, -0.0140], [0.1240, -0.0160]].reverse().map(([r, y]) => new THREE.Vector2(r, y));
+    const g = new THREE.LatheGeometry(prof, 360), P = g.attributes.position;
+    for (let i = 0; i < P.count; i++) { const x = P.getX(i), y = P.getY(i), z = P.getZ(i), r = Math.hypot(x, z); // straight knurl on the grip band
+      if (Math.abs(r - 0.117) < 0.0004 && y < 0.0035 && y > -0.0075) { const a = Math.atan2(z, x), k = 1 + 0.0065 * Math.abs(Math.sin(a * 90)) - 0.0035; P.setX(i, x * k); P.setZ(i, z * k); } }
+    g.computeVertexNormals(); g.computeTangents(); return g; })();
+  const turned = (() => { const c = document.createElement('canvas'); c.width = 8; c.height = 1024; const q = c.getContext('2d'), rr = mulberry32(31); q.fillStyle = '#5a5a5a'; q.fillRect(0, 0, 8, 1024);
+    for (let i = 0; i < 1024; i++) { const v = 70 + rr() * 50 + (rr() < 0.04 ? 60 : 0); q.fillStyle = `rgb(${v},${v},${v})`; q.fillRect(0, i, 8, 1); }
+    const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; return t; })();
+  const aluM = new THREE.MeshPhysicalMaterial({ color: '#aeb2b6', metalness: 1, roughness: 0.6, roughnessMap: turned, anisotropy: 0.9, anisotropyRotation: 0, envMapIntensity: 1.6, specularIntensity: 1 });
+  const ring = new THREE.Mesh(ringG, aluM); ring.position.y = 0.136; ring.castShadow = true; root.add(ring);
+  for (let i = 0; i < 3; i++) { const a = i * Math.PI * 2 / 3 + 0.5, sc = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.0016, 20), new THREE.MeshPhysicalMaterial({ color: '#8d8f91', metalness: 1, roughness: 0.35 })); // three countersunk screws in the face
+    sc.position.set(Math.cos(a) * 0.1065, 0.136 + 0.0112, Math.sin(a) * 0.1065); root.add(sc);
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.0055, 0.0008, 0.0008), new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.8 })); slot.position.copy(sc.position).setY(0.136 + 0.012); slot.rotation.y = a * 1.7; root.add(slot); }
   const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.104, 0.012, 64), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.6 })); seat.position.y = 0.136; root.add(seat);
   const cap = new THREE.Group(); cap.position.y = 0.142; root.add(cap);
   // the dome: moulded red lens with fresnel rings, fine scratches, a chrome reflector and bulb inside
@@ -1601,7 +1699,8 @@ const BTN = (() => {
   const lensR = canvasTex(512, 512, (x, w, h) => { x.fillStyle = 'rgb(0,30,0)'; x.fillRect(0, 0, w, h); for (let i = 0; i < 140; i++) { x.strokeStyle = `rgba(0,${120 + rr() * 100},0,0.7)`; x.lineWidth = 0.7; x.beginPath(); const sx = rr() * w, sy = rr() * h; x.moveTo(sx, sy); x.lineTo(sx + (rr() - 0.5) * 120, sy + (rr() - 0.5) * 120); x.stroke(); } for (let i = 0; i < 10; i++) { const g = x.createRadialGradient(0, 0, 0, 0, 0, 40); g.addColorStop(0, 'rgba(0,140,0,0.5)'); g.addColorStop(1, 'rgba(0,140,0,0)'); x.save(); x.translate(rr() * w, rr() * h); x.fillStyle = g; x.fillRect(-40, -40, 80, 80); x.restore(); } }, false);
   const prof = [[0.0, 0.0], [0.091, 0.0], [0.093, 0.012], [0.091, 0.03], [0.083, 0.042], [0.068, 0.0485], [0.04, 0.0502], [0.0, 0.0505]].map(([r, y]) => new THREE.Vector2(r, y));
   const domeGeo = new THREE.LatheGeometry(prof, 128); { const p = domeGeo.attributes.position, uv = domeGeo.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 0.19 + 0.5, p.getZ(i) / 0.19 + 0.5); }
-  const domeMat = new THREE.MeshPhysicalMaterial({ color: '#8a0200', emissive: '#ff0a02', emissiveIntensity: 0.2, roughness: 1, roughnessMap: lensR, normalMap: lensN, normalScale: new THREE.Vector2(0.35, 0.35), metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, transparent: true, opacity: 0.84, envMapIntensity: 0.6, specularIntensity: 0.6, side: THREE.DoubleSide, depthWrite: false });
+  // translucent cast red acrylic: light goes into it and comes out deep red, you see the reflector and bulb through it, softened
+  const domeMat = new THREE.MeshPhysicalMaterial({ color: '#ff3a26', emissive: '#ff0a02', emissiveIntensity: 0.1, roughness: 0.55, roughnessMap: lensR, normalMap: lensN, normalScale: new THREE.Vector2(0.35, 0.35), metalness: 0, transmission: 1, thickness: 0.035, ior: 1.49, attenuationColor: new THREE.Color('#d00800'), attenuationDistance: 0.018, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.9, specularIntensity: 0.8, side: THREE.DoubleSide });
   const dome = new THREE.Mesh(domeGeo, domeMat); dome.renderOrder = 2; cap.add(dome);
   const refl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.03, 0.03, 48, 1, true).translate(0, 0.016, 0), new THREE.MeshStandardMaterial({ color: '#dddddd', metalness: 1, roughness: 0.2, side: THREE.DoubleSide })); cap.add(refl);
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.02, 24, 16).scale(1, 1.3, 1), new THREE.MeshStandardMaterial({ color: '#ff8a70', emissive: '#ff2a10', emissiveIntensity: 1 })); bulb.position.y = 0.02; cap.add(bulb);
@@ -1623,7 +1722,39 @@ const BTN = (() => {
     const trim = new THREE.MeshStandardMaterial({ color: '#141312', roughness: 0.55, metalness: 0 });
     const side = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.9, 1.6), trim); side.position.set(-0.78, 0.2, 0.55); well.add(side);
     const lip = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.03, 0.03), trim); lip.position.set(-0.1, -0.16, 0.92); well.add(lip); }
-  return { root, cap, well, top: (v = _t) => cap.localToWorld(v.set(0, 0.05, 0)), set(blink, press) { cap.position.y = 0.142 - 0.024 * press; domeMat.emissiveIntensity = 0.15 + 2.6 * blink; bulb.material.emissiveIntensity = 0.6 + 14 * blink; lamp.intensity = 0.25 * blink; } };
+  return { root, cap, well, top: (v = _t) => cap.localToWorld(v.set(0, 0.05, 0)), set(blink, press) { cap.position.y = 0.142 - 0.024 * press; domeMat.emissiveIntensity = 0.06 + 1.1 * blink; bulb.material.emissiveIntensity = 0.6 + 14 * blink; lamp.intensity = 0.25 * blink; } };
+})();
+// ---- the shifter: a polished aluminium four-speed stick in a rubber boot, on the console just behind the WALL box
+const SHIFTER = (() => {
+  const root = new THREE.Group(); root.position.set(0.02, -0.1745, 0.25); BTN.well.add(root);
+  const turned = (() => { const c = document.createElement('canvas'); c.width = 8; c.height = 512; const q = c.getContext('2d'), rr = mulberry32(41); for (let i = 0; i < 512; i++) { const v = 60 + rr() * 60; q.fillStyle = `rgb(${v},${v},${v})`; q.fillRect(0, i, 8, 1); } const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; })();
+  const alu = new THREE.MeshPhysicalMaterial({ color: '#c3c6ca', metalness: 1, roughness: 0.55, roughnessMap: turned, anisotropy: 0.9, envMapIntensity: 1.6 });
+  const polished = new THREE.MeshPhysicalMaterial({ color: '#eceef0', metalness: 1, roughness: 0.08, envMapIntensity: 1.7, clearcoat: 0.4 });
+  const rubber = new THREE.MeshPhysicalMaterial({ color: '#141312', roughness: 0.7, sheen: 0.6, sheenColor: new THREE.Color('#4a4642'), sheenRoughness: 0.4 });
+  // base plate: brushed aluminium with the shift pattern engraved, four screws
+  const plate = new THREE.Shape(); { const w = 0.11, d = 0.16, r = 0.014; plate.moveTo(-w / 2 + r, -d / 2); plate.lineTo(w / 2 - r, -d / 2); plate.quadraticCurveTo(w / 2, -d / 2, w / 2, -d / 2 + r); plate.lineTo(w / 2, d / 2 - r); plate.quadraticCurveTo(w / 2, d / 2, w / 2 - r, d / 2); plate.lineTo(-w / 2 + r, d / 2); plate.quadraticCurveTo(-w / 2, d / 2, -w / 2, d / 2 - r); plate.lineTo(-w / 2, -d / 2 + r); plate.quadraticCurveTo(-w / 2, -d / 2, -w / 2 + r, -d / 2); }
+  const pg = new THREE.ExtrudeGeometry(plate, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.001, bevelSegments: 3 }).rotateX(-Math.PI / 2); pg.computeTangents && pg.index && pg.computeTangents();
+  const pm = new THREE.Mesh(pg, new THREE.MeshPhysicalMaterial({ color: '#b4b8bc', metalness: 1, roughness: 0.42, anisotropy: 0.8, anisotropyRotation: Math.PI / 2, envMapIntensity: 1.4 })); root.add(pm);
+  for (const [x, z] of [[-0.044, -0.068], [0.044, -0.068], [-0.044, 0.068], [0.044, 0.068]]) { const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.0016, 16), polished); sc.position.set(x, 0.0058, z); root.add(sc); }
+  const pat = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const q = c.getContext('2d'); q.clearRect(0, 0, 256, 256); q.strokeStyle = 'rgba(15,15,15,.9)'; q.fillStyle = 'rgba(15,15,15,.9)'; q.lineWidth = 7; q.lineCap = 'round';
+    q.beginPath(); q.moveTo(60, 70); q.lineTo(60, 186); q.moveTo(128, 70); q.lineTo(128, 186); q.moveTo(196, 70); q.lineTo(196, 128); q.moveTo(60, 128); q.lineTo(196, 128); q.stroke();
+    q.font = 'bold 40px Helvetica, Arial, sans-serif'; q.textAlign = 'center'; q.fillText('1', 60, 50); q.fillText('3', 128, 50); q.fillText('2', 60, 226); q.fillText('4', 128, 226); q.fillText('R', 196, 50);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; })();
+  const eng = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.03).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: pat, transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 })); eng.position.set(0, 0.0055, 0.056); root.add(eng);
+  // chrome collar and an accordion rubber boot
+  const col = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.004, 12, 64).rotateX(Math.PI / 2), polished); col.position.y = 0.006; root.add(col);
+  const bp = []; for (let i = 0; i <= 40; i++) { const t = i / 40, rad = THREE.MathUtils.lerp(0.035, 0.0105, Math.pow(t, 0.8)) + 0.0032 * Math.max(0, Math.sin(t * Math.PI * 9)) * (1 - t * 0.6); bp.push(new THREE.Vector2(rad, 0.006 + t * 0.06)); }
+  const boot = new THREE.Mesh(new THREE.LatheGeometry(bp, 48), rubber); root.add(boot);
+  // the lever: a polished stick with a gentle rearward sweep, a jam nut, and a turned aluminium ball knob engraved with the pattern
+  const curve = new THREE.CatmullRomCurve3([[0, 0.05, 0], [0, 0.1, 0.004], [0, 0.15, 0.016], [0, 0.19, 0.034]].map((p) => new THREE.Vector3(...p)));
+  root.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.0055, 20), polished));
+  const top = curve.getPoint(1), nut = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.008, 6), polished); nut.position.copy(top).add(new THREE.Vector3(0, -0.006, 0)); root.add(nut);
+  const kp = []; for (let i = 0; i <= 32; i++) { const a = -Math.PI / 2 + (i / 32) * Math.PI; kp.push(new THREE.Vector2(Math.max(0.0001, Math.cos(a) * 0.022 * (a > 0.9 ? 0.96 : 1)), Math.sin(a) * 0.02 + 0.02)); } // a ball, slightly flattened on top
+  const kg = new THREE.LatheGeometry(kp, 64); kg.computeTangents && kg.index && kg.computeTangents();
+  const knob = new THREE.Mesh(kg, alu); knob.position.copy(top); root.add(knob);
+  const decal = new THREE.Mesh(new THREE.CircleGeometry(0.0115, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: pat, transparent: true, roughness: 0.5, metalness: 0.6, polygonOffset: true, polygonOffsetFactor: -3 })); decal.position.copy(top).add(new THREE.Vector3(0, 0.0395, 0)); root.add(decal);
+  root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.layers.enable(CAR_LAYER); } });
+  return { root, knob: () => knob.getWorldPosition(new THREE.Vector3()) };
 })();
 
 // ============================================================================ timeline (story time s; slow motion scales how fast s runs)
@@ -1634,8 +1765,9 @@ const LA = CARS.A.L, LB = CARS.B.L, A_V = 44;
 //             → the WALL button → the wall rises out of the road → the Mustang goes through the painting → the cop doesn't
 const T_RADIO = 2.6, T_COP = 5.0, T_GLASS = 7.2, T_PAN = 9.4, T_BTN = 15.0, T_WALLSHOT = 17.0, T_RISE0 = 17.35, T_RISE1 = 19.7, T_APPR = 20.6;
 let T_PRESS = 16.05; const T_PRESS0 = 16.05, T_HOLD = T_PRESS0 - 0.06, T_WINDOW = 5; // the player gets five seconds to hit the button
-const S_ENTER = 21.6, T_PUSH = 0.12, P_MAX = 1.35, S_TOUCH = S_ENTER - T_PUSH, A_Z0 = S_TOUCH * A_V + LA / 2; // nose meets the wall at S_TOUCH, stretches it, breaks through at S_ENTER
-const P_TAU = P_MAX / A_V, pushP = (t) => P_MAX * (1 - Math.exp(-clamp(t, 0, T_PUSH) / P_TAU)) / (1 - Math.exp(-T_PUSH / P_TAU)); // hits at full speed, the sheet brakes it to a stop
+const S_ENTER = 21.6, P_MAX = 0, T_PUSH = 0, S_TOUCH = S_ENTER, // straight through at full speed: just the ripple
+  A_Z0 = S_TOUCH * A_V + LA / 2; // nose meets the wall at S_TOUCH, stretches it, breaks through at S_ENTER
+const pushP = () => 0;
 const heroZ = (s) => s < S_TOUCH ? A_Z0 - A_V * s : s < S_ENTER ? LA / 2 - pushP(s - S_TOUCH) : LA / 2 - P_MAX - A_V * (s - S_ENTER);
 const S_W0 = (A_Z0 - LA / 2 - 30) / A_V, S_W1 = (A_Z0 - LA / 2 - 9) / A_V, S_HIDE = S_ENTER + (LA - P_MAX + 0.6) / A_V;
 // the cop: right on his tail at first, losing ground while the wall comes up, then he can't stop for it
@@ -1672,7 +1804,8 @@ function shotAt(s, A, B) { // camera position/target into _cp/_ct; fov, hand-hel
     _cp.copy(A).add(_v.set(lerp(-2.5, -3.1, u), lerp(0.42, 0.62, u), lerp(-3.8, -1.0, u))); _ct.copy(A).add(_w.set(0, 0.52, lerp(-1.3, 0.2, u))); fov = 30; hand = 0.01; ap = 0.007; mb = 1.4; vib = 1;
   } else if (s < T_COP) { // 2: the radio finds a station
     const u = ease((s - T_RADIO) / (T_COP - T_RADIO));
-    RADIO.g.updateWorldMatrix(true, false); RADIO.g.localToWorld(_cp.set(lerp(-0.08, -0.04, u), lerp(0.05, 0.04, u), lerp(0.3, 0.24, u))); RADIO.g.localToWorld(_ct.set(0.005, 0.006, 0));
+    const pb = smooth(0.45, 1, u); // in close on the dial, then pull back and up: the radio above the aluminium stick shift
+    RADIO.g.updateWorldMatrix(true, false); RADIO.g.localToWorld(_cp.set(lerp(lerp(-0.08, -0.05, u), -0.2, pb), lerp(lerp(0.05, 0.04, u), 0.13, pb), lerp(lerp(0.3, 0.26, u), 0.62, pb))); RADIO.g.localToWorld(_ct.set(lerp(0.005, -0.01, pb), lerp(0.006, -0.065, pb), lerp(0, 0.14, pb)));
     fov = 32; hand = 0.004; ap = 0.016; mb = 1.2; vib = 0.4;
   } else if (s < T_GLASS) { // 3: the cop right behind, lights going
     const u = ease((s - T_COP) / (T_GLASS - T_COP));
@@ -1686,10 +1819,11 @@ function shotAt(s, A, B) { // camera position/target into _cp/_ct; fov, hand-hel
     _ct.copy(A).add(_v.set(0, 0.8, 0)).lerp(_rp.copy(A).add(_w.set(0, 0, -95)), smooth(0.1, 0.9, u)); fov = lerp(34, 46, u); hand = 0.004; mb = lerp(1.2, 0.6, u);
   } else if (s < T_WALLSHOT) { // 6: the button
     const u = ease((s - T_BTN) / (T_WALLSHOT - T_BTN));
-    RADIO.g.updateWorldMatrix(true, true); RADIO.g.localToWorld(_cp.set(lerp(-0.1, -0.13, u), lerp(0.16, 0.12, u), lerp(0.42, 0.36, u))); BTN.top(_ct); fov = 36; hand = 0.004; ap = 0.012; mb = 1.2; vib = 0.5;
+    RADIO.g.updateWorldMatrix(true, true); RADIO.g.localToWorld(_cp.set(lerp(-0.03, -0.07, u), lerp(0.17, 0.13, u), lerp(0.5, 0.43, u))); BTN.top(_ct).lerp(SHIFTER.knob(), 0.28); // the button, the stick shift just behind it fov = 36; hand = 0.004; ap = 0.012; mb = 1.2; vib = 0.5;
   } else if (s < T_APPR) { // 7: the wall comes up out of the road
     const u = ease((s - T_WALLSHOT) / (T_APPR - T_WALLSHOT));
-    _cp.set(lerp(13, 11.6, u), lerp(0.75, 1.05, u), lerp(17.5, 15.5, u)); _ct.set(-1.5, lerp(1.0, 3.3, smooth(T_RISE0, T_RISE1 + 0.3, s)), 0); fov = 42; hand = 0.003; mb = 0.4;
+    // dead ahead, on the crane at the painting's own eye point (3.83 m up, 20 m out): as the wall comes up the tunnel locks into true perspective
+    _cp.set(0, lerp(3.2, MCAM_H, u), lerp(27, MCAM_D, u)); _ct.set(0, _cp.y - 0.6, -100); fov = 42; hand = 0.002; mb = 0.3;
   } else if (s < S_HIDE + 0.15) { // 8: wide, the slow-motion approach and the transformation
     const u = ease((s - T_APPR) / (S_HIDE + 0.15 - T_APPR));
     _cp.set(lerp(-6.5, -5.2, u), lerp(1.5, 1.9, u), lerp(38, 22, u)); _ct.set(lerp(2.2, 0.8, u), lerp(1.2, 2.2, u), lerp(14, 0, u)); fov = lerp(36, 40, u); hand = 0.003; mb = 0.6;
@@ -1749,16 +1883,26 @@ const postMat = new THREE.ShaderMaterial({
       c += texture2D(tScene, su).rgb * w; wsum += w;
     }
     c /= max(wsum, 1e-3);
-    c += texture2D(tBloom, vUv).rgb * .35;
+    c += texture2D(tBloom, vUv).rgb * vec3(.5, .33, .26); // bloom with a red halation, like light scattering back through the film base
     // lens: a touch of chromatic fringe toward the corners
     vec2 q = vUv - .5; float r2 = dot(q, q);
     c.r = mix(c.r, texture2D(tScene, uv + q * .004 * r2).r, .5);
     c *= 1. - .28 * smoothstep(.12, .55, r2 * 1.6);
     c *= 1. - uFade;
-    c += (h2(vUv * uRes + uSeed) - .5) * .018 * (1. + c * 0.);
+    c *= vec3(1.04, 1.0, .9); // warm stock
     gl_FragColor = vec4(max(c, 0.), 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+    { // 70s print film: saturated reds and blues, soft lifted blacks with a brown cast, creamy highlights, heavy grain
+      vec3 g = gl_FragColor.rgb; float L = dot(g, vec3(.299, .587, .114));
+      g = mix(vec3(L), g, 1.24);
+      g = vec3(.022, .014, .012) + g * vec3(.97, .955, .93);                         // faded, warm-brown blacks
+      g += vec3(.02, .008, -.02) * smoothstep(.45, 1., L);                         // cream highlights
+      g = mix(g, g * vec3(.97, 1.0, 1.04), smoothstep(.5, .05, L) * .5);           // a little cool in the deep shadows
+      float gr = (h2(vUv * uRes + uSeed) + h2(vUv * uRes * .5 + uSeed * 1.7) - 1.) * .5;
+      g += gr * .055 * (1. - L * .6);
+      gl_FragColor.rgb = clamp(g, 0., 1.);
+    }
   }`,
 });
 function resize() {
@@ -1774,7 +1918,7 @@ addEventListener('resize', resize);
 // ============================================================================ sound (all synthesised)
 let AC = null, soundOn = false, master, noiseBuf, eng = {}, beds = {};
 // recorded sounds (assets/audio, see CREDITS.md) replace the synthesised engine and siren once they've loaded
-const SAMPLES = {}, VOICES = {}, SAMPLE_FILES = { engine: 'audio/engine.mp3', siren: 'audio/siren.mp3', radio: 'audio/radio.mp3', crash: 'audio/crash.mp3', rumble: 'audio/rumble.mp3' };
+const SAMPLES = {}, VOICES = {}, SAMPLE_FILES = { engine: 'audio/engine.mp3', siren: 'audio/siren.mp3', radio: 'audio/radio.mp3', dj: 'audio/dj.m4a', crash: 'audio/crash.mp3', rumble: 'audio/rumble.mp3' };
 function loadSamples() {
   for (const [k, f] of Object.entries(SAMPLE_FILES)) fetch(AS + f).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => b && AC.decodeAudioData(b)).then((buf) => { if (buf) { SAMPLES[k] = buf; makeVoice(k); } }).catch(() => {});
 }
@@ -1788,8 +1932,11 @@ function makeVoice(k) {
     hp.connect(lp).connect(pk).connect(ws).connect(g).connect(master); VOICES.radio = { g, input: hp, src: null };
   }
 }
-function radioOff() { const R = VOICES.radio; if (R && R.src) { try { R.src.stop(); } catch (e) {} R.src = null; } }
-function radioOn() { const R = VOICES.radio; if (!R || !soundOn || R.src) return; const s = AC.createBufferSource(); s.buffer = SAMPLES.radio; s.loop = true; s.connect(R.input); s.start(now() + 0.45, 0); R.src = s; burst(2600, 0.6, 0.5, 0.25, 'bandpass'); hit(900, 2400, 0.45, 0.04, 'sine'); }
+function radioOff() { const R = VOICES.radio; if (R && R.src) { try { R.src.stop(); } catch (e) {} R.src = null; } if (R && R.dj) { try { R.dj.stop(); } catch (e) {} R.dj = null; } }
+function radioOn() { const R = VOICES.radio; if (!R || !soundOn || R.src) return; const t0 = now() + 0.45, s = AC.createBufferSource(), mg = AC.createGain(); s.buffer = SAMPLES.radio; s.loop = true; s.connect(mg).connect(R.input); s.start(t0, 0); R.src = s; burst(2600, 0.6, 0.5, 0.25, 'bandpass'); hit(900, 2400, 0.45, 0.04, 'sine');
+  if (SAMPLES.dj) { // the morning DJ talks over the intro: the music ducks under him, then swells back up
+    const d = AC.createBufferSource(), dg = AC.createGain(), T = SAMPLES.dj.duration / 0.96; d.buffer = SAMPLES.dj; d.playbackRate.value = 0.96; dg.gain.value = 1.7; d.connect(dg).connect(R.input); d.start(t0 + 0.25); R.dj = d;
+    mg.gain.setValueAtTime(0.3, t0); mg.gain.setValueAtTime(0.3, t0 + 0.25 + T - 0.3); mg.gain.linearRampToValueAtTime(1, t0 + 0.25 + T + 0.6); } }
 function playSample(k, vol, rate = 1, dur = 0) { const s = AC.createBufferSource(); s.buffer = SAMPLES[k]; s.playbackRate.value = rate; const g = AC.createGain(); g.gain.value = vol; s.connect(g).connect(master); s.start(); if (dur) { g.gain.setTargetAtTime(0, now() + dur, 0.25); s.stop(now() + dur + 2); } return s; }
 function initAudio() {
   if (AC) return;
@@ -1846,9 +1993,35 @@ const BEAC_L = (() => { const g = CARS.B.g; g.updateMatrixWorld(true); const inv
   for (const o of CARS.B.beacon || []) (o.userData.blue ? b : r).union(new THREE.Box3().setFromObject(o).applyMatrix4(inv));
   const top = new THREE.Box3().setFromObject(g).applyMatrix4(inv).max.y;
   return { r: r.isEmpty() ? new THREE.Vector3(-0.3, top, 0) : r.getCenter(new THREE.Vector3()), b: b.isEmpty() ? new THREE.Vector3(0.3, top, 0) : b.getCenter(new THREE.Vector3()) }; })();
+// suspension: each wheel follows the road (fine irregularities, and the tar-sealed seams every 13 m that the tyres thump over);
+// the body floats above on soft 70s springs and dampers, lagging behind, heaving, pitching and rolling, overshooting a little
+const roadBump = (z, x) => { const f = (((z / 13.37) % 1) + 1) % 1 * 13.37; return 0.008 * (vnoise(z * 0.55 + 3.1, x * 1.7) - 0.5) + 0.004 * (vnoise(z * 2.6, x * 4 + 7) - 0.5) + 0.012 * Math.exp(-Math.pow(f - 6.6, 2) / 0.012) * (vnoise(Math.floor(z / 13.37), 2) > 0.3 ? 1 : 0); };
+const _spM = new THREE.Matrix4(), _spR = new THREE.Matrix4(), _spQ = new THREE.Quaternion(), _spV = new THREE.Vector3();
+function suspend(car, rootX, rootZ, dt, opts = {}) {
+  const g = car.g, U = g.userData;
+  if (!U.rest) { U.rest = g.position.clone(); U.rot = g.rotation.clone(); for (const w of car.wheels) w.userData.rest = w.position.clone(); }
+  if (!U.sus) { const zs = car.wheels.map((w) => w.userData.rest.z), xs = car.wheels.map((w) => w.userData.rest.x), F = zs.filter((z) => z > 0), B = zs.filter((z) => z <= 0);
+    U.sus = { h: 0, hv: 0, p: 0, pv: 0, r: 0, rv: 0, WB: Math.max(1, F.reduce((a, b) => a + b, 0) / Math.max(1, F.length) - B.reduce((a, b) => a + b, 0) / Math.max(1, B.length)), TW: Math.max(0.8, 2 * xs.reduce((a, b) => a + Math.abs(b), 0) / xs.length) }; }
+  const S = U.sus, W = car.wheels, swell = (z, x) => 0.03 * (vnoise(z * 0.022 + 5, 1) - 0.5) + 0.018 * (vnoise(z * 0.05, x * 0.4 + 9) - 0.5); // long swells in the old roadbed: the soft springs float over them
+  const wh = W.map((w) => roadBump(rootZ - w.userData.rest.z, rootX - w.userData.rest.x)), wi = W.map((w, i) => wh[i] + swell(rootZ - w.userData.rest.z, rootX - w.userData.rest.x));
+  let hT = 0, f = 0, nf = 0, b = 0, nb = 0, l = 0, nl = 0, r = 0, nr = 0;
+  W.forEach((w, i) => { hT += wi[i] / W.length; if (w.userData.rest.z > 0) { f += wi[i]; nf++; } else { b += wi[i]; nb++; } if (w.userData.rest.x > 0) { l += wi[i]; nl++; } else { r += wi[i]; nr++; } });
+  const pT = (f / Math.max(1, nf) - b / Math.max(1, nb)) / S.WB, rT = (l / Math.max(1, nl) - r / Math.max(1, nr)) / S.TW;
+  const n = Math.min(40, Math.ceil(dt / 0.004)), h = n ? dt / n : 0, wH = 2 * Math.PI * 1.3, wP = 2 * Math.PI * 1.55, wR = 2 * Math.PI * 1.15;
+  for (let k = 0; k < n; k++) {
+    S.hv += (wH * wH * (hT - S.h) - 2 * 0.26 * wH * S.hv) * h; S.h += S.hv * h;
+    S.pv += (wP * wP * (pT - S.p) - 2 * 0.3 * wP * S.pv) * h; S.p += S.pv * h;
+    S.rv += (wR * wR * (rT - S.r) - 2 * 0.3 * wR * S.rv) * h; S.r += S.rv * h;
+  }
+  const buzz = 0.0005 * Math.sin(clockT * 2 * Math.PI * 27) + 0.0003 * Math.sin(clockT * 2 * Math.PI * 41);
+  g.position.copy(U.rest); g.position.y += S.h + buzz;
+  g.rotation.set(U.rot.x - S.p * 1.15 + (opts.pitch || 0), U.rot.y, U.rot.z + S.r * 1.2 + (opts.roll || 0));
+  g.updateMatrix(); const inv = _spM.copy(g.matrix).invert(), restM = _spR.compose(U.rest, _spQ.setFromEuler(U.rot), g.scale);
+  W.forEach((w, i) => { w.position.copy(w.userData.rest).applyMatrix4(restM); w.position.y += wh[i] * 0.5; w.position.applyMatrix4(inv); }); // the wheel stays on the (flat) road surface, just thumping over the seams
+}
 function spinWheels(wheels, v, R, dt) { // true rolling rate; a 180° shutter smears the rim once it turns more than ~1 rad per frame
-  const step = (v / Math.max(R, 0.1)) * dt, smear = Math.abs(step) * 0.5, blur = smooth(0.35, 1.6, smear) * 0.93;
-  for (const w of wheels) { if (w.userData.free) continue; w.userData.ang = ((w.userData.ang || 0) + step) % (Math.PI * 2); w.rotation.x = w.userData.ang; const ty = w.children.find((o) => o.name === 'tyre_lathe'); if (ty) { ty.rotation.x = -w.userData.ang; if (w.userData.tyreU) w.userData.tyreU.value = (w.userData.tyreMir ? -1 : 1) * w.userData.ang / (Math.PI * 2); } if (w.userData.blur) for (const d of w.userData.blur) { d.material.opacity = blur; d.rotation.x = w.userData.ang; } }
+  const step = (v / Math.max(R, 0.1)) * dt, smear = Math.abs(step) * 0.5, blur = smooth(0.12, 0.7, smear) * 0.96;
+  for (const w of wheels) { if (w.userData.free) continue; w.userData.ang = ((w.userData.ang || 0) + step) % (Math.PI * 2); w.rotation.x = w.userData.ang; const ty = w.children.find((o) => o.name === 'tyre_lathe'); if (ty) { ty.rotation.x = -w.userData.ang; if (w.userData.tyreU) w.userData.tyreU.value = (w.userData.tyreMir ? -1 : 1) * w.userData.ang / (Math.PI * 2); if (w.userData.tyreS) w.userData.tyreS.value = Math.min(1, smear / (Math.PI * 2)); } if (w.userData.blur) for (const d of w.userData.blur) { d.material.opacity = blur; d.rotation.x = w.userData.ang; } }
 }
 let cubeTick = 0;
 function updateReflections(focus) {
@@ -2000,22 +2173,14 @@ function frame() {
   const FL = GAME.fail, fT = FL ? clockT - FL.t0 : 0;
   if (FL) { zA = fv('hz', fT); spA = fv('hv', fT); yawA = -0.035 * smooth(FL.tB, FL.heroStop, fT); } // locked up, the tail wanders a touch
   A.root.position.set(LANE, 0.01, zA); A.root.rotation.set(0, Math.PI + yawA, 0);
-  { // tyres stay on the road; the body rides on its springs (slow heave and pitch, a little roll, fine road buzz)
-    const T = 2 * Math.PI, g = A.g;
-    if (!g.userData.rest) { g.userData.rest = g.position.clone(); g.userData.rot = g.rotation.clone(); for (const w of A.wheels) w.userData.rest = w.position.clone(); }
-    const sv = FL ? T_HOLD + fT * 0.3 : s + GAME.drift / A_V;
-    g.position.copy(g.userData.rest); g.position.y += 0.007 * Math.sin(sv * T * 1.5) + 0.003 * Math.sin(sv * T * 3.3 + 1) + 0.0012 * Math.sin(sv * T * 11);
-    g.rotation.set(g.userData.rot.x + (FL ? fv('hp', fT) : 0) + 0.0035 * Math.sin(sv * T * 1.2 + 0.7) * (FL ? smooth(4, 0, fT) : 1), g.userData.rot.y, g.userData.rot.z + 0.0025 * Math.sin(sv * T * 0.9 + 2));
-    g.updateMatrix(); const inv = _m4b.copy(g.matrix).invert(), restM = _m4c.compose(g.userData.rest, _q4b.setFromEuler(g.userData.rot), g.scale);
-    for (const w of A.wheels) w.position.copy(w.userData.rest).applyMatrix4(restM).applyMatrix4(inv);
-  }
+  suspend(A, LANE, zA, paused ? 0 : (FL ? dtReal : ds), { pitch: FL ? fv('hp', fT) : 0 });
   A.root.visible = zA > -LA / 2 - 0.4;
   spinWheels(A.wheels, FL && fT > FL.tB ? 0 : spA, A.R, paused ? 0 : dtReal * k); // a '69: no ABS, the wheels lock spinWheels(TOON_A.wheels, A_V, A.R, ds);
   // the car stays real right up to the wall; the magic happens only where body and wall intersect
   const frontZ = zA - LA / 2, rearZ = zA + LA / 2;
   WIPE_REAL.constant = 1e5; WIPE_TOON.constant = -1e5; TOON_A.g.visible = false;
   wipeFX.visible = false;
-  WALL_U.uPort.value.set(LANE, 0.66, A.W * 0.5, s - S_ENTER); WALL_U.uWave.value.set(0.62, Q.get('wave') ? +Q.get('wave') : 1, 0, 0);
+  WALL_U.uPort.value.set(LANE, 0.66, A.W * 0.5, s - S_ENTER); WALL_U.uWave.value.set(0.62, Q.get('wave') ? +Q.get('wave') : 1.6, 0, 0);
   // dust kicked up behind the Mustang at speed: a long trail off the road edge and out of the wheel wells
   if (!paused && zA > 4 && spA > 10) for (let n = 0; n < 2; n++) if (Math.random() < dtReal * 70 * k) puff(new THREE.Vector3(LANE + (Math.random() - 0.5) * 2.2, 0.15, zA + LA / 2 + 0.4), new THREE.Vector3((Math.random() - 0.5) * 3, 0.4 + Math.random() * 0.8, 9 + Math.random() * 9), { size: 0.6, grow: 6.5, life: 2.6, col: [0.8, 0.64, 0.5], a: 0.26, drag: 1.5 });
   // ---- the wall: under the road until someone presses the button
@@ -2026,12 +2191,14 @@ function frame() {
     if (!paused && r > 0 && r < 1) { shake.a = Math.max(shake.a, 0.0035);
       for (let n = 0; n < 14; n++) if (Math.random() < dtReal * 45 * k) { const x = (Math.random() - 0.5) * 31, sd = Math.random() < 0.75 ? 1 : -1; puff(new THREE.Vector3(x, 0.08 + Math.random() * 0.2, sd > 0 ? 0.15 + Math.random() * 0.3 : -WALL_T - 0.2), new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.2 + Math.random() * 0.9, sd * (0.6 + Math.random() * 2.6)), { size: 0.38, grow: 3.2, life: 3.6, col: Math.random() < 0.6 ? [0.62, 0.47, 0.37] : [0.5, 0.45, 0.42], a: 0.2, drag: 1.4, rise: 0.05 }); } } }
   { // the rubber sheet: dented by the nose while it pushes, then it snaps back around the hole the car punches, overshoots and wobbles flat
-    const on = s >= S_TOUCH - 0.005 && s < S_ENTER + 2.5 && !Q.has('nomem'); WALL_U.uMemOn.value = on ? 1 : 0; MEMBRANE.visible = on;
-    if (on) { let D, rnd = 0, ctr = 1;
-      if (s < S_ENTER) D = pushP(s - S_TOUCH) + 0.06;
-      else { const t = MEM_RT(s); D = (P_MAX + 0.06) * Math.exp(-3.1 * t) * Math.cos(2 * Math.PI * 1.7 * t); ctr = s < S_HIDE ? 0 : smooth(0, 0.25, MEM_RT(s) - MEM_RT(S_HIDE)); rnd = smooth(0, 0.45, t); }
+    const dent = s >= S_IMPACT && !Q.has('nomem'), on = dent || (Q.has('poke') && s >= S_TOUCH - 0.005 && s < S_ENTER + 2.5); WALL_U.uMemOn.value = on ? 1 : 0; MEMBRANE.visible = on;
+    if (dent) { // the cop's crater: the front end's shape punched 40 cm into the brickwork, bricks shoved in unevenly
+      WALL_U.uMemD.value.set(0.42 * smooth(0, 0.08, s - S_IMPACT), 0, 1, 1.05); WALL_U.uMem.value.set(LANE + 0.25, 0.72, CARS.B.W * 0.44, 0.44); }
+    else if (on) { let D, rnd = 0, ctr = 1;
+      if (s < S_ENTER) { const p = pushP(s - S_TOUCH); D = p + 0.06 + 0.035 * Math.sin(clockT * 70) * smooth(0.7, 1, p / P_MAX); } // taut: it quivers just before it gives
+      else { const t = MEM_RT(s); D = (P_MAX + 0.06) * Math.exp(-5.2 * t) * Math.cos(2 * Math.PI * 2.3 * t); ctr = 1; rnd = smooth(0, 0.3, t); } // the snap-back: whips through flat, bulges out, wobbles, and that's what throws the ripples // pop: the whole sheet whips back flat over the car, a small overshoot, then the ripple runs out
       WALL_U.uMemD.value.set(D, rnd, ctr, 0); WALL_U.uMem.value.set(LANE, 0.6, A.W / 2 + 0.1, 0.56); } }
-  { const radioShot = ((s >= T_RADIO && s < T_COP) || (s >= T_BTN && s < T_WALLSHOT)) && !free && !GAME.fail; for (const o of RADIO_HIDE) o.visible = !radioShot; BTN.well.visible = radioShot && s >= T_BTN - 0.3; RADIO.fill.intensity = radioShot ? 0.35 : 0; RADIO.sky.intensity = radioShot ? 0.25 : 0; RADIO.beam.visible = radioShot; RADIO.beam.intensity = radioShot ? 2.2 : 0; }
+  { const radioShot = ((s >= T_RADIO && s < T_COP) || (s >= T_BTN && s < T_WALLSHOT)) && !free && !GAME.fail; for (const o of RADIO_HIDE) o.visible = !radioShot; BTN.well.visible = radioShot; BTN.root.visible = (s >= T_BTN - 0.3 && s < T_WALLSHOT) || free; /* its acrylic costs a second scene pass, so only when it is on screen */ RADIO.fill.intensity = radioShot ? 0.35 : 0; RADIO.sky.intensity = radioShot ? 0.25 : 0; RADIO.beam.visible = radioShot; RADIO.beam.intensity = radioShot ? 2.2 : 0; }
   // ---- the button and the radio
   { const pressed = s >= T_PRESS, bl = s < T_BTN - 0.2 ? 0 : pressed ? 1 : (clockT * 2.4) % 1 < 0.5 ? 1 : 0.04; BTN.set(bl * (pressed ? 0.8 + 0.2 * Math.sin(clockT * 30) : 1), pressed ? 1 - 0.35 * Math.exp(-(s - T_PRESS) * 9) * Math.cos((s - T_PRESS) * 40) : 0);
     const tu = s < T_RADIO + 0.05 ? 0.18 : 0.18 + 0.47 * (1 - Math.exp(-(s - T_RADIO) * 2.6)) + 0.03 * Math.sin((s - T_RADIO) * 7) * Math.exp(-(s - T_RADIO) * 2.2); RADIO.set(tu, 1, clockT); }
@@ -2064,7 +2231,7 @@ function frame() {
     gB.rotation.set(gB.userData.rot.x + fv('pitch', fT), gB.userData.rot.y, gB.userData.rot.z - fv('roll', fT)); gB.position.copy(gB.userData.rest);
     gB.updateMatrix(); const inv = _m4b.copy(gB.matrix).invert(), restM = _m4c.compose(gB.userData.rest, _q4b.setFromEuler(gB.userData.rot), gB.scale);
     for (const w of B.wheels) w.position.copy(w.userData.rest).applyMatrix4(restM).applyMatrix4(inv);
-  } else spinWheels(B.wheels, bs.brake || bs.tau >= 0 ? 0 : bs.v, B.R, ds);
+  } else { spinWheels(B.wheels, bs.brake || bs.tau >= 0 ? 0 : bs.v, B.R, ds); if (bs.tau < 0) suspend(B, xoff, bs.z, paused ? 0 : ds); }
   failSkid = 0;
   if (FL && !paused) { // rubber on the road: ribbons laid across the direction of travel, wider as the car goes sideways; tyre smoke
     const vx_ = fv('x', fT + 0.03) - xoff, vz_ = fv('z', fT + 0.03) - bs.z, vl = Math.hypot(vx_, vz_);
@@ -2086,7 +2253,13 @@ function frame() {
   }
   if (bs.tau > 0) {
     WALL_U.uDmg.value = smooth(0, 0.08, bs.tau); WALL_U.uDmgP.value.set(LANE, 0.7);
-    if (!paused && bs.tau > 0.3 && Math.random() < dtReal * 14) { const hood = new THREE.Vector3(xoff, 0.95, bs.z - LB / 2 + bs.c + 0.6); puff(hood, new THREE.Vector3((Math.random() - 0.5) * 0.4, 1.1, 0.3), { size: 0.35, grow: 4, life: 3.2, col: [0.9, 0.9, 0.9], a: 0.32 * Math.exp(-bs.tau * 0.08), drag: 0.6, rise: 0.4 }); }
+    if (!paused) { const R = Math.random, hood = new THREE.Vector3(xoff, 0.95, bs.z - LB / 2 + bs.c + 0.55), fade = Math.exp(-bs.tau * 0.07);
+      // radiator steam: white wisps hissing out of the crushed grille, streaming up and away
+      if (bs.tau > 0.15) for (let n = 0; n < 2; n++) if (R() < dtReal * 16) puff(hood.clone().add(new THREE.Vector3((R() - 0.5) * 0.9, (R() - 0.5) * 0.2, (R() - 0.5) * 0.3)), new THREE.Vector3((R() - 0.5) * 0.8, 1.4 + R() * 1.2, 0.4 + R() * 0.6), { size: 0.22 + R() * 0.2, grow: 5, life: 2.2 + R() * 1.5, col: [0.95, 0.95, 0.96], a: 0.3 * fade, drag: 0.9, rise: 0.5 });
+      // oil smoke from under the hood: slower, darker, fatter
+      if (bs.tau > 0.6 && R() < dtReal * 7) puff(hood.clone().add(new THREE.Vector3((R() - 0.5) * 0.6, -0.15, 0.3)), new THREE.Vector3((R() - 0.5) * 0.4, 0.6 + R() * 0.5, 0.2), { size: 0.45 + R() * 0.3, grow: 4.5, life: 4.5 + R() * 2, col: [0.24, 0.23, 0.22], a: 0.32 * fade, drag: 0.5, rise: 0.28 });
+      // brick dust: a red-brown cloud rolling out along the ground from the foot of the wall, settling slowly
+      if (bs.tau < 4 && R() < dtReal * 28 * Math.exp(-bs.tau * 0.6)) puff(new THREE.Vector3(LANE + (R() - 0.5) * 4, 0.15 + R() * 0.5, 0.3 + R() * 0.8), new THREE.Vector3((R() - 0.5) * 2.5, 0.15 + R() * 0.3, 0.8 + R() * 1.8), { size: 0.5 + R() * 0.6, grow: 3.5, life: 3.5 + R() * 3, col: R() < 0.6 ? [0.6, 0.38, 0.28] : [0.66, 0.55, 0.46], a: 0.26, drag: 0.9, rise: 0.03 }); }
   }
   stepCrash(ds);
   for (const c of CONES) if (c.hit && ds > 0) { c.v.y -= 9.81 * ds; c.g.position.addScaledVector(c.v, ds); if (c.g.position.y < 0) { c.g.position.y = 0; c.v.y *= -0.3; c.v.x *= 0.7; c.v.z *= 0.7; c.w.multiplyScalar(0.6); c.r.x = lerp(c.r.x, Math.PI / 2 * Math.sign(c.r.x || 1), 0.2); } c.r.x += c.w.x * ds; c.r.y += c.w.y * ds; c.r.z += c.w.z * ds * 0.3; c.g.rotation.copy(c.r); }
@@ -2094,8 +2267,8 @@ function frame() {
   // cop lights + car-space matrices for the paint shaders
   const flash = Math.pow(Math.max(0, Math.cos(clockT * Math.PI * 2 * 1.4)), 6);
   gumball.intensity = bs.tau >= 0 && bs.tau > 1.5 ? 0 : 22 * flash;
-  const flashB = Math.pow(Math.max(0, Math.cos(clockT * Math.PI * 2 * 1.4 + Math.PI)), 6), lightsOn = bs.tau > 1.5 ? 0 : 1;
-  if (CARS.B.beacon) for (const o of CARS.B.beacon) o.material.emissiveIntensity = 0.4 + 9 * (o.userData.blue ? flashB : flash) * lightsOn;
+  const flashB = Math.pow(Math.max(0, Math.cos(clockT * Math.PI * 2 * 1.4 + Math.PI)), 6), lightsOn = bs.tau < 0 ? 1 : bs.tau < 0.45 && Math.sin(clockT * 95) > 0.2 ? 0.6 : 0; // the bar's smashed: a last flicker and it's dead
+  if (CARS.B.beacon) for (const o of CARS.B.beacon) o.material.emissiveIntensity = o.userData.blue ? 0.4 + 9 * flashB * lightsOn : 0.25 + 3.2 * flash * lightsOn; /* red blows out to pink-white long before blue does */
   gumball.color.set(flash > flashB ? '#ff2010' : '#2040ff'); gumball.intensity = 22 * Math.max(flash, flashB) * lightsOn;
   for (const k of ['A', 'B']) if (CARS[k].carSpace) { CARS[k].g.updateWorldMatrix(true, false); CARS[k].carSpace.value.copy(CARS[k].g.matrixWorld).invert(); }
   // ---- camera
