@@ -69,5 +69,6 @@ A mix of two CC0 recordings:
 ### Suggested combined on-page credit line
 > Music: "Funky Chunk" Kevin MacLeod (incompetech.com), CC BY 4.0 · Engine: "Ford GT40 (1965) engine sound" by Italiansupercarvideo, Wikimedia Commons, CC BY 3.0 (modified) · Other sounds: theaudiosynthesist, VacekH, craigsmith, PauliusI, PostProdDog (Freesound, CC0)
 
-## dj.m4a
-The radio host line ("Welcome to another day in the singularity…") was generated with macOS text-to-speech (voice: Reed), slowed 4% and played through the in-car AM speaker filter.
+
+## score.m4a
+"Just Nasty" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons: By Attribution 4.0 — http://creativecommons.org/licenses/by/4.0/ . Re-encoded to AAC. Plays on the car radio and as the score.
