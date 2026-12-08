@@ -2559,7 +2559,34 @@ function frame() {
   prevS = s;
 }
 window.__G = GAME; window.__st = () => ({ s, clockT, fail: !!GAME.fail, pressed: GAME.pressed, drift: GAME.drift });
-window.__frames = 0; if (Q.has('rec') && Q.has('fixdt')) window.__step = () => { frame(); window.__frames++; }; /* frame-stepped recording */ else renderer.setAnimationLoop(() => { frame(); window.__frames++; });
+// ---- precompile: every shader the film will need is built behind the loading screen, so nothing stalls mid-shot.
+// First compile every material in the scene (hidden ones too, in parallel where the GPU driver allows), then visit each
+// shot once (lights, render targets, the mirror, the button's acrylic, crash debris and the escape ending all add variants).
+async function warmUp() {
+  if (Q.has('nowarm')) return;
+  const t0 = performance.now(), keep = { s, paused, prevS }, sfx = { ...SFX }; for (const k in SFX) SFX[k] = () => {}; // silent
+  const yieldUI = () => new Promise((r) => setTimeout(r, 0));
+  say('warming up the engines…');
+  try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn('compileAsync', e); }
+  paused = false;
+  const visit = async (t, fn, from = t - 1e-4) => { s = t; prevS = from; if (fn) fn(); frame(); await yieldUI(); };
+  renderer.setSize(192, 108, false); for (const rt of [rtScene, rtMask, rtBright, rtBlurA, rtBlurB]) rt.setSize(96, 54); // tiny frames: only the shaders matter
+  for (const t of [0.1, T_RADIO + 0.1, T_RADIO + 0.9, T_RADIO + 1.6, T_COP - 0.2, T_COP + 0.1, T_GLASS + 0.1, T_PAN + 0.1, T_BTN - 0.15]) await visit(t);
+  await visit(T_BTN + 0.1, () => pressButton());
+  for (const t of [T_PRESS + 0.3, T_WALLSHOT + 0.3, T_RISE0 + 0.5, T_RISE1 + 0.1, T_APPR + 0.2, S_ENTER + 0.05, S_ENTER + 0.4, S_HIDE + 0.5]) await visit(t);
+  await visit(S_IMPACT + 0.02, null, S_IMPACT - 0.01); // across the impact so the crash event fires
+  for (const C of CHIPS) C.m.frustumCulled = false; await visit(S_IMPACT + 0.05); for (const C of CHIPS) C.m.frustumCulled = true; // the paint chips, wherever they flew, drawn once under the crash's lights
+  for (const t of [S_IMPACT + 0.03, S_IMPACT + 0.08, S_IMPACT + 0.2, S_IMPACT + 0.4, S_IMPACT + 1.2, S_IMPACT + 3, S_END - 1]) await visit(t);
+  restart();
+  await visit(T_HOLD, () => startFail()); // the escape ending
+  for (const ft of [0.6, 3.4, 5]) { GAME.fail.t0 = clockT - ft; frame(); await yieldUI(); }
+  restart(); shake.a = 0; resize(); for (const k in sfx) SFX[k] = sfx[k];
+  s = keep.s; prevS = keep.prevS; paused = keep.paused;
+  for (const o of Object.values(beds || {})) if (o && o.g) o.g.gain.value = 0;
+  if (Q.has('warmlog')) console.warn('warm-up', Math.round(performance.now() - t0), 'ms', renderer.info.programs.length, 'programs');
+}
+await warmUp();
+window.__R = renderer; window.__scene = scene; window.__frames = 0; if (Q.has('rec') && Q.has('fixdt')) window.__step = () => { frame(); window.__frames++; }; /* frame-stepped recording */ else renderer.setAnimationLoop(() => { frame(); window.__frames++; });
 loadingEl.classList.add('done'); window.__ready = true;
 window.__SAMPLES = SAMPLES; window.__VOICES = VOICES; window.__AC = () => AC; window.__RADIO = RADIO; window.__cam = camera; window.__LOOSE = LOOSE; window.__CARS = CARS; window.__S = { S_W0, S_W1, S_ENTER, S_HIDE, B_S0, S_BRAKE, S_IMPACT, S_END, V_IMPACT };
 </script>
