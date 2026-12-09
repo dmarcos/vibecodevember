@@ -47,6 +47,8 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createEDL } from './edl.js?v=35';
+import { loadMarsData } from './planet.js?v=3';
 
 const params = new URLSearchParams(location.search);
 const CAPTURE = params.has('capture');
@@ -168,13 +170,15 @@ const texList = [];
 // ground layers: diffuse with the scan's height in alpha, plus a normal map
 const groundList = ['coast_sand_01', 'gray_rocks', 'rocky_trail', 'stacked_stone_wall', 'rock_wall_10'];
 const rockNames = ['moon_rock_01', 'moon_rock_03', 'moon_rock_07', 'namaqualand_boulder_02'];
-const [texs, gtexs, rocks, aliensBuf, caveBuf, hirise] = await Promise.all([
+const [texs, gtexs, rocks, aliensBuf, caveBuf, hirise, marsTex, marsData] = await Promise.all([
   Promise.all(texList.map(async n => [n, await loadTex(`assets/tex/${n}/diff.jpg`, true), await loadTex(`assets/tex/${n}/nor.jpg`, false)])),
   Promise.all(groundList.map(async n => [n, await loadTex(`assets/tex/${n}/dh.webp`, true), await loadTex(`assets/tex/${n}/nor.jpg`, false)])),
   Promise.all(rockNames.map(n => loadGLTF(`assets/models/${n}/${n}_1k.gltf`))),
   fetch('assets/aliens.bin?v=' + ASSET_V).then(r => { if (!r.ok) throw new Error('could not load aliens.bin'); return r.arrayBuffer(); }),
   fetch('assets/cave.bin?v=' + ASSET_V).then(r => { if (!r.ok) throw new Error('could not load cave.bin'); return r.arrayBuffer(); }),
   loadImg('assets/nasa/hirise.jpg'),
+  loadTex('assets/nasa/mars_mdim_8k.jpg', false),  // Viking MDIM 2.1 colour mosaic (USGS); decoded to linear in the shader
+  loadMarsData(THREE),                              // MOLA + Mars 2020 CTX elevation, CTX + Viking imagery (tools/build-mars-data.py)
 ]);
 for (const [n, d, nr] of [...texs, ...gtexs]) T[n] = { d, n: nr };
 
@@ -1175,6 +1179,7 @@ function initAudio(ctx) {
   const ns = AC.createBufferSource(); ns.buffer = nb; ns.loop = true; const nf = AC.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 2200; nf.Q.value = 0.5; const ng = AC.createGain(); ng.gain.value = 0.05; ns.connect(nf); nf.connect(ng); ng.connect(motorG); ns.start();
   // thin Martian wind
   const ws = AC.createBufferSource(); ws.buffer = nb; ws.loop = true; const wf = AC.createBiquadFilter(); wf.type = 'lowpass'; wf.frequency.value = 380; windG = AC.createGain(); windG.gain.value = 0; ws.connect(wf); wf.connect(windG); windG.connect(comp); ws.start();
+  edl.initAudio(AC, comp);
 }
 function beep(f, d, v, t0) { const o = AC.createOscillator(); o.type = 'square'; o.frequency.value = f; const g = AC.createGain(); g.gain.setValueAtTime(v, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d); o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + d + 0.02); }
 function chitter(at, pitch) { // a small frightened trill
@@ -1263,33 +1268,65 @@ function renderFrameInner(t) {
   renderer.setRenderTarget(null); renderer.render(blitScene, quadCam);
   drawHUD(t);
 }
-let t0 = null, last = 0, paused = false, tStart = params.has('t') ? +params.get('t') : 0;
-function restart() { t0 = null; tStart = 0; fired.clear(); prevYaw = null; }
+// ============================================================================ the EDL prologue (edl.js)
+const startPose = OUT_PTS[0].clone(); startPose.userDir = OUT_PTS[1].clone().sub(OUT_PTS[0]).setY(0).normalize();
+const edl = createEDL({ THREE, renderer, mainScene: scene, camera, rtScene, quadCam, quadGeo, marsTex, marsData, hgt, noise3, SUN_DIR, startPose, sun });
+const P = edl.P;
+const edlHud = {
+  rtOut: rtFeed[0], ctx: hx, adaptive: !CAPTURE && !params.has('freeze'), W: () => W, H: () => Hh, DPR: () => DPR,
+  blit: tex => { blitMat.uniforms.src.value = tex; renderer.setRenderTarget(null); renderer.render(blitScene, quadCam); },
+  // the landscape as it is lit by day, for the sky-crane shots
+  prepMain: () => {
+    sun.intensity = 3.3; hemi.intensity = 1.05; sky.material.uniforms.inside.value = 0;
+    scene.fog.color.copy(FOG_OUT); scene.fog.density = FOG_D_OUT;
+    if (!exteriorOn) { exteriorOn = true; [nearT, farT, horizonT, sky, caveMesh, ...rockLOD.flatMap(r => r.lods)].forEach(o => o.visible = true); }
+    sun.shadow.autoUpdate = true; spotA.intensity = spotB.intensity = 0;
+    sun.position.copy(camera.position).addScaledVector(SUN_DIR, 150); sun.target.position.copy(camera.position).add(_v.set(0, 0, -25).applyQuaternion(camera.quaternion).setY(0));
+    moteMat.uniforms.center.value.copy(camera.position); moteMat.uniforms.lightOn.value = 0; moteMat.uniforms.outside.value = 0.6;
+    updateRocks(); updateTerrainLOD();
+  },
+};
+// ?t is film time (prologue included); ?skip starts at the scout's feed
+let t0 = null, last = 0, paused = false, tStart = (params.has('t') ? +params.get('t') : 0) + (params.has('skip') ? P : 0);
+function restart() { t0 = null; tStart = 0; fired.clear(); prevYaw = null; edl.reset(); }
+// one frame of the whole film at global time t: the EDL prologue, then the scout's own feed on its own clock (t - P)
+let flightFov = false;
+function stepFilm(t, dt, at, audioOnly) {
+  if (t < P) {
+    flightFov = false;
+    if (!audioOnly) edl.frame(t, dt, edlHud);
+    if (AC) edl.audio(t, at ?? AC.currentTime);
+    return;
+  }
+  const tf = t - P;
+  if (!flightFov) { flightFov = true; camera.fov = 78; camera.updateProjectionMatrix(); edl.hideMain(); prevYaw = null; }
+  setScene(tf, dt);
+  if (!audioOnly) renderFrame(tf);
+  if (AC) { updateAudio(tf, at); edl.audio(t, at ?? AC.currentTime); }
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
   if (t0 === null) t0 = now;
   if (paused) { t0 += dt * 1000; return; }
   let t = params.has('freeze') ? tStart : tStart + (now - t0) / 1000;
-  if (t > TL.end) { restart(); t0 = now; t = 0; }
-  setScene(t, dt);
-  renderFrame(t);
-  if (soundOn) updateAudio(t);
+  if (t > P + TL.end) { restart(); t0 = now; t = 0; }
+  stepFilm(t, dt);
 }
 loadingEl.classList.add('done');
-window.__burrow = { hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
+window.__burrow = { edl, P, hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
 const startEl = document.getElementById('start');
-if (params.has('t') || VIEW) { startEl.classList.add('gone'); requestAnimationFrame(frame); }
+if (params.has('t') || params.has('skip') || VIEW) { startEl.classList.add('gone'); requestAnimationFrame(frame); }
 else if (!CAPTURE) startEl.addEventListener('click', () => { startEl.classList.add('gone'); initAudio(); requestAnimationFrame(frame); }, { once: true });
 document.getElementById('replayBtn').onclick = e => { e.stopPropagation(); restart(); };
 addEventListener('keydown', e => { if (e.key === ' ') paused = !paused; if (e.key === 'r') restart(); if (e.key === 'h') document.body.classList.toggle('clean'); });
 
 // ============================================================================ ?capture: deterministic frames for the social film, window.__frame(i) at 30 fps
 if (CAPTURE) {
-  const DUR = TL.end, SR = 48000;
+  const DUR = P + TL.end, SR = 48000;
   window.__DUR = DUR;
   initAudio(new OfflineAudioContext(2, SR * DUR, SR));
-  window.__frame = (i, audioOnly) => { const t = i / 30; setScene(t, 1 / 30); if (!audioOnly) renderFrame(t); updateAudio(t, t); return t; };
+  window.__frame = (i, audioOnly) => { const t = i / 30; stepFilm(t, 1 / 30, t, audioOnly); return t; };
   window.__audioWav = async () => {
     const buf = await AC.startRendering(); const n = buf.length, ch = [buf.getChannelData(0), buf.getChannelData(1)];
     const out = new DataView(new ArrayBuffer(44 + n * 4)); const str = (o, s2) => { for (let k = 0; k < s2.length; k++) out.setUint8(o + k, s2.charCodeAt(k)); };

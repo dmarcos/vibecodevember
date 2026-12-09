@@ -1,0 +1,110 @@
+{
+ "heights": [
+  {
+   "file": "mola_global.bin.gz",
+   "w": 2880,
+   "h": 1440,
+   "box": [
+    0,
+    360,
+    -90,
+    90
+   ],
+   "note": "MOLA MEGDR 8 px/deg"
+  },
+  {
+   "file": "mola_region.bin.gz",
+   "w": 1664,
+   "h": 1664,
+   "box": [
+    64,
+    90,
+    5,
+    31
+   ],
+   "note": "MOLA MEGDR 64 px/deg"
+  },
+  {
+   "file": "mola_jezero.bin.gz",
+   "w": 1024,
+   "h": 1024,
+   "box": [
+    73.5,
+    81.5,
+    14.5,
+    22.5
+   ],
+   "note": "MOLA MEGDR 128 px/deg"
+  },
+  {
+   "file": "ctx_dem.bin.gz",
+   "w": 1596,
+   "h": 1512,
+   "box": [
+    77.1605,
+    77.699,
+    18.211,
+    18.7212
+   ],
+   "note": "Mars 2020 TRN CTX DEM 20 m"
+  },
+  {
+   "file": "mola_olympus.bin.gz",
+   "w": 1280,
+   "h": 1280,
+   "box": [
+    216,
+    236,
+    9,
+    29
+   ],
+   "note": "MOLA MEGDR 64 px/deg, Olympus Mons"
+  }
+ ],
+ "colours": [
+  {
+   "file": "ctx_jezero.jpg",
+   "box": [
+    77.1605,
+    77.6992,
+    18.211,
+    18.7212
+   ],
+   "gray": true,
+   "note": "Mars 2020 TRN CTX orthomosaic 6 m"
+  },
+  {
+   "file": "ctx_region.jpg",
+   "box": [
+    75.2,
+    78.8,
+    16.0,
+    19.4
+   ],
+   "gray": true,
+   "note": "CTX mosaic, Mars Trek, ~80 m"
+  },
+  {
+   "file": "mdim_region.jpg",
+   "box": [
+    67,
+    88,
+    8,
+    29
+   ],
+   "gray": false,
+   "note": "Viking MDIM 2.1, Mars Trek, ~230 m"
+  },
+  {
+   "file": "mdim_olympus.jpg",
+   "box": [
+    216,
+    236,
+    9,
+    29
+   ],
+   "gray": false,
+   "note": "Viking MDIM 2.1, Mars Trek, ~230 m, Olympus Mons"
+  }
+ ]
+}
