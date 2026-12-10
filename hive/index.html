@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vibecodevember - Hive</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Cormorant+Garamond:ital,wght@1,400&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #efe6d8; font-family: Inter, system-ui, sans-serif; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+  body.play canvas { cursor: crosshair; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(14px, 2.6vw, 30px); pointer-events: none; z-index: 6; text-shadow: 0 0 8px #000; opacity: .78; }
+  .brand { font: 500 10px Inter, sans-serif; letter-spacing: .34em; text-transform: uppercase; }
+  .name { font: italic 400 20px 'Cormorant Garamond', Georgia, serif; letter-spacing: .05em; }
+  #btns { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; z-index: 6; }
+  #btns button { padding: 6px 11px; background: rgba(0,0,0,.35); border: 1px solid rgba(240,225,200,.3); border-radius: 999px; color: #efe6d8; font: 500 11px Inter, sans-serif; letter-spacing: .08em; cursor: pointer; }
+  #btns button:hover { background: rgba(0,0,0,.6); }
+  #hint { position: fixed; left: 0; right: 0; bottom: 52px; text-align: center; font: 500 9.5px Inter, sans-serif; letter-spacing: .32em; text-transform: uppercase; color: rgba(255,245,230,.8); text-shadow: 0 0 8px #000; opacity: 0; transition: opacity 1.2s; pointer-events: none; z-index: 6; }
+  body.play #hint { opacity: 1; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #000; font: italic 400 22px 'Cormorant Garamond', Georgia, serif; letter-spacing: .06em; color: #cbb89c; z-index: 10; transition: opacity .8s; text-align: center; padding: 30px; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  body.capture .bar, body.capture #btns, body.capture #hint, body.capture #loading { display: none !important; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="bar"><div class="brand">Vibecodevember</div><div class="name">Hive</div></div>
+<div id="btns"><button id="replayBtn">Replay</button></div>
+<div id="hint">Click the canvas to throw honey</div>
+<div id="loading">Priming the canvas</div>
+<script type="module" src="./main.js?v=13"></script>
+</body>
+</html>
