@@ -27,7 +27,7 @@ const W_INV = W_M.clone().invert();
 const HEAD_R = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.05, -0.32, 0.07, 'YXZ'));
 const HEAD_R3 = new THREE.Matrix3().setFromMatrix4(HEAD_R);
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
-const L = { SHO_R: v3(-0.165, 1.42, -0.11), ELB_R: v3(-0.13, 1.17, 0.06), WRI_R: v3(-0.185, 1.40, 0.19), HEAD: v3(0, 1.615, -0.055), NECK: v3(0, 1.5, -0.085), CIG_F: v3(-0.1816, 1.4874, 0.2168), CIG_D: v3(-0.7467, -0.5177, 0.4177), FDIR: v3(-0.3147, 0.8282, 0.4638) };
+const L = { SHO_R: v3(-0.165, 1.42, -0.11), ELB_R: v3(-0.13, 1.17, 0.06), WRI_R: v3(-0.185, 1.40, 0.19), HEAD: v3(0, 1.615, -0.055), NECK: v3(0, 1.5, -0.085), CIG_F: v3(-0.2054, 1.4967, 0.2125), CIG_D: v3(-0.7467, -0.5177, 0.4177), FDIR: v3(-0.3147, 0.8282, 0.4638) };
 
 // woman world bbox
 const wLo = v3(1e9, 1e9, 1e9), wHi = v3(-1e9, -1e9, -1e9);
@@ -211,7 +211,7 @@ in vec3 aBone; uniform mat4 uBone[5];
 #ifdef HIDEBOX
 uniform float uHideOn; uniform vec3 uHideLo, uHideHi;
 #endif
-uniform float uPxPerM, uShH, uShFar; uniform int uThin;
+uniform float uPxPerM, uShH, uShFar; uniform int uThin, uThinF, uThinH; uniform ivec2 uRng;
 out vec3 vNv; out float vDepth; out float vRpx; out vec3 vCol; out float vLin;
 #if !defined(DEPTH_ONLY) && !defined(SHADOW)
 uniform vec3 uKey, uKeyCol, uSky, uGround, uV, uEmberPos, uEmberCol, uLampPos, uLampCol; uniform float uEmber, uLampOn, uNight;
@@ -237,7 +237,10 @@ void main(){
   vec3 p=position; vec3 n=normalize(aNrm.xyz+1e-5);
   float thinK=1.;
 #ifdef SKIN
-  if(uThin>1){ if(gl_VertexID%uThin!=0){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=0.; return; } thinK=sqrt(float(uThin)); }
+  // level of detail: the fine face/hand scans and the hair scan are thinned harder when far away
+  int tk=gl_VertexID<uRng.x?uThin:(gl_VertexID<uRng.y?uThinF:uThinH);
+  if(tk>1){ bool drop=gl_VertexID<uRng.x ? gl_VertexID%tk!=0 : ((uint(gl_VertexID)*2654435761u)>>11)%uint(tk)!=0u;
+    if(drop){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=0.; return; } thinK=sqrt(float(tk)); }
   mat4 M1=uBone[int(aBone.x+0.5)], M2=uBone[int(aBone.y+0.5)];
   p=mix((M1*vec4(position,1.)).xyz,(M2*vec4(position,1.)).xyz,aBone.z);
   n=normalize(mix(mat3(M1)*n,mat3(M2)*n,aBone.z));
@@ -261,13 +264,27 @@ void main(){
 #endif
 #if !defined(DEPTH_ONLY) && !defined(SHADOW)
   vec3 alb=pow(aAlb.rgb,vec3(2.2)); float gloss=aAlb.a; float ao=aLit.x; float emis=aLit.z;
-  float ndl=max(dot(n,uKey),0.);
-  float sh=ndl>0.&&dot(uKeyCol,vec3(1.))>0.001 ? keyShadow(p,n) : 0.;
+  float skin=step(0.75,aLit.y), hair=step(0.375,aLit.y)*(1.-skin), fab=step(0.125,aLit.y)*(1.-step(0.375,aLit.y));
+  float nk=dot(n,uKey);
+  float ndl=max(nk,0.);
+  float wrap=max((nk+0.3)/1.3,0.);
+  float sh=(skin>0.5?wrap:ndl)>0.&&dot(uKeyCol,vec3(1.))>0.001 ? keyShadow(p,n) : 0.;
   vec3 amb=uSky*(0.6+0.4*n.y)+uGround*(0.5-0.5*n.y);
-  vec3 c=alb*(amb*ao*(0.35+0.65*ao)+uKeyCol*ndl*sh);
+  // skin: wrapped diffuse with a warm red scatter band at the terminator
+  vec3 kd=mix(vec3(ndl),vec3(ndl)*0.85+vec3(1.,0.42,0.3)*(wrap-ndl*0.85),skin);
+  vec3 c=alb*(amb*ao*(0.35+0.65*ao)*(1.+skin*vec3(0.08,-0.02,-0.04))+uKeyCol*kd*sh);
   vec3 h=normalize(uKey+uV);
-  c+=uKeyCol*pow(max(dot(n,h),0.),mix(10.,140.,gloss))*gloss*sh*0.5;
-  c+=uSky*pow(1.-max(dot(n,uV),0.),4.)*gloss*0.6*ao;
+  if(hair>0.5){
+    // strand highlights (Kajiya-Kay, strands run down the head) instead of a plastic blob
+    vec3 T=normalize(vec3(0.,1.,0.)-n*n.y+1e-4);
+    float th=dot(T,h), sp=pow(sqrt(max(1.-th*th,0.)),80.);
+    float th2=dot(T,normalize(h+n*0.25)), sp2=pow(sqrt(max(1.-th2*th2,0.)),18.);
+    c+=uKeyCol*sh*ndl*(sp*0.1+sp2*alb*1.0);
+  } else c+=uKeyCol*pow(max(dot(n,h),0.),mix(10.,140.,gloss))*gloss*sh*0.5*(1.-0.4*skin);
+  c+=uSky*pow(1.-max(dot(n,uV),0.),4.)*gloss*0.6*ao*(1.-hair);
+  // cloth: soft sheen at grazing angles instead of a specular hotspot
+  float gr=pow(1.-max(dot(n,uV),0.),2.5);
+  c+=fab*alb*gr*(uSky*1.4*ao+uKeyCol*sh*wrap*0.9);
   // wall lantern (shadowed point light)
   if(uLampOn>0.001){
     vec3 lv=uLampPos-p; float ld=length(lv); vec3 l=lv/ld; float lnd=max(dot(n,l),0.);
@@ -324,7 +341,7 @@ const shared = {
   uV: { value: v3(0, 0, 1) }, uEmberPos: { value: v3() }, uEmberCol: { value: new THREE.Color(1.0, 0.36, 0.08) }, uEmber: { value: 0.3 },
   uLampPos: { value: v3(-2.95, 5.1, 0.52) }, uLampCol: { value: new THREE.Color(6.2, 4.0, 2.1) }, uLampOn: { value: 0 }, uNight: { value: 0 },
   uSunS: { value: null }, uSunD: { value: null }, uLampMap: { value: null }, uSunVP: { value: new THREE.Matrix4() }, uSunV: { value: new THREE.Matrix4() }, uLampVP: { value: new THREE.Matrix4() },
-  uSunFar: { value: 70 }, uLampFar: { value: 14 }, uThin: { value: 1 },
+  uSunFar: { value: 70 }, uLampFar: { value: 14 }, uThin: { value: 1 }, uThinF: { value: 1 }, uThinH: { value: 1 }, uRng: { value: [1e9, 1e9] },
   uDepthTex: { value: null },
 };
 const FINE_LO = v3(-3.3, -0.35, -0.45), FINE_HI = v3(1.3, 3.3, 1.4);
@@ -442,9 +459,9 @@ function stepSmoke(dt, t) {
 const fsVert = `out vec2 vUv; void main(){ vUv=position.xy*0.5+0.5; gl_Position=vec4(position.xy,0.,1.); }`;
 const resolveMat = new THREE.ShaderMaterial({
   glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
-  uniforms: { uAcc: { value: null }, uDepth: { value: null }, uFarN: { value: 1 }, uExp: { value: 1 }, uBgA: { value: tod.bgA }, uBgB: { value: tod.bgB } },
+  uniforms: { uAcc: { value: null }, uDepth: { value: null }, uFarN: { value: 1 }, uInk: { value: 0.25 }, uExp: { value: 1 }, uBgA: { value: tod.bgA }, uBgB: { value: tod.bgB } },
   vertexShader: fsVert,
-  fragmentShader: `precision highp float; in vec2 vUv; uniform sampler2D uAcc, uDepth; uniform float uFarN, uExp; uniform vec3 uBgA, uBgB; layout(location=0) out vec4 o;
+  fragmentShader: `precision highp float; in vec2 vUv; uniform sampler2D uAcc, uDepth; uniform float uFarN, uExp, uInk; uniform vec3 uBgA, uBgB; layout(location=0) out vec4 o;
     vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.,1.); }
     void main(){
       ivec2 ip=ivec2(gl_FragCoord.xy);
@@ -457,7 +474,7 @@ const resolveMat = new THREE.ShaderMaterial({
       // silhouette ink: darker where a neighbour is much farther away
       float dm=0.;
       for(int i=0;i<4;i++){ ivec2 off=ivec2(i==0?1:(i==1?-1:0), i==2?1:(i==3?-1:0)); dm=max(dm, texelFetch(uDepth,ip+off,0).r-d); }
-      c*=1.-0.38*smoothstep(0.25,0.6,dm*uFarN);
+      c*=1.-0.38*smoothstep(uInk,uInk*2.4,dm*uFarN);
       c=aces(c*0.95*uExp);
       c=pow(c,vec3(1./2.2));
       // gentle grade: cool shadows, warm highs
@@ -469,15 +486,15 @@ const resolveMat = new THREE.ShaderMaterial({
 });
 const finalMat = new THREE.ShaderMaterial({
   glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
-  uniforms: { uCol: { value: null }, uRes: { value: new THREE.Vector2() }, uLevels: { value: LEVELS } },
+  uniforms: { uCol: { value: null }, uRes: { value: new THREE.Vector2() }, uLevels: { value: LEVELS }, uDith: { value: 0.85 } },
   vertexShader: fsVert,
-  fragmentShader: `precision highp float; in vec2 vUv; uniform sampler2D uCol; uniform vec2 uRes; uniform float uLevels; layout(location=0) out vec4 o;
+  fragmentShader: `precision highp float; in vec2 vUv; uniform sampler2D uCol; uniform vec2 uRes; uniform float uLevels, uDith; layout(location=0) out vec4 o;
     float bayer(ivec2 p){ int m[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5); return (float(m[(p.y&3)*4+(p.x&3)])+0.5)/16.; }
     void main(){
       ivec2 ip=ivec2(vUv*uRes);
       vec3 c=texelFetch(uCol,ip,0).rgb;
       float b=bayer(ip)-0.5;
-      vec3 q=floor(c*(uLevels-1.)+0.5+b*0.85)/(uLevels-1.);
+      vec3 q=floor(c*(uLevels-1.)+0.5+b*uDith)/(uLevels-1.);
       o=vec4(clamp(q,0.,1.),1.);
     }`,
 });
@@ -487,21 +504,37 @@ const fsScene = new THREE.Scene(); const fsQuad = new THREE.Mesh(new THREE.Plane
 const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 80);
 const camState = { yaw: 27, pitch: 13, zoom: 1, tx: -0.35, ty: 4.75, tz: 0.6, userYaw: 0, userPitch: 0 };
 if (Q.get('view') === 'woman') Object.assign(camState, { zoom: 5.2, tx: -1.86, ty: 1.0, tz: 0.3, yaw: 24, pitch: 8 });
-if (Q.get('view') === 'face') Object.assign(camState, { zoom: 26, tx: -1.86, ty: 1.48, tz: 0.3, yaw: 20, pitch: 4 });
+if (Q.get('view') === 'face') Object.assign(camState, { zoom: 26, tx: -1.86, ty: 1.54, tz: 0.3, yaw: 20, pitch: 4 });
+if (Q.get('view') === 'hand') Object.assign(camState, { zoom: 40, tx: -2.05, ty: 1.47, tz: 0.35, yaw: 20, pitch: 4 });
+if (Q.get('view') === 'lhand') Object.assign(camState, { zoom: 34, tx: -1.93, ty: 1.14, tz: 0.25, yaw: 20, pitch: 4 });
 if (Q.get('view') === 'door') Object.assign(camState, { zoom: 2.2, tx: -0.6, ty: 2.6, tz: 0.3 });
+if (Q.get('tx')) camState.tx = +Q.get('tx');
+if (Q.get('ty')) camState.ty = +Q.get('ty');
 if (Q.get('yaw')) camState.yaw = +Q.get('yaw');
 if (Q.get('pitch')) camState.pitch = +Q.get('pitch');
 if (Q.get('zoom')) camState.zoom = +Q.get('zoom');
 const VIEW_H = 12.4;
+const FACE_Q = +(Q.get('faceq') || 0.0007), HAIR_Q = W_SPACING * 0.5;
 
-let W = 2, H = 2, PX = 3, rtDepth, rtAcc, rtCol;
+let W = 2, H = 2, PX = 0, CW = 2, CH = 2, rtDepth, rtAcc, rtCol;
+// pixel art keeps a minimum world-space pixel size: zooming in makes the pixels chunkier instead of
+// turning the close-up into a smooth hi-res render (the face stays ~70 art pixels tall at full zoom)
+const MIN_PIX = +(Q.get('minpix') || 0.0026);
+function pxFor(zoom) { return Math.max(Math.max(1, Math.round(CH / TARGET_H)), Math.ceil(MIN_PIX * zoom * CH / VIEW_H - 0.15)); }
 function resize() {
   const dpr = window.devicePixelRatio || 1;
-  const cw = Math.floor(window.innerWidth * dpr), ch = Math.floor(window.innerHeight * dpr);
+  CW = Math.floor(window.innerWidth * dpr); CH = Math.floor(window.innerHeight * dpr);
   renderer.setSize(window.innerWidth, window.innerHeight, true);
   renderer.setPixelRatio(dpr); renderer.setSize(window.innerWidth, window.innerHeight);
-  PX = Math.max(1, Math.round(ch / TARGET_H));
+  setPX(pxFor(zoomNow), true);
+}
+function setPX(px, force) {
+  if (px === PX && !force) return;
+  PX = px; const cw = CW, ch = CH;
   W = Math.ceil(cw / PX); H = Math.ceil(ch / PX);
+  // big art pixels: dither less and allow a few more tones, so skin reads as clean clusters, not a checkerboard
+  const big = Math.min(1, Math.max(0, PX / Math.max(1, Math.round(ch / TARGET_H)) - 1) / 2);
+  finalMat.uniforms.uDith.value = 0.85 - 0.6 * big; finalMat.uniforms.uLevels.value = LEVELS + 4 * big;
   [rtDepth, rtAcc, rtCol].forEach((r) => r && r.dispose());
   const nn = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
   rtDepth = new THREE.WebGLRenderTarget(W, H, { ...nn, type: THREE.FloatType, format: THREE.RedFormat, depthBuffer: true });
@@ -517,7 +550,7 @@ let drag = null, lastInput = -1e9;
 canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, yaw: camState.userYaw, pitch: camState.userPitch }; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => { if (!drag) return; camState.userYaw = drag.yaw - (e.clientX - drag.x) * 0.15; camState.userPitch = Math.max(-12, Math.min(35, drag.pitch + (e.clientY - drag.y) * 0.12)); lastInput = performance.now(); });
 canvas.addEventListener('pointerup', () => { drag = null; });
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); camState.zoom = Math.max(0.8, Math.min(24, camState.zoom * Math.exp(-e.deltaY * 0.0015))); lastInput = performance.now(); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); camState.zoom = Math.max(0.8, Math.min(40, camState.zoom * Math.exp(-e.deltaY * 0.0015))); lastInput = performance.now(); }, { passive: false });
 canvas.addEventListener('dblclick', () => { camState.userYaw = 0; camState.userPitch = 0; camState.zoom = 1; });
 
 let zoomNow = 1;
@@ -532,6 +565,7 @@ function placeCamera(t) {
   const k2 = Q.get('view') ? 0 : Math.min(1, Math.max(0, (z - 5) / 8));
   const tgt = v3(camState.tx + (-1.8 - camState.tx) * k, camState.ty + (1.1 - camState.ty) * k + 0.35 * k2, camState.tz);
   zoomNow = z;
+  if (CH > 2) setPX(pxFor(z));
   cam.position.copy(tgt).addScaledVector(D, 40);
   cam.up.set(0, 1, 0); cam.lookAt(tgt);
   const hh = VIEW_H / 2 / z, hw = hh * W / H;
@@ -542,35 +576,24 @@ function placeCamera(t) {
   shared.uEps.value = (2.2 / shared.uPxPerM.value) / (cam.far - cam.near);
   shared.uV.value.copy(D);
   resolveMat.uniforms.uFarN.value = cam.far - cam.near;
+  resolveMat.uniforms.uInk.value = Math.min(0.25, Math.max(0.035, 12 / shared.uPxPerM.value));
 }
 
 // ---------------------------------------------------------------- woman animation
 const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
 const IK = (() => {
-  // pick the hand pose first (filter on the lips, cigarette angled out and down), then two-bone IK the wrist into place
-  const S = L.SHO_R, E = L.ELB_R, Wr = L.WRI_R, F = L.CIG_F;
-  const mouth = L.HEAD.clone().add(v3(0, -0.052, 0.09).applyMatrix3(HEAD_R3));
-  const T = mouth.clone().add(v3(-0.006, -0.002, 0.008));
-  // hand frame: cigarette direction + the wrist->fingers direction (fixes the roll about the cigarette)
-  const frame = (d, u) => { const x = d.clone().normalize(), y = u.clone().addScaledVector(x, -u.dot(x)).normalize(), z = new THREE.Vector3().crossVectors(x, y); return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); };
-  const restF = frame(L.CIG_D, L.FDIR);
-  const goalF = frame(v3(-0.82, -0.2, 0.54), v3(0.25, 1.0, 0.05));
-  const Rh = goalF.multiply(restF.invert());
-  const Wt = T.clone().sub(F.clone().sub(Wr).applyQuaternion(Rh));
-  const a = E.distanceTo(S), b = Wr.distanceTo(E), c = Math.min(Wt.distanceTo(S), a + b - 1e-3);
-  const u = Wt.clone().sub(S).normalize();
-  const pole = v3(-1, -0.55, -0.15).normalize();
-  const vperp = pole.clone().addScaledVector(u, -pole.dot(u)).normalize();
-  const cosA = (a * a + c * c - b * b) / (2 * a * c), sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-  const E2 = S.clone().addScaledVector(u, a * cosA).addScaledVector(vperp, a * sinA);
-  const q1 = new THREE.Quaternion().setFromUnitVectors(E.clone().sub(S).normalize(), E2.clone().sub(S).normalize());
-  const f1 = Wr.clone().sub(E).applyQuaternion(q1).normalize();
-  const q2 = new THREE.Quaternion().setFromUnitVectors(f1, Wt.clone().sub(E2).normalize());
-  const qf = q2.clone().multiply(q1);
-  const qw = qf.clone().invert().multiply(Rh); // wrist rotation, local to the forearm
-  return { q1, q2, qw, mouth };
+  // the drag pose is a joint-space solution (found offline by minimising: filter on the lips, cigarette out and down,
+  // elbow low in front of the chest, small wrist bend, fingers clear of the face). Animating the joint angles from
+  // rest keeps the elbow hinge and wrist natural through the whole raise.
+  const mouth = L.HEAD.clone().add(v3(0, -0.0507, 0.087).applyMatrix3(HEAD_R3));
+  const S = L.SHO_R, E = L.ELB_R, Wr = L.WRI_R;
+  const axE = new THREE.Vector3().crossVectors(E.clone().sub(S), Wr.clone().sub(E)).normalize(); // elbow hinge
+  const axF = Wr.clone().sub(E).normalize();                                                    // forearm twist
+  const HX = v3(0.5860, -0.2149, 0.7813), HZ = L.CIG_D.clone();                                 // wrist flex / deviation
+  const P = [-0.4197, 0.7353, -0.5436, 0.2311, -0.5728, 0.7263, 0.2895];
+  return { mouth, S, E, Wr, axE, axF, HX, HZ, P };
 })();
-const tmpQ1 = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion(), I = new THREE.Quaternion();
+const qAx = (ax, a) => new THREE.Quaternion().setFromAxisAngle(ax, a);
 const rotAbout = (q, pivot) => new THREE.Matrix4().makeTranslation(pivot.x, pivot.y, pivot.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
 const toWorld = (m) => W_M.clone().multiply(m).multiply(W_INV);
 
@@ -581,15 +604,12 @@ function animate(t, dt) {
   const s = ease((c - 0.4) / 1.5) * (1 - ease((c - 3.3) / 1.5));
   const inhale = c > 1.9 && c < 3.4 ? Math.sin(Math.PI * (c - 1.9) / 1.5) : 0;
   const tap = c > 9.3 && c < 9.9 ? Math.sin(Math.PI * (c - 9.3) / 0.3) * (c < 9.6 ? 1 : 0.4) : 0;
-  tmpQ1.slerpQuaternions(I, IK.q1, s);
-  tmpQ2.slerpQuaternions(I, IK.q2, s);
+  const P = IK.P;
+  const r1 = v3(P[0], P[1], P[2]).multiplyScalar(s), a1 = r1.length();
   const tapQ = new THREE.Quaternion().setFromAxisAngle(v3(1, 0, 0.3).normalize(), -0.3 * tap);
-  const upper = rotAbout(tmpQ1, L.SHO_R);
-  const E2 = L.ELB_R.clone().sub(L.SHO_R).applyQuaternion(tmpQ1).add(L.SHO_R);
-  const fore = new THREE.Matrix4().makeTranslation(E2.x, E2.y, E2.z)
-    .multiply(new THREE.Matrix4().makeRotationFromQuaternion(tmpQ2.clone().multiply(tmpQ1)))
-    .multiply(new THREE.Matrix4().makeTranslation(-L.ELB_R.x, -L.ELB_R.y, -L.ELB_R.z));
-  const hand = fore.clone().multiply(rotAbout(new THREE.Quaternion().slerpQuaternions(I, IK.qw, s).multiply(tapQ), L.WRI_R));
+  const upper = rotAbout(a1 > 1e-9 ? qAx(r1.normalize(), a1) : new THREE.Quaternion(), IK.S);
+  const fore = upper.clone().multiply(rotAbout(qAx(IK.axE, P[3] * s).multiply(qAx(IK.axF, P[4] * s)), IK.E));
+  const hand = fore.clone().multiply(rotAbout(qAx(IK.HX, P[5] * s).multiply(qAx(IK.HZ, P[6] * s)).multiply(tapQ), IK.Wr));
   // head: lean into the drag, tilt up on the exhale, slow glances otherwise
   const ex = ease((c - 4.4) / 0.6) * (1 - ease((c - 7.0) / 1.2));
   const glance = Math.sin(t * 0.23) * 0.12 + Math.sin(t * 0.61) * 0.04;
@@ -628,11 +648,23 @@ async function build() {
   const wyaw = -W_YAW * 180 / Math.PI;
   const wViews = [[0, 8], [60, 8], [-60, 8], [120, 5], [-120, 5], [180, 0], [0, 62], [0, -40]];
   const wcl = new Cloud(true);
-  for (const part of [1, 2]) { // body without the smoking arm, then the arm alone
+  // the figure is scanned in parts: each part's surface stays complete when the others move, and the face, hands
+  // and hair get their own (much finer) sample spacing inside a small box around them
+  const lbox = (c, h) => { const lo = v3(1e9, 1e9, 1e9), hi = v3(-1e9, -1e9, -1e9); for (let i = 0; i < 8; i++) { const p = v3(i & 1 ? -h.x : h.x, i & 2 ? -h.y : h.y, i & 4 ? -h.z : h.z).add(c).applyMatrix4(W_M); lo.min(p); hi.max(p); } return [lo, hi]; };
+  const parts = [
+    [1, W_SPACING, [wLo, wHi]], [2, W_SPACING, [wLo, wHi]],
+    [3, FACE_Q, lbox(L.HEAD.clone().add(v3(0, -0.01, 0.01)), v3(0.11, 0.11, 0.12))],
+    [4, FACE_Q, lbox(v3(-0.21, 1.47, 0.22), v3(0.075, 0.075, 0.075))],
+    [5, FACE_Q, lbox(v3(0.21, 1.03, 0.16), v3(0.07, 0.085, 0.09))],
+    [6, HAIR_Q, lbox(L.HEAD.clone().add(v3(0, -0.09, -0.02)), v3(0.13, 0.22, 0.14))],
+  ];
+  for (const [part, sp, [lo, hi]] of parts) {
     capMat.uniforms.uWPart.value = part;
+    if (part === 3) shared.uRng.value[0] = wcl.n;
+    if (part === 6) shared.uRng.value[1] = wcl.n;
     const wc = [];
-    for (const [y, p] of wViews) wc.push(await captureView(1, viewBasis(y + wyaw, p), wLo, wHi, W_SPACING, `scanning figure ${part}/2 · ${wc.length + 1}/${wViews.length}`));
-    collect(wcl, wc, W_SPACING, 0.25);
+    for (const [y, p] of wViews) wc.push(await captureView(1, viewBasis(y + wyaw, p), lo, hi, sp, `scanning figure ${part}/${parts.length} · ${wc.length + 1}/${wViews.length}`));
+    collect(wcl, wc, sp, 0.25);
   }
   console.log('splats facade', fc.n, 'detail', ff.n, 'woman', wcl.n, 'build', ((performance.now() - t0) / 1000).toFixed(1) + 's');
   const fg = fc.geometry(), dg = ff.geometry(), wg = wcl.geometry();
@@ -663,6 +695,9 @@ function renderFrame(t, dt) {
   const fine = zoomNow > 1.8;
   fineA.visible = fineD.visible = fine; hideUniforms.uHideOn.value = fine ? 1 : 0;
   shared.uThin.value = zoomNow < 1.8 ? 4 : (zoomNow < 4 ? 2 : 1);
+  const pix = VIEW_H / (zoomNow * H); // world size of one internal pixel
+  const thinFor = (sp) => Math.max(shared.uThin.value, Math.min(64, Math.floor((0.7 * pix / sp) ** 2)));
+  shared.uThinF.value = thinFor(FACE_Q); shared.uThinH.value = thinFor(HAIR_Q);
   renderShadows(scS, scW, scL);
   resolveMat.uniforms.uExp.value = tod.exposure;
   renderer.setRenderTarget(rtDepth); renderer.setClearColor(new THREE.Color(1, 1, 1), 1); renderer.clear(true, true, false);

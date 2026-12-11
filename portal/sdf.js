@@ -35,6 +35,7 @@ float sdArc(vec2 p, vec2 c, float r, float a0, float a1){
   return min(length(q-r*vec2(cos(a0),sin(a0))), length(q-r*vec2(cos(a1),sin(a1)))); }
 float smin(float a, float b, float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }
 vec2 opU(vec2 a, vec2 b){ return b.x<a.x?b:a; }
+float smax(float a, float b, float k){ return -smin(-a,-b,k); }
 
 #define M_STUCCO 1.
 #define M_WHITE 2.
@@ -77,6 +78,9 @@ vec2 opU(vec2 a, vec2 b){ return b.x<a.x?b:a; }
 #define M_VELVET 43.
 #define M_SILVER 44.
 #define M_BAG 45.
+#define M_EYE 46.
+#define M_NAIL 47.
+#define M_LIP 48.
 `;
 
 // ------------------------------------------------------------------ facade
@@ -396,46 +400,163 @@ uniform mat3 uHR;
 const vec3 HIP_R=vec3(-0.085,0.93,-0.04), HIP_L=vec3(0.085,0.93,-0.05);
 const vec3 KNE_R=vec3(-0.13,0.63,0.28), KNE_L=vec3(0.09,0.52,-0.005);
 const vec3 ANK_R=vec3(-0.12,0.42,-0.07), ANK_L=vec3(0.088,0.125,-0.055);
-const vec3 BAL_R=vec3(-0.12,0.29,-0.135), BAL_L=vec3(0.088,0.03,0.075);
-const vec3 TOE_R=vec3(-0.12,0.225,-0.15), TOE_L=vec3(0.088,0.018,0.135);
+const vec3 BAL_R=vec3(-0.12,0.29,-0.123), BAL_L=vec3(0.088,0.03,0.075);
+const vec3 TOE_R=vec3(-0.12,0.228,-0.137), TOE_L=vec3(0.088,0.018,0.135);
 const vec3 HEB_R=vec3(-0.12,0.455,-0.115), HEB_L=vec3(0.088,0.09,-0.085);
 const vec3 STI_R=vec3(-0.12,0.47,-0.168), STI_L=vec3(0.088,0.0,-0.09);
 const vec3 SHO_R=vec3(-0.165,1.42,-0.11), SHO_L=vec3(0.165,1.42,-0.12);
-const vec3 ELB_R=vec3(-0.13,1.17,0.06), ELB_L=vec3(0.19,1.16,-0.03);
-const vec3 WRI_R=vec3(-0.185,1.40,0.19), WRI_L=vec3(-0.01,1.12,0.10);
+const vec3 ELB_R=vec3(-0.13,1.17,0.06), ELB_L=vec3(0.215,1.16,-0.115);
+const vec3 WRI_R=vec3(-0.185,1.40,0.19), WRI_L=vec3(0.205,1.075,0.105);
 const vec3 HEAD=vec3(0.0,1.615,-0.055);
-const vec3 CIG_G=vec3(-0.198,1.476,0.226); // grip point between index and middle finger
+// hand frames: columns x, y (wrist -> knuckles), z (back of the hand); the thumb sits on -x of a right hand
+const mat3 HRR=mat3(vec3(0.5860,-0.2149,0.7813),vec3(-0.3147,0.8282,0.4638),vec3(-0.7467,-0.5177,0.4177));
+const mat3 HRL=mat3(vec3(-0.9877,0.0889,0.1284),vec3(0.0499,-0.5993,0.7990),vec3(0.1480,0.7956,0.5875));
 const vec3 CIG_D=vec3(-0.7467,-0.5177,0.4177);
-const vec3 CIG_F=vec3(-0.1816,1.4874,0.2168); // filter end, sticks out on the palm side
-const vec3 KR=WRI_R+vec3(-0.004,0.055,0.022);
-const vec3 FI0=KR+vec3(-0.009,0.003,0.004), FI1=CIG_G+vec3(-0.004,0.009,0.002), FI2=FI1+vec3(-0.006,0.02,0.012);
-const vec3 FM0=KR+vec3(0.0,-0.002,0.008), FM1=CIG_G+vec3(0.004,-0.007,0.004), FM2=FM1+vec3(-0.004,0.016,0.018);
-const vec3 FR0=KR+vec3(0.008,-0.008,0.006), FR1=KR+vec3(0.014,-0.016,0.026), FR2=KR+vec3(0.012,-0.03,0.016);
-const vec3 TH0=WRI_R+vec3(0.012,0.022,0.018), TH1=CIG_G+vec3(0.008,-0.006,0.006);
-const vec3 KL=WRI_L+vec3(-0.06,0.012,-0.008);
+const vec3 CIG_F=vec3(-0.2054,1.4967,0.2125); // filter end: cigarette passes between index and middle finger, filter on the palm side
+// head-frame eye centre (mirrored x) and gaze
+const vec3 EYC=vec3(0.0302,0.0112,0.0568);
+const vec3 GAZE=vec3(-0.035,-0.06,0.998);
 
+
+// ---- hands, built in the hand frame (mm-scale anatomy: palm, thenar pads, three phalanges, nail plates)
+float gNail;
+float fingerD(vec3 p, vec3 b, vec4 f, vec3 L, float r){
+  vec3 d0=vec3(sin(f.x),cos(f.x),0.), z=vec3(0.,0.,1.);
+  float t1=f.y, t2=f.y+f.z, t3=t2+f.w;
+  vec3 p1=b+L.x*(d0*cos(t1)-z*sin(t1));
+  vec3 p2=p1+L.y*(d0*cos(t2)-z*sin(t2));
+  vec3 dd=d0*cos(t3)-z*sin(t3), up=z*cos(t3)+d0*sin(t3);
+  vec3 p3=p2+dd*(L.z-r*0.7);
+  float d=sdRoundCone(p,b,p1,r,r*0.88);
+  d=smin(d,sdRoundCone(p,p1,p2,r*0.88,r*0.8),0.0025);
+  // finger pad flattens slightly on the palm side
+  float ds=sdRoundCone(p,p2,p3,r*0.8,r*0.7);
+  d=smin(d,ds,0.0025);
+  vec3 lp=p-p2; float sl=dot(lp,dd), su=dot(lp,up);
+  float nd=max(ds-0.00045,max(r*0.38-su,L.z*0.36-sl));
+  nd=max(nd,sl-L.z-0.0012);
+  gNail=min(gNail,nd);
+  // joint creases on the back
+  d+=0.00035*smoothstep(0.0025,0.,abs(dot(p-p1,normalize(p1-b))))*step(0.,dot(p-p1,up));
+  return min(d,nd); }
+float handD(vec3 p, vec4 fi, vec4 fm, vec4 fr, vec4 fp, vec3 t1, vec3 t2, vec3 t3){
+  float y=clamp(p.y/0.08,0.,1.);
+  float hw=mix(0.019,0.0285,smoothstep(0.,0.75,y));
+  vec3 d=abs(p-vec3(0.002,0.043,-0.0015))-vec3(hw-0.006,0.033,0.0045);
+  float palm=length(max(d,0.))+min(max(d.x,max(d.y,d.z)),0.)-0.006;
+  palm-=0.0012*smoothstep(0.03,0.08,p.y)*smoothstep(0.,0.004,p.z); // metacarpal heads on the back
+  float wr=sdCap(vec3(p.x*0.85,p.y,p.z*1.15),vec3(0.,-0.014,0.),vec3(0.,0.006,0.),0.0158)*0.85;
+  float th=sdEll(p-vec3(-0.014,0.025,-0.0085),vec3(0.0145,0.021,0.0085));
+  float hy=sdEll(p-vec3(0.016,0.032,-0.0075),vec3(0.0095,0.026,0.0075));
+  float h=smin(smin(smin(palm,wr,0.014),th,0.008),hy,0.008);
+  h=smin(h,fingerD(p,vec3(-0.0215,0.079,0.0005),fi,vec3(0.036,0.021,0.0185),0.0074),0.006);
+  h=smin(h,fingerD(p,vec3(-0.0072,0.082,0.001),fm,vec3(0.04,0.024,0.0195),0.0077),0.006);
+  h=smin(h,fingerD(p,vec3(0.0075,0.0795,0.0005),fr,vec3(0.037,0.0225,0.0185),0.0071),0.006);
+  h=smin(h,fingerD(p,vec3(0.0205,0.073,-0.0005),fp,vec3(0.028,0.017,0.0165),0.0063),0.006);
+  // thumb: metacarpal merges into the thenar pad
+  vec3 c0=vec3(-0.017,0.013,-0.004), c1=c0+t1*0.034, c2=c1+t2*0.027, tu=normalize(cross(t3,vec3(0.,1.,0.))+vec3(0.,0.,0.6));
+  tu=normalize(tu-t3*dot(tu,t3));
+  vec3 c3=c2+t3*0.0165;
+  float tb=sdRoundCone(p,c0,c1,0.0105,0.0086);
+  tb=smin(tb,sdRoundCone(p,c1,c2,0.0086,0.0079),0.0025);
+  float td=sdRoundCone(p,c2,c3,0.0079,0.0068); tb=smin(tb,td,0.0025);
+  vec3 lp=p-c2; float nd=max(td-0.00045,max(0.0079*0.38-dot(lp,tu),0.0078-dot(lp,t3)));
+  gNail=min(gNail,nd);
+  h=smin(h,min(tb,nd),0.009);
+  return h; }
+
+// center-front seam of a leg: x = signed lateral offset from the seam line, y = 1 on the front half
+vec2 legSeam(vec3 q, vec3 H, vec3 K, vec3 A){
+  vec3 kd=normalize(K-H), sd_=normalize(A-K), kw=normalize(cross(kd,sd_)+vec3(1e-3,0.,0.));
+  vec3 ft=normalize(-sd_+kd*dot(sd_,kd)+vec3(0.,0.,1e-3)), fs=normalize(kd-sd_*dot(kd,sd_)+vec3(0.,0.,1e-3));
+  float ht=clamp(dot(q-H,kd)/length(K-H),0.,1.), hs=clamp(dot(q-K,sd_)/length(A-K),0.,1.);
+  vec3 rt=q-mix(H,K,ht), rs=q-mix(K,A,hs);
+  bool onT=length(rt)<length(rs);
+  vec3 r=onT?rt:rs; vec3 f=onT?ft:fs;
+  // around the knee blend the front toward the outside of the bend
+  vec3 kf=normalize(kd-sd_+vec3(0.,0.,1e-3));
+  f=normalize(mix(f,kf,smoothstep(0.08,0.,length(q-K))));
+  return vec2(dot(r,kw),step(0.,dot(r,f))); }
+// round cone evaluated in an elliptical cross-section (X scaled by sc.x, Y by sc.y, Z along the limb)
+float ellCone(vec3 p, vec3 a, vec3 b, float ra, float rb, vec3 X, vec3 Y, vec3 Z, vec2 sc){
+  mat3 M=transpose(mat3(X/sc.x,Y/sc.y,Z));
+  return sdRoundCone(M*p,M*a,M*b,ra,rb)*min(min(sc.x,sc.y),1.); }
 vec2 legD(vec3 q, vec3 H, vec3 K, vec3 A, vec3 B, vec3 T, vec3 HB, vec3 ST, float bootLen){
-  float thigh=sdRoundCone(q,H,K,0.079,0.05);
-  vec3 C=mix(K,A,0.33);
-  float shin=min(sdRoundCone(q,K,C,0.05,0.052),sdRoundCone(q,C,A,0.052,0.031));
-  float foot=min(sdRoundCone(q,A,B,0.032,0.025),sdRoundCone(q,B,T,0.025,0.011));
-  float heelb=sdRoundCone(q,A,HB,0.03,0.018);
-  float heel=sdRoundCone(q,HB,ST,0.012,0.0045);
-  float lower=smin(smin(shin,foot,0.03),heelb,0.02);
-  float leg=smin(thigh,lower,0.02);
+  // knee frame: lateral kw, front kf (out of the bend), ky
+  vec3 kd=normalize(K-H), sd_=normalize(A-K), kf=normalize(kd-sd_+vec3(0.,0.,1e-3));
+  vec3 kw=normalize(cross(kd,sd_)+vec3(1e-3,0.,0.)), ky=cross(kf,kw);
+  // around the knee the limb is wider than it is deep (condyles), not a round capsule end
+  vec3 lk=vec3(dot(q-K,kw),dot(q-K,kf),dot(q-K,ky));
+  float kwt=smoothstep(0.13,0.03,length(q-K));
+  vec3 qk=mix(q,K+kw*lk.x+kf*lk.y/0.84+ky*lk.z,kwt);
+  vec3 M1=mix(H,K,0.45), C=mix(K,A,0.33);
+  float thigh=smin(sdRoundCone(qk,H,M1,0.068,0.06),sdRoundCone(qk,M1,K,0.06,0.043),0.04);
+  // lower leg: straight shin bone in front tapering knee->ankle, calf muscle only on the back, highest third
+  vec3 fsh=normalize(kd-sd_*dot(kd,sd_)+vec3(0.,0.,1e-3));
+  float core=sdRoundCone(qk,K,A,0.038,0.026);
+  vec3 dc=q-mix(K,A,0.3)+fsh*0.016;
+  float calf=sdEll(vec3(dot(dc,kw),dot(dc,fsh),dot(dc,sd_)),vec3(0.032,0.026,0.085));
+  float shin=smin(core,calf,0.03);
+  float leg=smin(thigh,shin,0.04)*0.84;
+  // foot in its own frame: lateral fl, sole normal fn, forward fa; flattened instep and almond toe box
+  vec3 fa=normalize(T-HB), fv=A-B, fn=normalize(fv-fa*dot(fv,fa)), fl=cross(fa,fn);
+  float inst=ellCone(q,A,B,0.029,0.022,fl,fn,fa,vec2(1.3,0.78));
+  float toe=ellCone(q,B,T+fa*0.008,0.022,0.006,fl,fn,fa,vec2(1.38,0.6));
+  float heelb=ellCone(q,A,HB,0.028,0.02,fl,fn,fa,vec2(1.1,1.));
+  float foot=smin(smin(inst,toe,0.02),heelb,0.018);
+  // thin outsole under the forefoot
+  vec3 Bb=B-fn*0.018;
+  float sole=max(max(foot-0.0022,abs(dot(q-Bb,fn))-0.0024),-dot(q-B,fa)-0.05);
+  float heel=sdRoundCone(q,HB-fn*0.012,ST,0.011,0.0042);
+  float lower=smin(shin*0.84,foot,0.028);
+  leg=smin(leg,lower,0.02);
   float s=dot(q-K,normalize(H-K));
   float sa=dot(q-A,normalize(K-A));
   float boot=max(leg-0.0075-0.0016*sin(sa*150.+6.*vnoise(q*60.))*smoothstep(0.09,0.02,abs(sa-0.05)),s-bootLen);
   boot-=0.003*smoothstep(0.012,0.,abs(s-bootLen+0.012));
-  boot=min(boot,heel);
-  return vec2(min(leg,boot), boot<=leg+1e-4?M_BOOT:M_SKIN); }
+  // leather creases stacked across the bend (deeper behind the knee), lumpy leather elsewhere
+  float kn=length(q-K);
+  boot+=(0.0016+0.0016*smoothstep(0.02,-0.03,lk.y))*sin(dot(q-K,normalize(H-A))*150.+7.*vnoise(q*40.))*smoothstep(0.085,0.02,kn)+0.0018*(vnoise(q*28.)-0.5);
+  vec2 sm=legSeam(q,H,K,A);
+  boot-=0.0016*smoothstep(0.0045,0.0015,abs(sm.x))*sm.y;               // raised center-front piping
+  boot=min(min(boot,heel),sole);
+  return vec2(min(leg,boot), (boot<=leg+1e-4||foot<shin+0.006)?M_BOOT:M_SKIN); }
+
+// eyelid opening in eye coordinates (x toward the outer corner): returns (lower, upper) lid height
+vec2 eyeLid(float x){
+  float t=clamp((x-0.0002)/0.0108,-1.,1.);
+  float yc=mix(-0.0006,0.0014,t*0.5+0.5);
+  float u=1.-t*t;
+  return vec2(yc-0.003*pow(u,0.85),yc+0.0045*pow(u,0.75)*(1.-0.15*t)); }
+
+
+// leather sleeve: deltoid cap, upper arm slimming to a soft elbow, forearm swell, open cuff at the wrist;
+// leather bunches into folds inside the elbow and goes lumpy along the arm, so no primitive reads through
+float sleeveD(vec3 q, vec3 S, vec3 E, vec3 W){
+  vec3 du=normalize(E-S), df=normalize(W-E);
+  float lf=length(W-E);
+  float ua=sdRoundCone(q,S+du*0.012,E,0.045,0.035);
+  ua=smin(ua,sdRoundCone(q,S,S+du*0.1,0.049,0.042),0.035);
+  vec3 M=E+df*lf*0.3;
+  float fa=smin(sdRoundCone(q,E-df*0.01,M,0.035,0.037),sdRoundCone(q,M,W,0.037,0.03),0.03);
+  float sc=dot(q-W,df);
+  fa=max(fa,sc-0.008);
+  fa-=0.0016*smoothstep(0.01,0.,abs(sc+0.004));                     // cuff band
+  float d=smin(ua,fa,0.025);
+  // compression folds around the elbow, a few slanted twist folds along the forearm and upper arm
+  float ne=length(q-E);
+  float ax=dot(q-E,df)-dot(q-E,du)*0.5;
+  d+=0.0026*sin(ax*175.+5.*vnoise(q*38.))*smoothstep(0.085,0.015,ne);
+  d+=0.0013*sin(dot(q,df+du)*95.+7.*vnoise(q*22.))*smoothstep(0.03,0.1,ne);
+  d+=0.002*(vnoise(q*30.)-0.5);
+  return d; }
 
 // parts: x rest, y head, z right upper arm, w right forearm/hand/cigarette
 vec2 womanL(vec3 q, out vec4 parts, int part){
-  vec2 lr=legD(q,HIP_R,KNE_R,ANK_R,BAL_R,TOE_R,HEB_R,STI_R,0.1);
-  vec2 ll=legD(q,HIP_L,KNE_L,ANK_L,BAL_L,TOE_L,HEB_L,STI_L,0.12);
+  vec2 lr=legD(q,HIP_R,KNE_R,ANK_R,BAL_R,TOE_R,HEB_R,STI_R,0.2);
+  vec2 ll=legD(q,HIP_L,KNE_L,ANK_L,BAL_L,TOE_L,HEB_L,STI_L,0.215);
   vec2 legs=opU(lr,ll);
-  float pel=sdEll(q-vec3(0.,0.95,-0.065),vec3(0.138,0.105,0.095));
+  float pel=sdEll(q-vec3(0.,0.915,-0.065),vec3(0.15,0.13,0.097));
   float wai=sdEll(q-vec3(0.,1.09,-0.07),vec3(0.108,0.09,0.076));
   float rib=sdEll(q-vec3(0.,1.28,-0.085),vec3(0.126,0.15,0.088));
   float bst=min(sdEll(q-vec3(-0.056,1.272,-0.02),vec3(0.053,0.051,0.042)),sdEll(q-vec3(0.056,1.272,-0.024),vec3(0.053,0.051,0.042)));
@@ -445,13 +566,8 @@ vec2 womanL(vec3 q, out vec4 parts, int part){
   float body=smin(torso,legs.x,0.035);
   vec2 r=vec2(body, legs.x<torso-0.004 ? legs.y : ((q.y>0.97&&q.y<1.375-0.25*max(q.z+0.02,0.))?M_TOP:M_SKIN));
   // arms (jacket sleeves), with leather creases at the elbows
-  float uaR=sdRoundCone(q,SHO_R,ELB_R,0.05,0.041);
-  float faR=sdRoundCone(q,ELB_R,WRI_R,0.041,0.032);
-  float uaL=sdRoundCone(q,SHO_L,ELB_L,0.05,0.041);
-  float faL=sdRoundCone(q,ELB_L,WRI_L,0.041,0.032);
-  float crR=0.0028*sin(dot(q-ELB_R,normalize(WRI_R-SHO_R))*260.)*smoothstep(0.08,0.,length(q-ELB_R));
-  float crL=0.0028*sin(dot(q-ELB_L,normalize(WRI_L-SHO_L))*260.)*smoothstep(0.08,0.,length(q-ELB_L));
-  uaR+=crR; faR+=crR; uaL+=crL; faL+=crL;
+  float faR=sleeveD(q,SHO_R,ELB_R,WRI_R), uaR=faR;
+  float faL=sleeveD(q,SHO_L,ELB_L,WRI_L), uaL=faL;
   // cropped moto jacket: open front, wide lapels, epaulettes, belted hem
   float jt=smin(smin(rib,shl,0.06),wai,0.05)-0.02;
   float jbase=jt;
@@ -475,28 +591,32 @@ vec2 womanL(vec3 q, out vec4 parts, int part){
   r=opU(r,vec2(hw_,M_SILVER));
   // flared A-line mini: elliptical cone waist->hem, draped over the raised right thigh, waistband
   float ty=clamp((1.035-q.y)/0.29,0.,1.);
-  vec2 sr=vec2(0.15+0.058*ty,0.116+0.042*ty);
-  float sk=(length((q.xz-vec2(0.,-0.065))/sr)-1.)*min(sr.x,sr.y);
+  // fitted at the waist, curving out over the hips, then the A-line flare to the hem
+  float th=clamp((1.035-q.y)/0.135,0.,1.), tf=clamp((0.9-q.y)/0.155,0.,1.);
+  vec2 sr=mix(vec2(0.104,0.084),vec2(0.168,0.118),sin(th*1.5708))+vec2(0.036,0.032)*tf;
+  vec2 sxz=q.xz-vec2(0.,-0.065);
+  float sa=atan(sxz.x,sxz.y);
+  float flute=sin(sa*8.+1.6*vnoise(vec3(sa*3.,q.y*6.,0.)))*ty*ty;
+  float sk=(length(sxz/sr)-1.)*min(sr.x,sr.y)-0.0075*flute;
   sk-=0.003*smoothstep(1.0,1.012,q.y);
-  sk=max(sk,max(0.745-q.y,q.y-1.035));
+  sk=max(sk,max(0.745+0.006*flute-q.y,q.y-1.035));
   vec3 td=normalize(KNE_R-HIP_R);
   float drape=sdRoundCone(q,HIP_R+vec3(0.,0.03,-0.01),HIP_R+td*0.2,0.1,0.083);
   drape=max(drape,dot(q-HIP_R,td)-0.19);
   sk=smin(sk,drape,0.03);
   r=opU(r,vec2(sk,M_SKIRT));
-  // hands: two fingers pinch the cigarette, ring+pinky curled, thumb under; left hand cups the elbow
-  float hR=sdRoundCone(q,WRI_R,KR,0.021,0.018);
-  hR=smin(hR,min(sdTaper(q,FI0,FI1,0.0085,0.0078),sdTaper(q,FI1,FI2,0.0078,0.0066)),0.008);
-  hR=smin(hR,min(sdTaper(q,FM0,FM1,0.0088,0.008),sdTaper(q,FM1,FM2,0.008,0.0068)),0.008);
-  hR=smin(hR,min(sdTaper(q,FR0,FR1,0.0085,0.0075),sdTaper(q,FR1,FR2,0.0075,0.0065)),0.008);
-  hR=smin(hR,sdTaper(q,TH0,TH1,0.009,0.0072),0.009);
-  float hL=sdRoundCone(q,WRI_L,KL,0.021,0.018);
-  for(int k=0;k<4;k++){ vec3 dz=vec3(0.,0.,0.011*(float(k)-1.5)); vec3 a=KL+dz, b=KL+vec3(-0.03,0.01,0.)+dz*1.1, c=KL+vec3(-0.044,0.033,0.)+dz;
-    hL=smin(hL,min(sdTaper(q,a,b,0.0085,0.0078),sdTaper(q,b,c,0.0078,0.0066)),0.007); }
-  hL=smin(hL,sdTaper(q,WRI_L+vec3(-0.02,0.018,0.02),KL+vec3(-0.022,0.028,0.026),0.0095,0.0075),0.008);
-  r=opU(r,vec2(hL,M_SKIN));
-  rB=opU(rB,vec2(hR,M_SKIN));
-  float cig=sdCap(q,CIG_F,CIG_F+CIG_D*0.085,0.0042);
+  // hands: index + middle pinch the cigarette, ring + pinky curled; the left hand rests on the bag clasp
+  gNail=1e9;
+  float hR=handD(transpose(HRR)*(q-WRI_R),vec4(-0.07,0.22,0.3,0.18),vec4(0.05,0.28,0.35,0.2),vec4(0.1,0.95,1.1,0.55),vec4(0.17,1.05,1.1,0.5),
+                 normalize(vec3(-0.55,0.62,-0.55)),normalize(vec3(-0.3,0.85,-0.45)),normalize(vec3(-0.1,0.9,-0.45)));
+  float nR=gNail; gNail=1e9;
+  vec3 lq=transpose(HRL)*(q-WRI_L); lq.x=-lq.x;
+  float hL=handD(lq,vec4(-0.08,0.2,0.35,0.2),vec4(-0.02,0.28,0.4,0.22),vec4(0.05,0.36,0.45,0.25),vec4(0.13,0.45,0.5,0.28),
+                 normalize(vec3(-0.5,0.7,-0.5)),normalize(vec3(-0.25,0.9,-0.3)),normalize(vec3(-0.1,0.95,-0.3)));
+  float nL=gNail;
+  r=opU(r,vec2(hL,nL<=hL+1e-5?M_NAIL:M_SKIN));
+  rB=opU(rB,vec2(hR,nR<=hR+1e-5?M_NAIL:M_SKIN));
+  float cig=sdCap(q,CIG_F,CIG_F+CIG_D*0.085,0.0041);
   rB=opU(rB,vec2(cig,M_CIG));
   // crossbody bag on a gold chain
   float strap=min(min(sdCap(q,vec3(-0.11,1.482,-0.085),vec3(-0.072,1.4,0.012),0.0034),sdCap(q,vec3(-0.072,1.4,0.012),vec3(-0.01,1.3,0.04),0.0034)),
@@ -509,22 +629,52 @@ vec2 womanL(vec3 q, out vec4 parts, int part){
   // choker
   float chk=length(vec2(length(q.xz-vec2(0.,-0.084))-0.037,q.y-1.515))-0.0055;
   r=opU(r,vec2(chk,M_VELVET));
-  // head (head frame)
+  // head (head frame): sculpted from cranium, face mass, cheekbones, jaw, brow, nose, lips; real eyeballs under lids
   vec3 hq=transpose(uHR)*(q-HEAD);
-  float skull=sdEll(hq-vec3(0.,0.012,-0.01),vec3(0.07,0.084,0.086));
-  float face=sdEll(hq-vec3(0.,-0.028,0.022),vec3(0.055,0.064,0.064));
-  float jaw=sdEll(hq-vec3(0.,-0.064,0.032),vec3(0.032,0.024,0.04));
-  float nose=sdCap(hq,vec3(0.,0.004,0.077),vec3(0.,-0.021,0.092),0.0092);
-  float lips=min(sdEll(hq-vec3(0.,-0.0485,0.0765),vec3(0.016,0.0048,0.01)),sdEll(hq-vec3(0.,-0.0565,0.0745),vec3(0.015,0.0058,0.011)));
-  float brow=sdEll(vec3(abs(hq.x),hq.y,hq.z)-vec3(0.03,0.03,0.064),vec3(0.026,0.008,0.012));
-  float cheek=sdEll(vec3(abs(hq.x),hq.y,hq.z)-vec3(0.034,-0.018,0.058),vec3(0.022,0.016,0.016));
-  float ear=sdEll(vec3(abs(hq.x),hq.y,hq.z)-vec3(0.068,-0.008,-0.002),vec3(0.01,0.024,0.014));
-  float sock=sdEll(vec3(abs(hq.x),hq.y,hq.z)-vec3(0.028,0.012,0.074),vec3(0.015,0.008,0.008));
-  float head=smin(skull,face,0.03); head=smin(head,jaw,0.03); head=smin(head,nose,0.01); head=smin(head,lips,0.004);
-  head=smin(head,brow,0.012); head=smin(head,cheek,0.015); head=smin(head,ear,0.006);
-  head=max(head,-sock+0.0015);
-  r=opU(r,vec2(head,M_FACE));
   vec3 hqa=vec3(abs(hq.x),hq.y,hq.z);
+  float head=sdEll(hq-vec3(0.,0.016,-0.012),vec3(0.069,0.083,0.087));
+  head=smin(head,sdEll(hq-vec3(0.,-0.012,0.022),vec3(0.051,0.064,0.062)),0.03);
+  head=smin(head,sdEll(hqa-vec3(0.038,-0.007,0.047),vec3(0.019,0.013,0.019)),0.018);           // cheekbones
+  head=smin(head,min(sdCap(hqa,vec3(0.047,-0.024,-0.012),vec3(0.026,-0.062,0.034),0.0088),
+                     sdCap(hqa,vec3(0.026,-0.062,0.034),vec3(0.007,-0.0712,0.056),0.0094)),0.016); // jaw line to chin
+  head=smin(head,sdEll(hq-vec3(0.,-0.0715,0.063),vec3(0.0165,0.0128,0.0155)),0.012);          // chin
+  head=smin(head,sdEll(hq-vec3(0.,-0.05,0.0605),vec3(0.0235,0.024,0.0175)),0.02);           // muzzle: teeth arch under the lips
+  head=smin(head,sdEll(hqa-vec3(0.025,0.027,0.0645),vec3(0.022,0.0075,0.0115)),0.014);        // brow ridge
+  head=smax(head,-sdEll(hqa-vec3(0.0302,0.0108,0.0705),vec3(0.0158,0.0102,0.0112)),0.007);    // eye sockets
+  // eyelids: a shell over the eyeball with an almond opening (upturned outer corner)
+  vec3 e=hqa-EYC;
+  vec2 lid2=eyeLid(e.x);
+  float opn=max(max(e.y-lid2.y,lid2.x-e.y),-(e.z+0.002));
+  float eye=smin(length(e)-0.0122,length(e-GAZE*0.0052)-0.0078,0.002);
+  float lid=max(eye-0.001-0.0005*smoothstep(0.,0.004,e.y-lid2.y),-opn);
+  lid+=0.0004*smoothstep(0.0012,0.,abs(e.y-lid2.y-0.0042))*step(0.,e.z);                    // lid crease
+  head=smin(head,lid,0.0035);
+  // nose: bridge, tip, alae, nostrils
+  float nose=sdCap(hq,vec3(0.,0.019,0.0705),vec3(0.,-0.0135,0.0905),0.0054);
+  nose=smin(nose,sdEll(hq-vec3(0.,-0.0192,0.0903),vec3(0.0072,0.0066,0.0071)),0.006);
+  nose=smin(nose,sdEll(hqa-vec3(0.0086,-0.0243,0.0818),vec3(0.0057,0.005,0.006)),0.004);
+  head=smin(head,nose,0.007);
+  // philtrum
+  head=smin(head,sdCap(hqa,vec3(0.0036,-0.031,0.0818),vec3(0.0047,-0.0435,0.0828),0.0012),0.002);
+  head=smax(head,-sdCap(hq,vec3(0.,-0.031,0.0846),vec3(0.,-0.0432,0.0862),0.0011),0.002);
+  // lips: two upper lobes + tubercle with a cupid's bow, fuller lower lip, parted line with lifted corners
+  float ul=min(sdEll(hqa-vec3(0.0076,-0.0473,0.0798),vec3(0.0116,0.0033,0.0049)),sdEll(hq-vec3(0.,-0.0479,0.0815),vec3(0.0045,0.003,0.0045)));
+  ul=smax(ul,-(length(hq-vec3(0.,-0.0436,0.0845))-0.0015),0.0012);
+  float lw=sdEll(hq-vec3(0.,-0.0545,0.0782),vec3(0.0145,0.0046,0.0059));
+  lw=smin(lw,sdEll(hqa-vec3(0.0055,-0.0547,0.0787),vec3(0.0076,0.0041,0.005)),0.002);
+  float lips=smin(ul,lw,0.0018);
+  head=smax(head,-sdEll(hq-vec3(0.,-0.0625,0.0768),vec3(0.01,0.0024,0.0034)),0.004);       // mentolabial fold
+  float hb=head;
+  head=smin(head,lips,0.0045);
+  float ml=max(max(abs(hq.y+0.0507-0.0016*pow(min(hqa.x/0.0195,1.),2.))-0.00032,hqa.x-0.0192),0.07-hq.z);
+  head=max(head,-ml);
+  head=smax(head,-(length(hqa-vec3(0.0194,-0.0499,0.0752))-0.0013),0.0015);                 // mouth corners
+  // ears (mostly under the hair)
+  float ear=smax(sdEll(hqa-vec3(0.068,-0.004,-0.006),vec3(0.0075,0.024,0.014)),-sdEll(hqa-vec3(0.0745,-0.006,-0.004),vec3(0.0035,0.013,0.008)),0.002);
+  head=smin(head,ear,0.005);
+  r=opU(r,vec2(head,lips<hb?M_LIP:M_FACE));
+  r=opU(r,vec2(eye,M_EYE));
+  head=min(head,eye);
   float hoop=length(vec2(length(hqa.yz-vec2(-0.05,-0.002))-0.016,hqa.x-0.071))-0.0024;
   r=opU(r,vec2(hoop,M_GOLD));
   float cap=max(sdEll(hq-vec3(0.,0.022,-0.014),vec3(0.079,0.094,0.096)),-sdEll(hq-vec3(0.,-0.05,0.07),vec3(0.073,0.1,0.07)));
@@ -540,7 +690,15 @@ vec2 womanL(vec3 q, out vec4 parts, int part){
   float rest=min(min(min(body,sk),hL),min(jt,min(uaL,faL)));
   rest=min(rest,min(min(lap,epa),min(belt,hw_))); rest=min(rest,min(min(strap,bag),min(flap,chk)));
   parts=vec4(rest, min(min(head,hair),hoop), uaR, min(min(faR,hR),cig));
-  return part==1 ? r : (part==2 ? rB : opU(r,rB)); }
+  if(part==0) return opU(r,rB);
+  if(part==2) return vec2(min(uaR,faR),M_JACKET);
+  if(part==3) return opU(opU(vec2(head,head<eye?(lips<hb?M_LIP:M_FACE):M_EYE),vec2(eye,M_EYE)),vec2(hoop,M_GOLD));
+  if(part==4) return opU(vec2(hR,nR<=hR+1e-5?M_NAIL:M_SKIN),vec2(cig,M_CIG));
+  if(part==5) return vec2(hL,nL<=hL+1e-5?M_NAIL:M_SKIN);
+  if(part==6) return vec2(hair,M_HAIR);
+  // part 1: everything else
+  return opU(opU(opU(opU(vec2(body,(legs.x<torso-0.004)?legs.y:((q.y>0.97&&q.y<1.375-0.25*max(q.z+0.02,0.))?M_TOP:M_SKIN)),vec2(jacket,M_JACKET)),vec2(hw_,M_SILVER)),
+             opU(vec2(sk,M_SKIRT),vec2(strap,M_BAG))),opU(opU(vec2(min(bag,flap),M_BAG),vec2(sdRBB(q,vec3(0.224,0.975,0.025),vec3(0.232,0.995,0.045),0.003),M_GOLD)),vec2(chk,M_VELVET))); }
 
 uniform int uWPart;
 vec2 mapWP(vec3 p, int part){
@@ -623,58 +781,74 @@ vec4 albedoF(vec3 p, vec3 n, inout float m){
 
 vec4 albedoW(vec3 q, float m){
   vec3 c=vec3(0.5); float g=0.; float n2=vnoise(q*90.);
-  if(m==M_SKIN||m==M_FACE){ c=vec3(0.94,0.74,0.63)*(0.96+0.06*n2); g=0.12;
-    // red nails on the fingertips
-    float tip=min(min(length(q-FI2),length(q-FM2)),min(length(q-FR2),length(q-TH1)));
-    for(int k=0;k<4;k++) tip=min(tip,length(q-(KL+vec3(-0.044,0.033,0.011*(float(k)-1.5)))));
-    if(tip<0.0052){ c=vec3(0.55,0.05,0.09); g=0.7; }
-    if(m==M_FACE){ vec3 hq=transpose(uHR)*(q-HEAD);
-      if(hq.z>0.03){
-        float ax=abs(hq.x); float sg=sign(hq.x);
-        // smoky lid shadow, then almond eye: sclera, brown iris, pupil, catchlight, winged liner
-        vec2 e=vec2(ax-0.028,hq.y-0.011);
-        float lid=length(e/vec2(0.02,0.012));
-        c=mix(c,vec3(0.5,0.34,0.32),0.55*smoothstep(1.,0.4,lid)*step(-0.002,e.y));
-        float hy=0.0058*(1.-pow(clamp(abs(e.x)/0.0125,0.,1.),2.));
-        float inside=step(abs(e.x),0.0125)*step(-hy*0.75,e.y)*step(e.y,hy);
-        if(inside>0.){
-          c=vec3(0.9,0.87,0.84);
-          vec2 ir=vec2(ax-0.0275,hq.y-0.0105);
-          float rr=length(ir);
-          if(rr<0.0052) c=mix(vec3(0.33,0.19,0.1),vec3(0.16,0.09,0.05),smoothstep(0.0052,0.002,rr));
-          if(rr<0.0022) c=vec3(0.02);
-          if(length(ir-vec2(0.0018*sg*sg,0.0018))<0.001) c=vec3(1.);
-          g=0.8;
-        }
-        float upper=abs(e.y-hy)-0.0011; if(upper<0.&&abs(e.x)<0.0135) c=vec3(0.03,0.02,0.02);
-        float wing=sdSeg2(vec2(ax,hq.y),vec2(0.04,0.0125),vec2(0.047,0.018))-0.0009; if(wing<0.) c=vec3(0.03,0.02,0.02);
-        float lower=abs(e.y+hy*0.75)-0.0006; if(lower<0.&&abs(e.x)<0.011) c=mix(c,vec3(0.25,0.15,0.13),0.6);
-        // brows
-        float bx=ax-0.03; float br=abs(hq.y-(0.031-2.2*bx*bx+0.06*bx))-0.0026*(1.-smoothstep(0.,0.02,bx));
-        if(br<0.&&ax>0.012&&ax<0.048) c=vec3(0.2,0.12,0.08);
-        // nostrils, blush
-        if(length(vec2(ax-0.0062,(hq.y+0.025)*1.6))<0.003&&hq.y<-0.018) c=vec3(0.35,0.18,0.15);
-        c=mix(c,vec3(0.95,0.56,0.55),0.3*smoothstep(0.026,0.,length(vec2(ax-0.038,hq.y+0.024))));
-        // lips: upper with cupid's bow, lower with highlight, parting line
-        float bow=0.0018*smoothstep(0.0,0.006,ax)*smoothstep(0.016,0.006,ax);
-        float upL=step(hq.y,-0.0455+bow)*step(-0.0517,hq.y)*step(ax,0.0165-0.5*max(-0.0485-hq.y,0.));
-        float loL=step(length(vec2(ax/0.0155,(hq.y+0.056)/0.0058)),1.);
-        if(upL+loL>0.){ c=vec3(0.56,0.09,0.13)*(loL>0.?1.06:0.9); g=0.55; }
-        if(abs(hq.y+0.0517)<0.0007&&ax<0.018) c=vec3(0.25,0.02,0.05);
-      } } }
+  if(m==M_SKIN||m==M_FACE||m==M_LIP){
+    // skin: warm base, fine pore mottling, faint freckles
+    float pn=vnoise(q*700.), fr=step(0.93,hash13(floor(q*520.)));
+    c=vec3(0.8,0.57,0.46)*(0.95+0.05*n2+0.03*(pn-0.5)); c=mix(c,vec3(0.78,0.55,0.45),0.25*fr); g=0.2;
+    if(m!=M_SKIN){ vec3 hq=transpose(uHR)*(q-HEAD); vec3 hqa=vec3(abs(hq.x),hq.y,hq.z);
+      // blood flush: cheeks, nose tip, chin, ears; cooler under the eyes
+      c=mix(c,vec3(0.86,0.52,0.48),0.22*smoothstep(0.024,0.,length(vec2(hqa.x-0.036,hq.y+0.02))));
+      c=mix(c,vec3(0.88,0.56,0.5),0.18*smoothstep(0.012,0.,length(vec2(hq.x,(hq.y+0.022)*0.8))));
+      c=mix(c,vec3(0.86,0.6,0.55),0.1*smoothstep(0.014,0.,length(vec2(hq.x,hq.y+0.072))));
+      c=mix(c,vec3(0.72,0.56,0.55),0.1*smoothstep(0.011,0.,length(vec2((hqa.x-0.03)*0.8,hq.y+0.0015))));
+      c=mix(c,vec3(0.45,0.26,0.24),0.7*smoothstep(0.0024,0.0008,length(vec2(hqa.x-0.0048,(hq.y+0.0272)*1.7))));
+      vec3 e=hqa-EYC; vec2 ld=eyeLid(e.x);
+      if(m==M_LIP){
+        // satin red, vertical lip lines, lighter centre of the lower lip
+        c=vec3(0.5,0.17,0.18)*(0.9+0.1*sin(hq.x*2600.+6.*vnoise(q*400.)));
+        if(hq.y<-0.0507) c*=1.08+0.1*smoothstep(0.008,0.,hqa.x);
+        g=0.3;
+      } else if(e.z>-0.004 && length(e.xy)<0.03){
+        // eyelid makeup: soft smoky shadow on the mobile lid, crease deepened, winged liner + lash line
+        float above=e.y-ld.y;
+        float lidZone=smoothstep(0.0135,0.006,abs(e.x))*smoothstep(0.0095,0.,above)*step(0.,above);
+        c=mix(c,vec3(0.45,0.32,0.29),0.4*lidZone);
+        c=mix(c,vec3(0.33,0.22,0.21),0.4*smoothstep(0.0016,0.,abs(above-0.0042))*smoothstep(0.013,0.004,abs(e.x)));
+        float lash=step(above,0.0011)*step(-0.0006,above)*step(abs(e.x),0.0113);
+        float wing=sdSeg2(e.xy,vec2(0.0105,0.0026),vec2(0.0175,0.0068))-0.0006*smoothstep(0.019,0.01,e.x);
+        if(lash>0.||wing<0.){ c=vec3(0.03,0.022,0.022); g=0.35; }
+        float below=ld.x-e.y;
+        c=mix(c,vec3(0.36,0.25,0.24),0.45*step(0.,below)*smoothstep(0.0016,0.,below)*smoothstep(0.011,0.003,abs(e.x)));
+      }
+      // brows: tapered, built from short strokes
+      float bx=hqa.x-0.03;
+      float bc=0.0278-2.6*bx*bx+0.045*bx;
+      float bw=0.0024*smoothstep(0.024,0.,bx+0.016)*(1.-0.6*smoothstep(0.,0.018,bx));
+      float st=vnoise(vec3((hqa.x*1.0+hq.y*0.7)*1400.,hq.y*300.,1.));
+      if(abs(hq.y-bc)<bw && hqa.x>0.011 && hqa.x<0.049) c=mix(c,vec3(0.17,0.1,0.07),0.55+0.4*step(0.45,st));
+    }
+  }
+  else if(m==M_NAIL){ c=vec3(0.52,0.04,0.08)*(0.95+0.1*n2); g=0.9; }
+  else if(m==M_EYE){ vec3 hq=transpose(uHR)*(q-HEAD); vec3 e=vec3(abs(hq.x),hq.y,hq.z)-EYC; vec2 ld=eyeLid(e.x);
+    vec3 en=normalize(e); float ca=dot(en,GAZE);
+    // sclera warmer toward the corners, iris with radial fibres + limbal ring, pupil
+    c=mix(vec3(0.8,0.76,0.72),vec3(0.76,0.58,0.54),smoothstep(0.004,0.011,abs(e.x)));
+    vec3 tx=normalize(cross(GAZE,vec3(0.,1.,0.))), ty=cross(tx,GAZE);
+    float ang=atan(dot(en,ty),dot(en,tx));
+    if(ca>0.865){ float rr=(1.-ca)/0.135;
+      float fib=vnoise(vec3(ang*9.,rr*4.,0.))*0.6+0.4*vnoise(vec3(ang*31.,rr*9.,3.));
+      c=mix(vec3(0.42,0.26,0.11),vec3(0.16,0.09,0.05),smoothstep(0.2,0.9,rr)*0.6+0.4*fib);
+      c=mix(c,vec3(0.06,0.04,0.03),smoothstep(0.7,1.,rr));
+      if(ca>0.976) c=vec3(0.015); }
+    // upper lid + lashes shade the top of the eye
+    c*=0.6+0.4*smoothstep(0.,0.0035,ld.y-e.y);
+    g=0.95; }
   else if(m==M_HAIR){ vec3 hq=transpose(uHR)*(q-HEAD); float st=vnoise(vec3(hq.x*160.,hq.y*9.,hq.z*160.)); float st2=vnoise(vec3(hq.x*420.,hq.y*20.,hq.z*420.));
     c=mix(vec3(0.11,0.065,0.045),vec3(0.44,0.26,0.15),smoothstep(0.5,0.95,st)*0.85+0.15*st2); g=0.4; }
   else if(m==M_JACKET){
-    c=vec3(0.06,0.055,0.06)*(0.8+0.4*vnoise(q*60.)); g=0.55;
+    c=vec3(0.06,0.055,0.06)*(0.8+0.4*vnoise(q*60.)); g=0.42;
     float w=0.03+0.06*smoothstep(1.12,1.43,q.y);
     if(q.z>-0.03&&q.y>1.06&&q.y<1.46&&abs(abs(q.x)-w-0.004)<0.0045) c=mix(vec3(0.55,0.55,0.58),vec3(0.85,0.85,0.88),step(0.5,fract(q.y/0.004)));
     if(abs(abs(q.x)-0.085)<0.0012&&q.z>0.&&q.y<1.4) c*=0.55;
     if(abs(q.y-1.07)<0.011) c*=0.75;
   }
   else if(m==M_TOP){ c=vec3(0.93,0.91,0.87)*(0.95+0.05*n2)*(0.96+0.04*sin(q.x*900.)); }
-  else if(m==M_SKIRT){ c=vec3(0.36,0.045,0.075)*(0.9+0.15*n2); g=0.45;
+  else if(m==M_SKIRT){ float tw=sin((q.x+q.z+q.y*1.3)*2600.); c=vec3(0.4,0.05,0.07)*(0.9+0.12*n2+0.05*tw+0.06*(vnoise(q*260.)-0.5)); g=0.06;
     if(q.y>1.0) c*=0.8; if(abs(q.y-0.756)<0.0015) c*=1.5; if(q.y>1.0&&abs(q.x-0.12)<0.002) c=vec3(0.8,0.62,0.3); }
-  else if(m==M_BOOT){ c=vec3(0.03,0.026,0.03); g=0.92; }
+  else if(m==M_BOOT){ c=vec3(0.03,0.026,0.03)*(0.85+0.3*vnoise(q*80.));
+    // stretched leather over the knees is more matte
+    float kn=min(length(q-KNE_R),length(q-KNE_L));
+    g=mix(0.24,0.42,smoothstep(0.03,0.1,kn)); }
   else if(m==M_CIG){ float s=dot(q-CIG_F,CIG_D); c=s<0.022?vec3(0.84,0.57,0.33)*(0.9+0.2*step(0.5,hash13(floor(q*900.)))):(s<0.074?vec3(0.95,0.94,0.9):(s<0.08?vec3(0.5,0.49,0.47):vec3(0.9,0.3,0.08))); }
   else if(m==M_GOLD){ c=vec3(0.9,0.68,0.3)*(0.75+0.35*step(0.5,fract(length(q)*260.))); g=0.9; }
   else if(m==M_SILVER){ c=vec3(0.78,0.78,0.8); g=0.9; }
@@ -707,7 +881,7 @@ layout(location=3) out vec4 o3;
 vec2 mapHit(vec3 p){ return uMode==0 ? mapF(p) : mapWP(p,uWPart); }
 float mapAll(vec3 p){ return min(mapF(p).x, mapW(p).x); }
 vec3 calcNormal(vec3 p){
-  const vec2 k=vec2(1.,-1.); const float e=0.0015;
+  const vec2 k=vec2(1.,-1.); float e=uMode==0?0.0015:(uWPart>=3?0.00035:0.0009);
   return normalize(k.xyy*mapHit(p+k.xyy*e).x+k.yyx*mapHit(p+k.yyx*e).x+k.yxy*mapHit(p+k.yxy*e).x+k.xxx*mapHit(p+k.xxx*e).x); }
 float softShadow(vec3 ro, vec3 rd){
   float res=1., t=0.02;
@@ -722,9 +896,15 @@ void main(){
   vec2 uv=gl_FragCoord.xy/uRes*2.-1.;
   vec3 ro=uOrigin+uRight*uv.x*uHalf.x+uUp*uv.y*uHalf.y-uFwd*uFar;
   float t=0.; bool hit=false; vec2 h;
-  for(int i=0;i<420;i++){ h=mapHit(ro+uFwd*t); if(abs(h.x)<0.0007){ hit=true; break; } t+=max(h.x*0.72,0.0004); if(t>uFar*2.) break; }
-  if(!hit){ o0=vec4(0.); o1=vec4(0.); o2=vec4(0.); o3=vec4(0.); return; }
+  for(int i=0;i<420;i++){ h=mapHit(ro+uFwd*t); if(abs(h.x)<(uMode==0?0.0007:0.00015)){ hit=true; break; } t+=max(h.x*0.72,uMode==0?0.0004:0.0001); if(t>uFar*2.) break; }
   vec3 p=ro+uFwd*t;
+  // drop surface buried inside another scanned part (neck inside the head, scalp under the hair, wrists in sleeves)
+  if(hit && uMode==1){
+    if(uWPart==1 && mapWP(p,3).x<-0.0015) hit=false;
+    if((uWPart==3||uWPart==6||uWPart==5) && mapWP(p,1).x<-0.002) hit=false;
+    if(uWPart==3 && mapWP(p,6).x<-0.0012) hit=false;
+    if(uWPart==4 && mapWP(p,2).x<-0.0015) hit=false; }
+  if(!hit){ o0=vec4(0.); o1=vec4(0.); o2=vec4(0.); o3=vec4(0.); return; }
   vec3 n=calcNormal(p);
   if(dot(n,uFwd)>0.) n=-n;
   float m=h.y; vec4 alb; vec3 bone=vec3(0.); float emis=0.;
@@ -733,10 +913,12 @@ void main(){
     if(bk>0.){ vec3 bp=p*70.; n=normalize(n+bk*(vec3(vnoise(bp),vnoise(bp+17.3),vnoise(bp+31.7))-0.5)*2.); } }
   else {
     vec3 q=(uWInv*vec4(p,1.)).xyz; vec4 pr; vec2 hw=womanL(q,pr,uWPart); m=hw.y;
+    float wb=(m==M_JACKET)?0.16:((m==M_SKIRT)?0.22:((m==M_BOOT)?0.12:0.));
+    if(wb>0.){ vec3 bp=q*(m==M_SKIRT?520.:240.); n=normalize(n+wb*(vec3(vnoise(bp),vnoise(bp+17.3),vnoise(bp+31.7))-0.5)*2.); }
     alb=albedoW(q,m);
     if(m==M_CIG && dot(q-CIG_F,CIG_D)>0.08) emis=1.;
     float mn=min(min(pr.x,pr.y),min(pr.z,pr.w));
-    if(uWPart==2){
+    if(uWPart==2||uWPart==4){
       float s=dot(q-ELB_R,normalize(WRI_R-ELB_R)); float wf=smoothstep(-0.035,0.035,s);
       if(pr.w<=mn+1e-4 && m==M_CIG) wf=1.;
       float sw=dot(q-WRI_R,normalize(WRI_R-ELB_R)); float wh=(m==M_CIG)?1.:smoothstep(-0.016,0.008,sw);
@@ -747,7 +929,10 @@ void main(){
     else if(q.y>1.46 && abs(q.x)<0.06){ bone=vec3(0.,1.,smoothstep(1.47,1.57,q.y)); }
   }
   float ao=calcAO(p,n);
-  float sh=1.;
+  if(uMode==1 && m!=M_EYE){ // fine-scale crevice occlusion (nostrils, lid folds, lip line, between fingers)
+    float o=0.; for(int i=1;i<=5;i++){ float hh=0.0012*float(i); o+=max(hh-mapW(p+n*hh).x,0.)/hh; }
+    ao*=clamp(1.-0.22*o,0.4,1.); }
+  float sh=uMode==0?0.:((m==M_SKIN||m==M_FACE||m==M_LIP)?1.:(m==M_HAIR?0.5:(m==M_SKIRT?0.25:0.)));
   o0=vec4(p,1.+alb.a);
   o1=vec4(n,ao);
   o2=vec4(alb.rgb,sh);
