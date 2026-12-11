@@ -6,7 +6,8 @@
 // High-altitude shots are drawn in two layers: a background scene in kilometres (Mars from the Viking colour mosaic, its
 // atmosphere, Jezero from orbit) and a foreground scene in metres around the vehicle. The last shots use the main 3D landscape.
 
-import { createPlanet } from './planet.js?v=3';
+import { createPlanet } from './planet.js?v=5';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const EDL_P = 66; // seconds of prologue
 
 export function createEDL(ctx) {
@@ -68,11 +69,18 @@ export function createEDL(ctx) {
   const fgSun = new THREE.DirectionalLight(0xfff1e0, 3.2); fgSun.position.copy(SUN_DIR).multiplyScalar(100);
   const fgHemi = new THREE.HemisphereLight(0x6a6a80, 0x8a5a3a, 0.35);
   const plasmaLight = new THREE.PointLight(0xff8a40, 0, 30, 1.5);
-  add(fg, fgSun, fgHemi, plasmaLight);
+  const pyroLight = new THREE.PointLight(0xfff0dd, 0, 12, 2);
+  add(fg, fgSun, fgHemi, plasmaLight, pyroLight);
   const env = (() => { // a simple environment so metals and foil have something to reflect
-    const es = new THREE.Scene(); es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12), new THREE.MeshBasicMaterial({ color: 0x3a2a22, side: THREE.BackSide })));
+    // Mars by day: a pale butterscotch-grey dome, brightest in a hazy band at the horizon, the ground below a darker red-brown
+    const es = new THREE.Scene(); es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide,
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      fragmentShader: `varying vec3 vD; void main(){ float y = vD.y;
+        vec3 sky = mix(vec3(.62, .55, .48), vec3(.42, .4, .4), smoothstep(.05, .9, y));
+        vec3 hz = vec3(.8, .68, .55), gr = vec3(.32, .2, .14);
+        vec3 c = y > 0. ? mix(hz, sky, smoothstep(0., .25, y)) : mix(hz * .8, gr, smoothstep(0., .2, -y));
+        gl_FragColor = vec4(c, 1.); }` })));
     const s = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 5.4, 4.8) })); s.position.copy(SUN_DIR).multiplyScalar(8); es.add(s);
-    const g = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshBasicMaterial({ color: 0xa06a48 })); g.rotation.x = -Math.PI / 2; g.position.y = -4; es.add(g);
     const pm = new THREE.PMREMGenerator(renderer); return pm.fromScene(es, 0.03).texture;
   })();
 
@@ -89,7 +97,11 @@ export function createEDL(ctx) {
       float dhx = dFdx(h), dhy = dFdy(h);
       vec3 r1 = cross(dpy, n), r2 = cross(n, dpx); float det = dot(dpx, r1);
       return normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
-    }`;
+    }
+    // a line of half-width w at distance d, filtered over the pixel's footprint fw: thinner than a pixel, it fades to its
+    // average darkness instead of breaking up and crawling as the vehicle moves
+    float lineAA(float d, float w, float fw){ return clamp((w - d) / fw + .5, 0., 1.) * min(1., 2. * w / fw); }
+    float dotAA(float d, float r, float fw){ return clamp((r - d) / fw + .5, 0., 1.) * min(1., pow(2. * r / fw, 2.)); }`;
   // a standard material with a procedural surface: body() sets diffuseColor.rgb, float bH (height, m) and float rM (roughness scale)
   const surfMat = (opts, body, emissive = '', uniforms = {}) => {
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, envMap: env, ...opts });
@@ -98,7 +110,7 @@ export function createEDL(ctx) {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLP, vON;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLP = position; vON = normal;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vLP, vON; uniform float heat, charV, time; ${NOISE} ${BUMP}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vLP, vON; uniform float heat, charV, time; ${Object.keys(uniforms).filter(k => !['heat', 'charV', 'time'].includes(k)).map(k => `uniform float ${k};`).join(' ')} ${NOISE} ${BUMP}`)
         .replace('#include <map_fragment>', `#include <map_fragment>\nfloat bH = 0., rM = 1., mM = -1.;\n${body}`)
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (mM >= 0.) metalnessFactor = mM;')
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * rM, .04, 1.);')
@@ -109,6 +121,9 @@ export function createEDL(ctx) {
             roughnessFactor = sqrt(sqrt(min(a2 + min(dot(dnx, dnx) + dot(dny, dny), .3), 1.))); }`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + emissive);
     };
+    // every surfMat shares this onBeforeCompile's source, which three uses as the program cache key: key on the body instead,
+    // or materials with the same settings silently share the first one's shader
+    m.customProgramCacheKey = () => body + '|' + emissive;
     return m;
   };
   const surfU = { heat, charV, time: U.time };
@@ -120,28 +135,37 @@ export function createEDL(ctx) {
   for (let i = 1; i <= 10; i++) { const a = -1.22 + i / 10 * 2.6, c = [2.13, -0.17]; shieldPts.push([c[0] + Math.cos(a) * 0.12, c[1] + Math.sin(a) * 0.12]); }
   shieldPts.push([2.0, -0.05], [1.2, -0.02], [0.25, 0.0], [0, 0.0]);
   const shieldGeo = lathe(shieldPts, 160);
-  const shieldMat = surfMat({ roughness: 0.9, metalness: 0, envMapIntensity: 0.35 }, `
-    float rr = length(vLP.xz), ang = atan(vLP.z, vLP.x), fw = length(fwidth(vLP)), aa = smoothstep(.03, .006, fw);
+  const shieldMat = surfMat({ roughness: 0.9, metalness: 0, envMapIntensity: 1.1 }, `
+    float rr = length(vLP.xz), ang = atan(vLP.z, vLP.x), fw = max(length(fwidth(vLP)), 1e-4), aa = smoothstep(.03, .006, fw), fq = smoothstep(.006, .0015, fw);
     if (vON.y > .4) { // the back face: composite structure, grey, with radial stiffening ribs
-      float rib = smoothstep(.02, .006, (.5 - abs(fract(ang / 6.2831853 * 18.) - .5)) * 6.2831853 * rr / 18.) * step(.3, rr);
-      float ring = smoothstep(.02, .006, abs(rr - 1.15));
+      float rib = lineAA((.5 - abs(fract(ang / 6.2831853 * 18.) - .5)) * 6.2831853 * rr / 18., .013, fw) * step(.3, rr);
+      float ring = lineAA(abs(rr - 1.15), .013, fw);
       diffuseColor.rgb = vec3(.30, .29, .27) * (.9 + .2 * vn3(vLP * 7.)) * (1. - .25 * max(rib, ring));
       bH = max(rib, ring) * .012 * aa; rM = .7;
     } else {          // PICA tiles in staggered rings, RTV filled gaps between them
       float ring = floor(rr / .42), N = 8. + ring * 7., sp = 6.2831853 / N, a2 = (ang + ring * .3) / sp;
       float dS = min((.5 - abs(fract(rr / .42) - .5)) * .42, (.5 - abs(fract(a2) - .5)) * sp * max(rr, .05));
       dS = rr < .25 ? 1. : dS;
-      float gap = smoothstep(.013, .006, dS) * aa;
+      float gap = lineAA(dS, .0095, fw);
       float id = h13(vec3(ring, floor(a2), 3.));
       float fib = fbm3(vLP * 26.), fine = vn3(vLP * 160.);
+      fine = mix(.5, fine, fq);
       vec3 pica = vec3(.075, .056, .043) * (.82 + .36 * id) * (.75 + .5 * fib) * (.9 + .2 * fine);
       vec3 c = mix(pica, vec3(.26, .22, .18), gap);
-      // ablated and charred after entry: darker, sootier, streaked outward from the stagnation point
-      float streak = vn3(vec3(ang * 22., rr * 1.5, 0.));
-      c = mix(c, vec3(.022, .019, .017) * (.7 + .6 * fib) * (.8 + .5 * streak), charV * (.65 + .35 * smoothstep(2.3, .3, rr)));
+      // ablated and charred after entry: a charcoal-brown crust, mottled; streaks fanned out from the stagnation point by the
+      // flow; the RTV in the gaps baked pale; spalled pits showing fresher tan PICA; a heavier, glossier char toward the shoulder
+      float streak = vn3(vec3(ang * 22., rr * 1.5, 0.)), st2 = vn3(vec3(ang * 70., rr * .7, 3.)), mott = fbm3(vLP * 4.5);
+      float flowS = smoothstep(.35, .8, streak * .55 + st2 * .45) * smoothstep(.2, 1.2, rr);
+      vec3 charC = vec3(.19, .15, .12) * (.5 + 1. * mott) * (.75 + .5 * fib);
+      charC = mix(charC, vec3(.3, .25, .2) * (.8 + .4 * fib), flowS * .6);                  // lighter, eroded streaks
+      charC = mix(charC, vec3(.035, .03, .027), smoothstep(1.4, 2.1, rr) * (.5 + .5 * st2));   // heavier char toward the shoulder
+      float pit = smoothstep(.78, .86, vn3(vLP * 11.)) * smoothstep(.5, 1.8, rr);
+      charC = mix(charC, vec3(.24, .17, .11) * (.8 + .4 * fine), pit * .7);                    // spalled pits: fresh PICA
+      vec3 rtv = vec3(.25, .23, .21) * (.8 + .3 * fib);
+      c = mix(c, mix(charC, rtv, gap * .6), charV);
       diffuseColor.rgb = c;
-      bH = -gap * .004 + (fib - .5) * .003 + (fine - .5) * .0006;
-      rM = mix(1., .85, gap);
+      bH = -gap * .004 + (fib - .5) * .003 + (fine - .5) * .0006 + charV * (-pit * .004 + flowS * .0015);
+      rM = mix(1., .85, gap) * mix(1., .75, charV * smoothstep(1.4, 2.1, rr));
     }`, `
     if (heat > 0. && vON.y < .4) {
       float rr = length(vLP.xz), stag = 1. - smoothstep(0., 2.3, rr);
@@ -157,7 +181,7 @@ export function createEDL(ctx) {
   const backGeo = lathe([[2.17, -0.03], [2.225, -0.02], [2.235, 0.02], [2.235, 0.075], [2.2, 0.1], [1.53, 1.2], [1.51, 1.235], [1.47, 1.27], [0.99, 1.98], [0.965, 2.015], [0.92, 2.04], [0.905, 2.07],
     [0.9, 2.47], [0.93, 2.49], [0.935, 2.545], [0.9, 2.575], [0.84, 2.6], [0.3, 2.61], [0, 2.61]], 160);
   const backMat = surfMat({ roughness: 0.82, metalness: 0, envMapIntensity: 0.45, side: THREE.DoubleSide }, `
-    float ang = atan(vLP.z, vLP.x), y = vLP.y, r = length(vLP.xz), fw = length(fwidth(vLP)), aa = smoothstep(.025, .005, fw);
+    float ang = atan(vLP.z, vLP.x), y = vLP.y, r = length(vLP.xz), fw = max(length(fwidth(vLP)), 1e-4), aa = smoothstep(.025, .005, fw), fq = smoothstep(.02, .005, fw);
     float sec = y < 1.235 ? 0. : y < 2.03 ? 1. : 2.;
     float N = sec == 0. ? 16. : sec == 1. ? 12. : 8., p = sec == 0. ? .275 : sec == 1. ? .24 : .21, y0 = sec == 0. ? .1 : sec == 1. ? 1.27 : 2.07;
     float yy = (y - y0) / p, ri = floor(yy), a = ang / 6.2831853 * N + mod(ri, 2.) * .5 + sec * .25, gi = floor(a);
@@ -166,28 +190,47 @@ export function createEDL(ctx) {
     float d = (y < .1 || y > 2.575) ? 1. : min(dG, dR);
     // the interface lip and closeout ring are bare aluminium; the panels are SLA-561V, a cork-filled silicone, off white
     float metal = (y < .1 || (y > 2.47 && y < 2.575)) ? 1. : 0.;
-    float seam = smoothstep(.009, .003, d) * aa;
+    float seam = lineAA(d, .006, fw);
     // fasteners: a row along each panel edge
-    float rv = smoothstep(.0075, .0045, length(vec2(dG - .022, (fract(yy * 5.) - .5) * p / 5.)));
-    rv = max(rv, smoothstep(.0075, .0045, length(vec2(dR - .022, (fract(a * 6.) - .5) * wid / 6.))));
-    rv *= aa * (1. - metal) * step(d, .05);
-    float id = h13(vec3(gi, ri, sec + 7.)), cork = fbm3(vLP * 48.), blot = fbm3(vLP * 3.1);
+    float rv = dotAA(length(vec2(dG - .022, (fract(yy * 5.) - .5) * p / 5.)), .006, fw);
+    rv = max(rv, dotAA(length(vec2(dR - .022, (fract(a * 6.) - .5) * wid / 6.)), .006, fw));
+    rv *= (1. - metal) * step(d, .05);
+    float id = h13(vec3(gi, ri, sec + 7.)), cork = mix(.5, fbm3(vLP * 48.), fq), blot = fbm3(vLP * 3.1);
     vec3 c = vec3(.70, .66, .58) * (.94 + .1 * id) * (.92 + .12 * blot) * (.9 + .16 * cork);
     c = mix(c, vec3(.5, .47, .42), seam * .7);
     c = mix(c, vec3(.42, .42, .43), rv);
-    // entry heating browns the lower cone and leaves streaks along the flow
-    float streak = vn3(vec3(ang * 34., y * 1.2, 1.));
-    c *= mix(1., (.5 + .25 * streak) * 1., charV * smoothstep(1.1, .05, y) * .55);
+    // burn marks from entry: the gas wrapping the shoulder browns the lower cone, more on the windward side, and drags
+    // soot up the shell in streaks along the flow; protrusions leave darker trails downstream; the RCS plumes scorch fans
+    float wind = .65 + .35 * cos(ang - .6);
+    float streak = vn3(vec3(ang * 34., y * 1.2, 1.)), sk2 = vn3(vec3(ang * 90., y * .5, 5.)), sk3 = vn3(vec3(ang * 12., y * .8, 9.));
+    float reach = .35 + 1.5 * wind * sk3;                              // how far up the shell each streak runs
+    float soot = smoothstep(reach, 0., y - .08) * (.45 + .55 * smoothstep(.35, .75, streak * .6 + sk2 * .4));
+    float brown = smoothstep(1.3, .0, y) * wind;
+    float trail = 0.;
+    for (int k = 0; k < 4; k++) { float da = abs(mod(ang - float(k) * 1.5707963 + 3.14159, 6.2831853) - 3.14159) * r;
+      trail = max(trail, smoothstep(.22 + (y - .95) * .12, .05, da) * smoothstep(.95, 1.1, y) * smoothstep(2.2, 1.2, y) * (.6 + .4 * sk2)); // behind each RCS pod
+      float dn = length(vec2(abs(da) - .09, (y - .95) * 1.6)); trail = max(trail, smoothstep(.32, .05, dn) * .9); }                // nozzle scorch fans
+    for (int k = 0; k < 2; k++) { float da = abs(mod(ang - float(k) * 3.14159 + 3.14159, 6.2831853) - 3.14159) * r;
+      trail = max(trail, smoothstep(.55, .2, da) * smoothstep(.4, .55, y) * smoothstep(1.4, .6, y) * .7 * (.6 + .4 * sk2)); }  // behind the balance masses
+    float blister = smoothstep(.72, .8, vn3(vLP * 22.)) * smoothstep(.6, .1, y);
+    vec3 burnt = vec3(.09, .065, .05) * (.8 + .4 * cork);
+    c = mix(c, c * vec3(.78, .62, .46), charV * brown * .8);                 // scorched tan to brown
+    c = mix(c, burnt, charV * clamp(soot * wind * .85 + trail * .75 + blister * .5, 0., 1.) * (1. - metal * .5));
     c = mix(c, vec3(.32, .32, .33) * (.85 + .2 * vn3(vLP * 30.)), metal);
     diffuseColor.rgb = c;
-    bH = (-seam * .0035 + rv * .002) + (cork - .5) * .0015 * (1. - metal);
+    bH = (-seam * .0035 + rv * .002) * aa + (cork - .5) * .0015 * (1. - metal);
     rM = mix(.95 + .1 * cork - rv * .4, .7, metal);
     mM = metal * .6;
     if (!gl_FrontFacing) { // the inside: bare honeycomb structure with ring frames and stringers, dark
       float st = smoothstep(.02, .008, (.5 - abs(fract(ang / 6.2831853 * 24.) - .5)) * 6.2831853 * r / 24.);
       float fr = smoothstep(.03, .012, (.5 - abs(fract(y / .42) - .5)) * .42);
-      diffuseColor.rgb = vec3(.13, .125, .12) * (.85 + .3 * vn3(vLP * 6.)) * (1. + .5 * max(st, fr));
-      bH = max(st, fr) * .015; rM = .9; mM = .3;
+      // the inside: multilayer blankets between the frames, black Kapton and gold-aluminised panels, quilted, taped at the seams
+      float pg = floor(ang / 6.2831853 * 12.), pr = floor(y / .42), gold = step(.62, h13(vec3(pg, pr, 4.)));
+      vec2 qq = vec2(ang * r * 6., y * 6.); vec2 qf = abs(fract(qq) - .5);
+      float stitch = smoothstep(.46, .5, max(qf.x, qf.y)), puff = 1. - max(qf.x, qf.y) * 2.;
+      vec3 bl = mix(vec3(.05, .048, .05), vec3(.62, .45, .2), gold) * (.8 + .4 * vn3(vLP * 14.));
+      diffuseColor.rgb = mix(bl, vec3(.5, .5, .52), max(st, fr) * .8);
+      bH = max(st, fr) * .015 + puff * .005 - stitch * .002; rM = mix(.7, .35, gold); mM = mix(.1, .9, gold) * (1. - max(st, fr));
     }`, '', surfU);
 
   // a frame on the cone surface at (angle, height): +z out of the surface, +y up the slope
@@ -199,13 +242,33 @@ export function createEDL(ctx) {
     o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, t, n)); return o;
   };
   const M = {
-    alu: new THREE.MeshStandardMaterial({ color: 0xb4b2ae, metalness: 0.85, roughness: 0.38, envMap: env }),
+    alu: new THREE.MeshStandardMaterial({ color: 0xb8b7b4, metalness: 0.6, roughness: 0.42, envMap: env }),
     dark: new THREE.MeshStandardMaterial({ color: 0x2c2b2a, metalness: 0.5, roughness: 0.55, envMap: env }),
     nozzle: new THREE.MeshStandardMaterial({ color: 0x3b3936, metalness: 0.9, roughness: 0.3, envMap: env, side: THREE.DoubleSide }),
     tung: new THREE.MeshStandardMaterial({ color: 0x77797b, metalness: 1, roughness: 0.28, envMap: env }),
     white: new THREE.MeshStandardMaterial({ color: 0xe4e0d8, metalness: 0, roughness: 0.6, envMap: env, envMapIntensity: 0.4 }),
   };
   const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
+  // merge a model's static parts into one mesh per material (hundreds of small parts would otherwise be hundreds of draw calls);
+  // shader-material parts (plumes, jets) and anything under a kept node stay as they are
+  const bake = (root, keep = () => false) => {
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert(), byMat = new Map(), gone = [];
+    root.traverse(o => {
+      if (!o.isMesh || o.material.isShaderMaterial || o.children.length || keep(o)) return;
+      for (let p = o.parent; p && p !== root; p = p.parent) if (keep(p)) return;
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+      if (o.matrixWorld.determinant() < 0) { const ix = g.attributes.position; for (let i = 0; i < ix.count; i += 3) for (const at of Object.values(g.attributes)) { for (let c = 0; c < at.itemSize; c++) { const t = at.array[i * at.itemSize + c]; at.array[i * at.itemSize + c] = at.array[(i + 2) * at.itemSize + c]; at.array[(i + 2) * at.itemSize + c] = t; } } }
+      if (!byMat.has(o.material)) byMat.set(o.material, []);
+      byMat.get(o.material).push(g); gone.push(o);
+    });
+    gone.forEach(o => o.parent.remove(o));
+    for (const [m, gs] of byMat) { const mg = mergeGeometries(gs); if (mg) root.add(new THREE.Mesh(mg, m)); }
+    return root;
+  };
   const ebmGeo = new THREE.BoxGeometry(0.2, 0.13, 0.09); ebmGeo.translate(0, 0, 0.045);
   const EBM = []; // where the six entry balance masses sit (angle, height), three each side, thrown off before the parachute
   for (const s of [0, Math.PI]) for (const da of [-0.17, 0, 0.17]) EBM.push([s + da, 0.33]);
@@ -259,54 +322,218 @@ export function createEDL(ctx) {
     g.add(mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.2, 16), M.white, 0.55, 2.71, 0.18), mesh(new THREE.SphereGeometry(0.055, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.white, 0.55, 2.81, 0.18));
     for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2 + 0.5; g.add(mesh(new THREE.CylinderGeometry(0.05, 0.065, 0.07, 16), M.alu, Math.cos(a) * 0.7, 2.64, Math.sin(a) * 0.7)); }
     add(g, shield, back);
+    // inside: ring frames and stringers in machined aluminium, the parachute cone's support ring, cable runs
+    for (const [c, ys] of [['c1', [0.3, 0.62, 0.94]], ['c2', [1.45, 1.75]]]) {
+      const [r0, y0, r1, y1] = BS[c];
+      for (const y of ys) { const r = r0 + (y - y0) * (r1 - r0) / (y1 - y0) - 0.05; g.add(mesh(new THREE.TorusGeometry(r, 0.025, 6, 64), M.alu, 0, y, 0).rotateX(Math.PI / 2)); }
+    }
+    for (let k = 0; k < 24; k++) {
+      const a = k / 24 * Math.PI * 2, d = V3(Math.cos(a), 0, Math.sin(a));
+      g.add(beam(d.clone().multiplyScalar(2.13).setY(0.14), d.clone().multiplyScalar(1.48).setY(1.2), 0.035, M.alu));
+      if (k % 2 === 0) g.add(beam(d.clone().multiplyScalar(1.42).setY(1.3), d.clone().multiplyScalar(0.95).setY(1.96), 0.03, M.alu));
+    }
+    g.add(mesh(new THREE.TorusGeometry(0.92, 0.04, 8, 48), M.alu, 0, 2.0, 0).rotateX(Math.PI / 2));
+    for (let k = 0; k < 3; k++) { const a = 0.4 + k * 2.1, d = V3(Math.cos(a), 0, Math.sin(a));
+      g.add(tube([d.clone().multiplyScalar(2.08).setY(0.2), d.clone().multiplyScalar(1.8).setY(0.7), d.clone().multiplyScalar(1.4).setY(1.35), d.clone().multiplyScalar(0.95).setY(1.95)], 0.02, harness)); }
+    bake(g, o => o === shield || ebms.includes(o));
     return { g, shield, back, ebms, jets };
   }
+  // engine plume, ray-marched through a cylinder around the exhaust (object space: nozzle exit at y = +1.2, tail at -1.2, the
+  // y axis stretched 3.5x so the column is 8.4 m long). The MLEs burn hydrazine over a catalyst: no flame, no shock diamonds,
+  // nearly transparent. A small white-hot core about an exit wide, a long pale cream jet widening and fading over metres, and a
+  // faint broad cone of warm haze around it. A gentle shimmer flows down it. Purely emissive, added over the scene.
+  const PL = { R: 1.0, Y: 3.5 };
   const plumeMat = () => new THREE.ShaderMaterial({
-    uniforms: { time: U.time, thr: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    vertexShader: `varying vec3 vP, vN, vV; void main(){ vP = position; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform float time, thr; varying vec3 vP, vN, vV; ${NOISE}
+    uniforms: { time: U.time, thr: { value: 0 }, seed: { value: Math.random() * 50 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
+    vertexShader: `varying vec3 vP, vO; void main(){ vP = position; vO = (inverse(modelMatrix) * vec4(cameraPosition, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `uniform float time, thr, seed; varying vec3 vP, vO; ${NOISE}
+      float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
       void main(){
-        // hydrazine exhaust is nearly clear: a faint hot core, shock diamonds near the nozzle, a soft edge
-        float t = clamp((1.2 - vP.y) / 2.4, 0., 1.);          // 0 at the nozzle (top of the cone), 1 at the plume's tail
-        float face = abs(dot(normalize(vN), normalize(vV)));
-        float core = pow(face, 2.) * pow(1. - t, 1.6);
-        float diamonds = .65 + .35 * sin(t * 38. - time * 40.) * (1. - t);
-        float flick = .8 + .4 * vn3(vec3(vP.xz * 6., time * 30. + vP.y * 4.));
-        vec3 c = mix(vec3(.6, .72, 1.), vec3(1., .6, .3), smoothstep(.05, .5, t));
-        gl_FragColor = vec4(c * core * diamonds * flick * thr * .9, 1.);
+        if (thr < .01) discard;
+        // march in metres: undo the stretch of y
+        vec3 ro = vO * vec3(1., ${PL.Y.toFixed(1)}, 1.), rd = vP * vec3(1., ${PL.Y.toFixed(1)}, 1.) - ro; float t1 = length(rd); rd /= t1;
+        const float RR = ${PL.R.toFixed(2)}, YT = ${(1.2 * PL.Y).toFixed(2)};
+        float a = dot(rd.xz, rd.xz), b = 2. * dot(ro.xz, rd.xz), c = dot(ro.xz, ro.xz) - RR * RR, disc = b * b - 4. * a * c;
+        float t0 = 0.;
+        if (a > 1e-6 && disc > 0.) t0 = max(t0, (-b - sqrt(disc)) / (2. * a));
+        if (abs(rd.y) > 1e-5) { float ya = (YT - ro.y) / rd.y, yb = (-YT - ro.y) / rd.y; t0 = max(t0, min(ya, yb)); }
+        if (t1 <= t0) discard;
+        const int N = 12; float dt = (t1 - t0) / float(N), j = ign(gl_FragCoord.xy);
+        vec3 L = vec3(0.);
+        for (int i = 0; i < N; i++) {
+          vec3 p = ro + rd * (t0 + (float(i) + j) * dt);
+          float z = YT - p.y, r = length(p.xz);               // z: metres below the exit
+          if (z < 0.) continue;
+          float fade = 1. - smoothstep(.7, 1., z / (2. * YT));
+          float n = vn3(vec3(p.x * 2.6, z * 1.1 - time * 8., p.z * 2.6) + seed) * .65 + vn3(vec3(p.x * 6., z * 2.4 - time * 15., p.z * 6.) + seed) * .35;
+          float rj = .12 + .085 * z, rh = .3 + .16 * z;
+          float core = exp(-pow(r / (.085 + .02 * z), 2.)) * exp(-z * 1.8);
+          float jet = exp(-pow(r / rj, 2.) * 1.6) * exp(-z * .32) * (.85 + .3 * n) * fade;
+          float haze = exp(-pow(r / rh, 2.)) * exp(-z * .16) * (.8 + .4 * n) * fade;
+          L += (vec3(1., .98, .95) * core * 3.2 + vec3(1., .93, .82) * jet * .32 + vec3(.95, .8, .64) * haze * .03) * dt;
+        }
+        gl_FragColor = vec4(L * thr * .55, 1.);
+      }`,
+  });
+  // heat haze: a widening cone down each engine's axis, drawn (on its own layer) into a half-resolution buffer of screen
+  // offsets that the cinema pass refracts the frame by. Strong at the nozzle, fading down the column, cut off where the scene
+  // (ground, vehicle) is nearer than the cone, so nothing in front of it smears.
+  const HZ_LAYER = 7;
+  const hazeU = { time: U.time, tDepth: { value: null }, res: { value: new THREE.Vector2(16, 9) }, cNear: { value: 0.1 }, cFar: { value: 1000 } };
+  const hazeGeo = new THREE.CylinderGeometry(0.13, 3.6, 30, 28, 10, true).translate(0, -15, 0);
+  const hazeMat = thr => new THREE.ShaderMaterial({
+    uniforms: { ...hazeU, thr }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation,
+    vertexShader: `varying vec3 vLP, vN, vV; void main(){ vLP = position; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `#include <packing>
+      uniform float time, thr, cNear, cFar; uniform sampler2D tDepth; uniform vec2 res; varying vec3 vLP, vN, vV; ${NOISE}
+      void main(){
+        float myZ = length(vV);
+        float sceneZ = -perspectiveDepthToViewZ(texture2D(tDepth, gl_FragCoord.xy / res).x, cNear, cFar);
+        float soft = clamp((sceneZ - (-vV.z)) / 1.2, 0., 1.);
+        if (soft <= 0. || thr < .01) discard;
+        float z = -vLP.y, facing = abs(dot(normalize(vN), normalize(vV)));
+        vec3 q = vec3(vLP.x * 1.7, vLP.y * .8 + time * 9., vLP.z * 1.7);
+        vec2 n = vec2(vn3(q), vn3(q + 17.3)) - .5 + (vec2(vn3(q * 2.7 + 5.), vn3(q * 2.7 + 9.)) - .5) * .5;
+        float amp = thr * (exp(-z / 7.) + .25 * exp(-z / 22.)) * smoothstep(0., .5, z) * facing * facing * soft * clamp(14. / myZ, .3, 1.6);
+        gl_FragColor = vec4(n * amp * .009, amp * .006, 0.);
       }`,
   });
   // descent stage ("sky crane"): an aluminium frame with beams out to four engine clusters (eight throttleable Mars Lander
   // Engines), three titanium propellant tanks and two helium pressurant tanks, avionics boxes in gold and silver foil,
   // the landing radar's six antennas underneath, and the bridle/umbilical hardware in the middle
-  const foil = (rgb, scale = 22) => surfMat({ metalness: 1, roughness: 0.32, envMapIntensity: 1.1 }, `
-    float cr = fbm3(vLP * ${scale.toFixed(1)}), cr2 = vn3(vLP * ${(scale * 3.1).toFixed(1)});
-    diffuseColor.rgb = vec3(${rgb}) * (.85 + .3 * cr);
-    bH = (cr - .5) * .006 + (cr2 - .5) * .0015; rM = .55 + 1.1 * cr2;`, '', surfU);
+  const nozGlow = { value: 0 };
+  const foil = (rgb, scale = 22) => surfMat({ metalness: 1, roughness: 0.3, envMapIntensity: 1.2 }, `
+    float fw = max(length(fwidth(vLP)), 1e-4), fq = 1. - smoothstep(.002, .012, fw);
+    vec3 an = abs(vON); vec2 uv = an.y > .6 ? vLP.xz : an.x > .6 ? vLP.zy : vLP.xy;
+    // crumpled: V-shaped creases (ridges of noise) at two scales facet the foil; finer than a pixel they average out
+    float cr = fbm3(vLP * ${scale.toFixed(1)}), k1 = abs(vn3(vLP * ${(scale * 1.7).toFixed(1)}) - .5) * 2., k2 = abs(vn3(vLP * ${(scale * 4.3).toFixed(1)} + 3.) - .5) * 2.;
+    float crink = k1 * .6 + mix(.5, k2, fq) * .4;
+    // the blankets are taped along their seams
+    float tp = max(lineAA(abs(fract(uv.x / .32) - .5) * .32, .011, fw), lineAA(abs(fract(uv.y / .32) - .5) * .32, .011, fw));
+    diffuseColor.rgb = vec3(${rgb}) * (.68 + .45 * crink) * (.9 + .2 * cr);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${rgb}) * .78, tp);
+    bH = mix(sqrt(crink) * .003 + (cr - .5) * .004, .0004, tp); rM = mix(.4 + 1.5 * (1. - crink), .55, tp);`, '', surfU);
+  // the descent stage's machined aluminium: a brushed grain on every face, handling grime, and the top deck milled into
+  // an isogrid of triangular pockets
+  const craneAlu = surfMat({ metalness: 0.75, roughness: 0.36, envMapIntensity: 0.8 }, `
+    float fw = max(length(fwidth(vLP)), 1e-4), fq = 1. - smoothstep(.003, .015, fw);
+    vec3 an = abs(vON);
+    float br = an.y > .6 ? vn3(vec3(vLP.x * 140., vLP.y * 3., vLP.z * 3.)) : an.x > .6 ? vn3(vec3(vLP.x * 3., vLP.y * 140., vLP.z * 3.)) : vn3(vec3(vLP.x * 3., vLP.y * 3., vLP.z * 140.));
+    br = mix(.5, br, fq);
+    float gr = smoothstep(.45, .85, fbm3(vLP * 2.7));
+    vec3 c = vec3(.56, .56, .555) * (.92 + .16 * br) * (1. - .22 * gr);
+    float deck = step(.6, vON.y) * smoothstep(.012, .004, abs(vLP.y - .345)) * step(length(vLP.xz), .9), iso = 0.;
+    if (deck > 0.) {
+      vec2 q = vLP.xz / .14; float d1 = abs(fract(q.x) - .5), d2 = abs(fract(q.x * .5 + q.y * .866) - .5), d3 = abs(fract(q.x * .5 - q.y * .866) - .5);
+      float rib = max(max(lineAA(d1 * .14, .005, fw), lineAA(d2 * .14, .005, fw)), lineAA(d3 * .14, .005, fw));
+      iso = deck * (1. - rib);
+    }
+    diffuseColor.rgb = c * (1. - iso * .38);
+    bH = -iso * .004 + (br - .5) * .0002; rM = 1. + .45 * gr + iso * .35;`, '', surfU);
   const goldFoil = foil('.86, .6, .27'), silverFoil = foil('.78, .78, .8', 18);
-  const titan = new THREE.MeshStandardMaterial({ color: 0xa9aaac, metalness: 0.92, roughness: 0.26, envMap: env });
+  // titanium tanks: satin, faintly brushed along the meridians, the girth weld and its heat tint, stencilled patches
+  const titan = surfMat({ metalness: 0.75, roughness: 0.34, envMapIntensity: 0.7 }, `
+    vec3 q = normalize(vLP); float lat = asin(clamp(q.y, -1., 1.)), lon = atan(q.z, q.x);
+    float brush = vn3(vec3(lon * 60., lat * 3., 2.)), weld = smoothstep(.035, .0, abs(lat)), haz = smoothstep(.16, .03, abs(lat));
+    diffuseColor.rgb = vec3(.44, .46, .5) * (.9 + .15 * brush) * mix(1., .82, haz) * mix(vec3(1.), vec3(1.05, .92, .75), haz * .6);
+    float stn = step(abs(lon - .9), .18) * step(abs(lat - .45), .08);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.85, .84, .8), stn);
+    rM = .9 + .3 * brush + weld * .6 + stn; bH = weld * .002;`, '', surfU);
+  // multi-layer insulation: black Kapton blankets, quilted with stitch lines and button tacks
+  const mli = surfMat({ metalness: 0.1, roughness: 0.55, envMapIntensity: 0.6 }, `
+    vec2 q = vLP.xz * 7. + vLP.y * 3.; vec2 f = abs(fract(q) - .5);
+    float fw = max(length(fwidth(vLP)), 1e-4);
+    float stitch = lineAA((.5 - max(f.x, f.y)) / 7., .0025, fw), tack = dotAA(length(fract(q) - .5) / 7., .006, fw);
+    float puff = 1. - max(f.x, f.y) * 2.;
+    diffuseColor.rgb = vec3(.1, .095, .1) * (.75 + .5 * vn3(vLP * 25.)) * (1. - .45 * stitch);
+    bH = puff * .006 - stitch * .003 - tack * .002 + (vn3(vLP * 60.) - .5) * .0015; rM = .6 + .7 * stitch;`, '', surfU);
+  // niobium nozzle: dark, heat-tinted toward the exit in bronze and blue
+  const nozzleHot = surfMat({ metalness: 0.6, roughness: 0.5, envMapIntensity: 0.3, side: THREE.DoubleSide }, `
+    float t = clamp((-vLP.y - .09) / .265, 0., 1.);
+    { float fw = max(length(fwidth(vLP)), 1e-4); float hoop = lineAA(abs(fract(-vLP.y / .045) - .5) * .045, .0015, fw) * step(.1, -vLP.y); rM = 1.; bH = hoop * .0006; }
+    vec3 c = mix(vec3(.1, .1, .105), vec3(.2, .15, .1), smoothstep(.2, .55, t));
+    c = mix(c, vec3(.11, .13, .22), smoothstep(.55, .95, t));
+    diffuseColor.rgb = c * (.85 + .3 * vn3(vLP * 80.)); rM += .3 * t;`, `
+    { float t = clamp((-vLP.y - .09) / .265, 0., 1.); totalEmissiveRadiance += vec3(1., .5, .2) * nozGlow * (smoothstep(.85, 1., t) * .5 + (1. - t) * smoothstep(0., .2, t) * .12); }`, { ...surfU, nozGlow });
+  const harness = new THREE.MeshStandardMaterial({ color: 0x1c1b1a, roughness: 0.7, metalness: 0.1, envMap: env });
+  const lk = (m, p) => { m.lookAt(p); return m; };
+  const boltGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.006, 6);
+  const tube = (pts, r, mat) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, r, 6, false), mat);
   const compo = new THREE.MeshStandardMaterial({ color: 0x3c3d3f, metalness: 0.2, roughness: 0.5, envMap: env });
-  const bellGeo = lathe([[0.035, 0.0], [0.03, -0.02], [0.034, -0.05], [0.055, -0.11], [0.085, -0.19], [0.115, -0.27], [0.13, -0.3]], 32);
-  const beam = (a, b, w, mat) => { // a box beam between two points
-    const d = b.clone().sub(a), m = mesh(new THREE.BoxGeometry(w, d.length(), w), mat);
-    m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(V3(0, 1, 0), d.normalize()); return m;
+  const bellGeo = (() => { // chamber, throat, a contoured bell to a 27 cm exit, and a rolled lip; open, seen from inside too
+    const P = [[0.046, 0.03], [0.048, -0.035], [0.04, -0.058], [0.027, -0.08], [0.022, -0.093]];
+    for (let i = 1; i <= 18; i++) { const x = i / 18; P.push([0.02 + (0.112 - 0.02) * (1 - Math.pow(1 - x, 1.85)), -0.093 - x * 0.26]); }
+    P.push([0.116, -0.356], [0.118, -0.35]);
+    return lathe(P, 40);
+  })();
+  const beam = (a, b, w, mat) => { // a machined I-beam between two points, its web kept vertical
+    const d = b.clone().sub(a), L = d.length(); d.normalize();
+    let x = V3().crossVectors(d, V3(0, 1, 0)); if (x.lengthSq() < 1e-4) x.set(1, 0, 0); x.normalize(); const z = V3().crossVectors(x, d);
+    const g = new THREE.Group(); g.position.copy(a).add(b).multiplyScalar(0.5); g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, d, z));
+    const t = w * 0.16;
+    g.add(mesh(new THREE.BoxGeometry(w, L, t), mat, 0, 0, (w - t) / 2), mesh(new THREE.BoxGeometry(w, L, t), mat, 0, 0, -(w - t) / 2), mesh(new THREE.BoxGeometry(t * 0.8, L, w - 2 * t), mat));
+    return g;
   };
   const rod = (a, b, r, mat) => {
     const d = b.clone().sub(a), m = mesh(new THREE.CylinderGeometry(r, r, d.length(), 8), mat);
     m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(V3(0, 1, 0), d.normalize()); return m;
   };
+  // ambient occlusion baked into vertex colours: the model is voxelised, then every vertex looks out over its hemisphere
+  // through the voxels; crevices, the undersides of tanks and the insides of the frame darken as on the real hardware
+  const vcMats = new Map();
+  const vcMat = m => { if (!vcMats.has(m)) { const c = m.clone(); c.vertexColors = true; c.onBeforeCompile = m.onBeforeCompile;
+    const key = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : () => ''; c.customProgramCacheKey = () => key() + '|ao'; vcMats.set(m, c); } return vcMats.get(m); };
+  function bakeAO(root) {
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert(), meshes = [], xf = [], box = new THREE.Box3(), v = V3();
+    root.traverse(o => { if (o.isMesh && !o.material.isShaderMaterial && !o.material.transparent && !o.material.isMeshBasicMaterial) { meshes.push(o); xf.push(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)); } });
+    meshes.forEach((o, i) => { const p = o.geometry.attributes.position; for (let k = 0; k < p.count; k++) box.expandByPoint(v.fromBufferAttribute(p, k).applyMatrix4(xf[i])); });
+    const size = box.getSize(V3()), cs = Math.max(size.x, size.y, size.z) / 96;
+    const nx = Math.ceil(size.x / cs) + 3, ny = Math.ceil(size.y / cs) + 3, nz = Math.ceil(size.z / cs) + 3, grid = new Uint8Array(nx * ny * nz);
+    const ci = (x, y, z) => { const i = Math.floor((x - box.min.x) / cs) + 1, j = Math.floor((y - box.min.y) / cs) + 1, k = Math.floor((z - box.min.z) / cs) + 1;
+      return i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : (k * ny + j) * nx + i; };
+    const a = V3(), b = V3(), c = V3();
+    meshes.forEach((o, i) => { const g = o.geometry, p = g.attributes.position, ix = g.index, T = ix ? ix.count / 3 : p.count / 3;
+      for (let t = 0; t < T; t++) {
+        const i0 = ix ? ix.getX(t * 3) : t * 3, i1 = ix ? ix.getX(t * 3 + 1) : t * 3 + 1, i2 = ix ? ix.getX(t * 3 + 2) : t * 3 + 2;
+        a.fromBufferAttribute(p, i0).applyMatrix4(xf[i]); b.fromBufferAttribute(p, i1).applyMatrix4(xf[i]); c.fromBufferAttribute(p, i2).applyMatrix4(xf[i]);
+        const n = Math.min(60, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / cs * 1.5));
+        for (let u = 0; u <= n; u++) for (let w = 0; w <= n - u; w++) { const f1 = u / n || 0, f2 = w / n || 0;
+          const q = ci(a.x + (b.x - a.x) * f1 + (c.x - a.x) * f2, a.y + (b.y - a.y) * f1 + (c.y - a.y) * f2, a.z + (b.z - a.z) * f1 + (c.z - a.z) * f2); if (q >= 0) grid[q] = 1; }
+      } });
+    const dirs = []; for (let k = 0; k < 18; k++) { const y = 1 - (k + 0.5) / 18 * 2, r = Math.sqrt(1 - y * y), ph = k * 2.39996; dirs.push(V3(Math.cos(ph) * r, y, Math.sin(ph) * r)); }
+    const nrm = V3(), nm = new THREE.Matrix3();
+    meshes.forEach((o, i) => {
+      if (o.userData.keep) o.geometry = o.geometry.clone(); // shared geometry (the bells) gets its own copy for its own AO
+      const g = o.geometry, p = g.attributes.position, nA = g.attributes.normal, col = new Float32Array(p.count * 3); nm.getNormalMatrix(xf[i]);
+      for (let k = 0; k < p.count; k++) {
+        v.fromBufferAttribute(p, k).applyMatrix4(xf[i]); nrm.fromBufferAttribute(nA, k).applyMatrix3(nm).normalize();
+        let occ = 0, tot = 0;
+        for (const d of dirs) { const cw = d.dot(nrm); if (cw < 0.08) continue; tot += cw;
+          for (let st = 1; st <= 9; st++) { const s1 = cs * (1.3 + st * 1.15);
+            const q = ci(v.x + nrm.x * cs * 1.1 + d.x * s1, v.y + nrm.y * cs * 1.1 + d.y * s1, v.z + nrm.z * cs * 1.1 + d.z * s1);
+            if (q < 0) break; if (grid[q]) { occ += cw * (1 - st / 12); break; } } }
+        const ao = tot > 0 ? Math.max(0.32, 1 - 1.1 * occ / tot) : 1;
+        col[k * 3] = col[k * 3 + 1] = col[k * 3 + 2] = ao;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); o.material = vcMat(o.material);
+    });
+    return root;
+  }
   function makeDescentStage() {
-    const g = new THREE.Group(), plumes = [];
+    const g = new THREE.Group(), plumes = [], nozzles = [];
     // central deck and ring frame
-    g.add(mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.05, 8), M.alu, 0, 0.32, 0));
-    g.add(mesh(new THREE.CylinderGeometry(0.9, 0.98, 0.16, 8, 1, true), M.alu, 0, 0.22, 0));
-    g.add(mesh(new THREE.TorusGeometry(0.97, 0.025, 6, 8), M.alu, 0, 0.14, 0).rotateX(Math.PI / 2));
+    g.add(mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.05, 8), craneAlu, 0, 0.32, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.9, 0.98, 0.16, 8, 1, true), craneAlu, 0, 0.22, 0));
+    g.add(mesh(new THREE.TorusGeometry(0.97, 0.025, 6, 8), craneAlu, 0, 0.14, 0).rotateX(Math.PI / 2));
     // propellant tanks on struts, with an equator weld ring
     for (let k = 0; k < 3; k++) {
       const a = Math.PI / 2 + k * Math.PI * 2 / 3, c = V3(Math.cos(a) * 0.55, 0.78, Math.sin(a) * 0.55);
-      g.add(mesh(new THREE.SphereGeometry(0.36, 32, 20), titan, c.x, c.y, c.z));
-      g.add(mesh(new THREE.TorusGeometry(0.362, 0.012, 6, 40), M.alu, c.x, c.y, c.z).rotateX(Math.PI / 2));
-      for (let j = 0; j < 3; j++) { const b = a + (j - 1) * 0.9; g.add(rod(V3(c.x + Math.cos(b) * 0.3, 0.34, c.z + Math.sin(b) * 0.3), V3(c.x + Math.cos(b) * 0.2, 0.62, c.z + Math.sin(b) * 0.2), 0.012, M.alu)); }
+      { const tk = mesh(new THREE.SphereGeometry(0.36, 40, 24), titan, c.x, c.y, c.z); tk.userData.keep = true; g.add(tk); }
+      for (let b = 0; b < 24; b++) { const ba = b / 24 * Math.PI * 2; g.add(mesh(boltGeo, M.tung, c.x + Math.cos(ba) * 0.374, c.y, c.z + Math.sin(ba) * 0.374).rotateZ(Math.PI / 2).rotateX(ba)); }
+      g.add(mesh(new THREE.TorusGeometry(0.362, 0.012, 6, 40), craneAlu, c.x, c.y, c.z).rotateX(Math.PI / 2));
+      for (let j = 0; j < 3; j++) { const b = a + (j - 1) * 0.9; g.add(rod(V3(c.x + Math.cos(b) * 0.3, 0.34, c.z + Math.sin(b) * 0.3), V3(c.x + Math.cos(b) * 0.2, 0.62, c.z + Math.sin(b) * 0.2), 0.012, craneAlu)); }
     }
     // helium pressurant tanks, carbon overwrapped, lying between them
     for (const a of [Math.PI / 6 + Math.PI, -Math.PI / 6]) { const t = mesh(new THREE.CapsuleGeometry(0.11, 0.42, 6, 16), compo, Math.cos(a) * 0.62, 0.48, Math.sin(a) * 0.62); t.rotation.set(0, -a, Math.PI / 2); g.add(t); }
@@ -315,16 +542,23 @@ export function createEDL(ctx) {
     // four beams out to the engine clusters, braced from below
     for (let k = 0; k < 4; k++) {
       const a = Math.PI / 4 + k * Math.PI / 2, dir = V3(Math.cos(a), 0, Math.sin(a)), tip = dir.clone().multiplyScalar(1.42).setY(0.36);
-      g.add(beam(dir.clone().multiplyScalar(0.6).setY(0.32), tip, 0.09, M.alu));
-      g.add(rod(dir.clone().multiplyScalar(0.85).setY(0.15), tip.clone().setY(0.28), 0.018, M.alu));
+      g.add(beam(dir.clone().multiplyScalar(0.6).setY(0.32), tip, 0.09, craneAlu));
+      g.add(rod(dir.clone().multiplyScalar(0.85).setY(0.15), tip.clone().setY(0.28), 0.018, craneAlu));
       // the cluster: a foil-wrapped bracket and two engines canted outward, each with its valve and feed line
       const cl = new THREE.Group(); cl.position.copy(tip); cl.rotation.y = -a;
       cl.add(mesh(new THREE.BoxGeometry(0.34, 0.16, 0.42), goldFoil, 0, 0.04, 0));
       for (const s of [-1, 1]) {
-        const e = new THREE.Group(); e.position.set(0.04, -0.06, s * 0.13); e.rotation.z = -0.38; // canted out
-        e.add(mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 12), M.alu, 0, 0.02, 0), mesh(new THREE.BoxGeometry(0.06, 0.05, 0.07), M.dark, -0.06, 0.03, 0));
-        e.add(mesh(bellGeo, M.nozzle, 0, -0.02, 0));
-        const pl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.5, 2.4, 20, 8, true), plumeMat()); pl.position.y = -1.52; plumes.push(pl.material); e.add(pl);
+        const e = new THREE.Group(); e.position.set(0.04, -0.06, s * 0.13); e.rotation.set(-s * 0.1, 0, 0.36); // canted out ~21° (plus a little apart), so the jets miss the payload
+        e.add(mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 12), craneAlu, 0, 0.02, 0), mesh(new THREE.BoxGeometry(0.06, 0.05, 0.07), M.dark, -0.06, 0.03, 0));
+        { const bl = mesh(bellGeo, nozzleHot, 0, -0.02, 0); bl.userData.keep = true; e.add(bl); }
+        // injector head and flange, the two propellant valves with their solenoids, the bipod that carries the engine
+        e.add(mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.016, 20), craneAlu, 0, 0.018, 0));
+        for (let b = 0; b < 8; b++) { const ba = b / 8 * Math.PI * 2; e.add(mesh(boltGeo, M.tung, Math.cos(ba) * 0.054, 0.029, Math.sin(ba) * 0.054)); }
+        for (const vz of [-0.034, 0.034]) { const sv = mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.055, 12), M.dark, -0.02, 0.06, vz); sv.rotation.x = Math.PI / 2; e.add(sv, mesh(new THREE.BoxGeometry(0.03, 0.024, 0.03), craneAlu, -0.02, 0.045, vz)); }
+        e.add(rod(V3(-0.05, 0.03, 0.04), V3(-0.02, 0.15, 0.09), 0.006, craneAlu), rod(V3(-0.05, 0.03, -0.04), V3(-0.02, 0.15, -0.09), 0.006, craneAlu), rod(V3(0.05, 0.03, 0), V3(0.02, 0.15, 0), 0.006, craneAlu));
+        const pl = new THREE.Mesh(new THREE.CylinderGeometry(PL.R, PL.R, 2.4, 20, 1, false), plumeMat()); pl.scale.y = PL.Y; pl.position.y = -0.37 - 1.2 * PL.Y; pl.frustumCulled = false; plumes.push(pl.material); e.add(pl);
+        const hz = new THREE.Mesh(hazeGeo, hazeMat(pl.material.uniforms.thr)); hz.position.y = -0.37; hz.layers.set(HZ_LAYER); hz.frustumCulled = false; e.add(hz);
+        nozzles.push(e);
         cl.add(e);
         g.add(rod(V3(Math.cos(a) * 0.6, 0.42, Math.sin(a) * 0.6), tip.clone().setY(0.42).addScaledVector(V3(-Math.sin(a), 0, Math.cos(a)), s * 0.1), 0.009, M.dark));
       }
@@ -332,14 +566,88 @@ export function createEDL(ctx) {
     }
     // landing radar (terminal descent sensor): six antennas on a canted plate underneath
     const tds = new THREE.Group(); tds.position.set(-0.5, 0.08, -0.45); tds.rotation.set(0.3, 0.6, 0);
-    tds.add(mesh(new THREE.BoxGeometry(0.62, 0.035, 0.34), M.alu));
+    tds.add(mesh(new THREE.BoxGeometry(0.62, 0.035, 0.34), craneAlu));
     for (let i = 0; i < 6; i++) tds.add(mesh(new THREE.BoxGeometry(0.15, 0.02, 0.12), M.white, -0.21 + (i % 3) * 0.21, -0.025, i < 3 ? -0.08 : 0.08));
     g.add(tds);
     // bridle/umbilical device and the three release points the scout hangs from
-    g.add(mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.18, 20), M.alu, 0, 0.08, 0), mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.03, 20), goldFoil, 0, 0.0, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.18, 20), craneAlu, 0, 0.08, 0), mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.03, 20), goldFoil, 0, 0.0, 0));
     for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2; g.add(mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.1, 10), M.dark, Math.cos(a) * 0.3, 0.06, Math.sin(a) * 0.3)); }
-    g.userData.plumes = plumes;
-    return g;
+    // --- the rest of the structure: lower ring frame, posts and diagonal truss tubes between the decks
+    for (let k = 0; k < 8; k++) {
+      const a0 = k / 8 * Math.PI * 2 + Math.PI / 8, a1 = (k + 1) / 8 * Math.PI * 2 + Math.PI / 8;
+      const p0 = V3(Math.cos(a0) * 0.98, 0.05, Math.sin(a0) * 0.98), p1 = V3(Math.cos(a1) * 0.98, 0.05, Math.sin(a1) * 0.98);
+      g.add(beam(p0, p1, 0.045, craneAlu), rod(p0, p0.clone().setY(0.3), 0.02, craneAlu), rod(p0.clone().setY(0.3), p1, 0.011, craneAlu));
+      g.add(mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), craneAlu, p0.x, p0.y, p0.z)); // node fittings
+    }
+    // tank saddles and girth straps, helium tank cradles
+    for (let k = 0; k < 3; k++) {
+      const a = Math.PI / 2 + k * Math.PI * 2 / 3, c = V3(Math.cos(a) * 0.55, 0.78, Math.sin(a) * 0.55);
+      g.add(mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.06, 20, 1, true), craneAlu, c.x, 0.46, c.z));
+      // outlet line: down from the tank's bottom, along the deck, out to the nearest two engine clusters
+      for (const j of [0, 1]) {
+        const ea = Math.PI / 4 + ((k + j) % 4) * Math.PI / 2, tipP = V3(Math.cos(ea) * 1.3, 0.38, Math.sin(ea) * 1.3);
+        g.add(tube([V3(c.x, 0.42, c.z), V3(c.x * 0.8, 0.37, c.z * 0.8), V3(Math.cos(ea) * 0.8, 0.37, Math.sin(ea) * 0.8), tipP], 0.012, craneAlu));
+      }
+      // instrumentation bosses and the fill/drain valve on top
+      g.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.06, 10), craneAlu, c.x, c.y + 0.37, c.z), mesh(new THREE.BoxGeometry(0.05, 0.04, 0.05), M.dark, c.x, c.y + 0.42, c.z));
+    }
+    for (const a of [Math.PI / 6 + Math.PI, -Math.PI / 6]) {
+      const c = V3(Math.cos(a) * 0.62, 0.48, Math.sin(a) * 0.62), ax = V3(-Math.sin(a), 0, Math.cos(a));
+      for (const s of [-0.16, 0.16]) { const m = mesh(new THREE.TorusGeometry(0.115, 0.01, 6, 24), craneAlu, c.x + ax.x * s, c.y, c.z + ax.z * s); g.add(lk(m, m.position.clone().add(ax))); }
+      g.add(tube([c.clone().addScaledVector(ax, 0.3), c.clone().addScaledVector(ax, 0.38).setY(0.42), V3(0, 0.4, 0)], 0.008, craneAlu)); // pressurant line to the regulator
+    }
+    g.add(mesh(new THREE.BoxGeometry(0.12, 0.08, 0.1), craneAlu, 0, 0.4, 0)); // pressure regulator panel
+    // underside: a quilted blanket over the deck, the avionics and power boxes bolted beneath, an IMU, pyro and cable boxes
+    // the underside: eight blanket panels, each its own quilt, sagging a little between the radial beams that carry the deck
+    for (let k = 0; k < 8; k++) {
+      const a0 = k / 8 * Math.PI * 2 + Math.PI / 8, pm = [mli, mli, silverFoil, mli, goldFoil, mli, mli, silverFoil][k];
+      g.add(mesh(new THREE.CylinderGeometry(0.89, 0.89, 0.016, 2, 1, false, a0 + 0.02, Math.PI / 4 - 0.04), pm, 0, 0.128 - (k % 3) * 0.006, 0));
+      const d = V3(Math.cos(a0), 0, Math.sin(a0));
+      g.add(beam(d.clone().multiplyScalar(0.2).setY(0.1), d.clone().multiplyScalar(0.95).setY(0.1), 0.045, craneAlu));
+    }
+    for (const [x, z, w, d, h, mat] of [[0.42, 0.2, 0.3, 0.22, 0.12, goldFoil], [-0.38, 0.32, 0.26, 0.2, 0.1, silverFoil], [0.3, -0.42, 0.22, 0.26, 0.11, mli], [-0.45, -0.1, 0.18, 0.16, 0.08, craneAlu], [0.05, 0.5, 0.2, 0.14, 0.09, M.dark]])
+      g.add(mesh(new THREE.BoxGeometry(w, h, d), mat, x, 0.12 - h / 2, z));
+    for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2; g.add(mesh(new THREE.BoxGeometry(0.03, 0.03, 0.05), M.dark, Math.cos(a) * 0.72, 0.105, Math.sin(a) * 0.72)); }
+    // black blankets over the deck between the tanks, more foil boxes
+    for (let k = 0; k < 3; k++) { const a = Math.PI / 2 + Math.PI / 3 + k * Math.PI * 2 / 3; g.add(mesh(new THREE.BoxGeometry(0.42, 0.05, 0.3), mli, Math.cos(a) * 0.52, 0.37, Math.sin(a) * 0.52).rotateY(-a)); }
+    g.add(mesh(new THREE.BoxGeometry(0.22, 0.12, 0.18), goldFoil, -0.05, 0.42, 0.42), mesh(new THREE.BoxGeometry(0.18, 0.1, 0.22), silverFoil, 0.42, 0.41, 0.1));
+    // cable harnesses along the beams, tie-wrapped
+    for (let k = 0; k < 4; k++) {
+      const a = Math.PI / 4 + k * Math.PI / 2, d = V3(Math.cos(a), 0, Math.sin(a)), n = V3(-d.z, 0, d.x);
+      const h0 = d.clone().multiplyScalar(0.62).setY(0.395).addScaledVector(n, 0.06), h1 = d.clone().multiplyScalar(1.3).setY(0.395).addScaledVector(n, 0.06);
+      g.add(tube([h0, h0.clone().lerp(h1, 0.5).setY(0.405), h1], 0.016, harness));
+      for (let i = 1; i < 6; i++) { const p = h0.clone().lerp(h1, i / 6); g.add(lk(mesh(new THREE.TorusGeometry(0.018, 0.004, 4, 10), M.white, p.x, p.y, p.z), p.clone().add(d))); }
+    }
+    // antennas: a UHF helix mast and a low-gain patch on top, the X-band horn
+    g.add(rod(V3(0.7, 0.33, -0.3), V3(0.7, 0.75, -0.3), 0.012, craneAlu), mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 12), M.white, 0.7, 0.86, -0.3));
+    g.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.02, 20), M.white, -0.66, 0.36, -0.36));
+    { const horn = mesh(new THREE.CylinderGeometry(0.07, 0.03, 0.14, 16, 1, true), craneAlu, -0.2, 0.42, -0.62); horn.rotation.x = -0.5; g.add(horn); }
+    // bolts round the deck's edge and the ring frame's nodes
+    for (let k = 0; k < 64; k++) { const a = k / 64 * Math.PI * 2, r = 0.9 / Math.cos(((a + Math.PI / 8) % (Math.PI / 4)) - Math.PI / 8) * 0.985; g.add(mesh(boltGeo, M.tung, Math.cos(a) * r, 0.349, Math.sin(a) * r)); }
+    // --- greebles: avionics boxes with connectors round the deck, cable runs from them to the centre, propellant-line valves
+    // and transducers, gussets at the beam roots, a harness tied round the ring frame
+    { let sd = 7; const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+      const mats = [goldFoil, silverFoil, craneAlu, M.dark, mli];
+      for (let k = 0; k < 22; k++) {
+        const a = rr() * Math.PI * 2, r = 0.45 + rr() * 0.42, w = 0.05 + rr() * 0.1, d = 0.04 + rr() * 0.08, h = 0.03 + rr() * 0.06, top = rr() < 0.55;
+        const y = top ? 0.345 + h / 2 : 0.12 - h / 2, x = Math.cos(a) * r, z = Math.sin(a) * r, m = mats[(rr() * mats.length) | 0];
+        if (top && Math.abs(Math.hypot(x - Math.cos(Math.PI / 2 + Math.round((a - Math.PI / 2) / (Math.PI * 2 / 3)) * Math.PI * 2 / 3) * 0.55, z - Math.sin(Math.PI / 2 + Math.round((a - Math.PI / 2) / (Math.PI * 2 / 3)) * Math.PI * 2 / 3) * 0.55)) < 0.4) continue; // not inside a tank
+        const bx = mesh(new THREE.BoxGeometry(w, h, d), m, x, y, z); bx.rotation.y = -a; g.add(bx);
+        const n = 1 + ((rr() * 3) | 0), out = V3(Math.cos(a), 0, Math.sin(a)), tg = V3(-Math.sin(a), 0, Math.cos(a));
+        for (let c = 0; c < n; c++) { const cp = V3(x, y, z).addScaledVector(tg, (c - (n - 1) / 2) * 0.022).addScaledVector(out, -w / 2 - 0.006);
+          const cn = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.016, 10), M.tung, cp.x, cp.y, cp.z); g.add(lk(cn, cp.clone().add(out)).rotateX(Math.PI / 2));
+          if (c === 0) g.add(tube([cp, cp.clone().addScaledVector(out, -0.06).setY(top ? 0.36 : 0.11), V3(Math.cos(a + 0.3) * 0.22, top ? 0.36 : 0.11, Math.sin(a + 0.3) * 0.22)], 0.006, harness)); }
+      }
+      for (let k = 0; k < 3; k++) { const a = Math.PI / 2 + k * Math.PI * 2 / 3, c = V3(Math.cos(a) * 0.55 * 0.8, 0.37, Math.sin(a) * 0.55 * 0.8);
+        g.add(mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.05, 12), craneAlu, c.x, c.y + 0.02, c.z), mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.05, 10), M.dark, c.x + 0.03, c.y + 0.04, c.z)); }
+      for (let k = 0; k < 4; k++) { const a = Math.PI / 4 + k * Math.PI / 2, d = V3(Math.cos(a), 0, Math.sin(a)), n = V3(-d.z, 0, d.x);
+        for (const sg of [-1, 1]) { const gp = d.clone().multiplyScalar(0.68).setY(0.3).addScaledVector(n, sg * 0.05); const gu = mesh(new THREE.BoxGeometry(0.012, 0.09, 0.12), craneAlu, gp.x, gp.y, gp.z); gu.rotation.y = -a; g.add(gu); } }
+      const ring = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * Math.PI * 2; ring.push(V3(Math.cos(a) * 0.93, 0.19 + 0.01 * Math.sin(a * 5), Math.sin(a) * 0.93)); }
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 120, 0.014, 6, true), harness));
+      for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2, p = V3(Math.cos(a) * 0.93, 0.19 + 0.01 * Math.sin(a * 5), Math.sin(a) * 0.93); g.add(lk(mesh(new THREE.TorusGeometry(0.016, 0.004, 4, 10), M.white, p.x, p.y, p.z), p.clone().add(V3(-Math.sin(a), 0, Math.cos(a))))); }
+    }
+    g.userData.plumes = plumes; g.userData.nozzles = nozzles;
+    return bakeAO(bake(g, o => o.userData.keep));
   }
   // the scout: a small four-rotor drone. A white composite shell over a gold-foil belly, a gimballed camera and two lights in
   // the nose, stereo navigation cameras underneath, folding carbon arms with bell motors and two-blade rotors, nav lights.
@@ -352,54 +660,156 @@ export function createEDL(ctx) {
   const shellMat = surfMat({ roughness: 0.45, metalness: 0, envMapIntensity: 0.6 }, `
     float pl = smoothstep(.003, .001, abs(vLP.z - .06)) + smoothstep(.003, .001, abs(abs(vLP.x) - .1)) * step(.06, vLP.y);
     diffuseColor.rgb = vec3(.78, .77, .74) * (1. - .35 * pl) * (.95 + .08 * vn3(vLP * 40.));
-    bH = -pl * .0008;`, '', surfU);
+    bH = -pl * .0008;
+    { // a film of dust settled on the top faces, and wear: scuffs and darker grime toward the edges and round the seams
+      float fw = max(length(fwidth(vLP)), 1e-5), up = smoothstep(.3, .95, normalize(vON).y);
+      float dn = vn3(vLP * 90.) * .6 + vn3(vLP * 260.) * .4 * (1. - smoothstep(.0015, .006, fw));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.6, .43, .3), up * smoothstep(.45, .85, dn) * .35);
+      float sc = smoothstep(.72, .8, vn3(vec3(vLP.x * 30., vLP.y * 400., vLP.z * 30.))) * (1. - smoothstep(.001, .004, fw));
+      diffuseColor.rgb *= 1. - sc * .12 - pl * .1 * vn3(vLP * 70.); rM += up * dn * .4;
+    }`, '', surfU);
+  const droneFoil = foil('.86, .6, .27', 75); // finer crinkle at the scout's scale
   const glass = new THREE.MeshStandardMaterial({ color: 0x050608, metalness: 0.2, roughness: 0.04, envMap: env, envMapIntensity: 2 });
-  const bladeGeo = (() => { // a tapered, slightly twisted blade, root at the origin, along +x
-    const s = new THREE.Shape(); s.moveTo(0, -0.008); s.bezierCurveTo(0.05, -0.02, 0.13, -0.017, 0.19, -0.007); s.lineTo(0.19, 0.004); s.bezierCurveTo(0.12, 0.012, 0.05, 0.016, 0, 0.008);
-    const gm = new THREE.ExtrudeGeometry(s, { depth: 0.003, bevelEnabled: false }); gm.rotateX(-Math.PI / 2);
-    const p = gm.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), tw = 0.35 * (1 - x / 0.19); const z = p.getZ(i), y = p.getY(i); p.setY(i, y * Math.cos(tw) - z * Math.sin(tw)); p.setZ(i, y * Math.sin(tw) + z * Math.cos(tw)); }
-    gm.computeVertexNormals(); return gm;
+  const bladeGeo = (() => { // a cambered airfoil (NACA 4-digit form) along +x from the hub, chord tapering, twisted 24° at the root to 6° at the tip
+    const S = 16, C = 9, pos = [], idx = [];
+    for (let i = 0; i <= S; i++) {
+      const f = i / S, x = 0.016 + f * 0.174;
+      const chord = (0.031 - 0.013 * f) * (f > 0.82 ? 0.25 + 0.75 * Math.sqrt(Math.max(0, 1 - ((f - 0.82) / 0.18) ** 2)) : 1);
+      const tw = 0.42 - 0.32 * f, th = 0.13 - 0.05 * f;
+      for (let k = 0; k < C * 2; k++) {
+        const up = k < C, xc = up ? 0.5 - 0.5 * Math.cos(Math.PI * k / (C - 1)) : 0.5 + 0.5 * Math.cos(Math.PI * (k - C) / (C - 1));
+        const yt = 5 * th * (0.2969 * Math.sqrt(xc) - 0.126 * xc - 0.3516 * xc * xc + 0.2843 * xc ** 3 - 0.1036 * xc ** 4);
+        const yc = 0.05 * (xc < 0.4 ? (0.8 * xc - xc * xc) / 0.16 : (0.2 + 0.8 * xc - xc * xc) / 0.36);
+        const yy = (yc + (up ? yt : -yt)) * chord, zz = (xc - 0.25) * chord;
+        pos.push(x, yy * Math.cos(tw) + zz * Math.sin(tw), -yy * Math.sin(tw) + zz * Math.cos(tw));
+      }
+    }
+    for (let i = 0; i < S; i++) for (let k = 0; k < C * 2; k++) { const a = i * C * 2 + k, b = i * C * 2 + (k + 1) % (C * 2), c = a + C * 2, d = b + C * 2; idx.push(a, b, c, b, d, c); }
+    const gm = new THREE.BufferGeometry(); gm.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gm.setIndex(idx); gm.computeVertexNormals(); return gm;
   })();
+  // carbon-fibre tubes: a 2x2 twill of 2.5 mm tows under clear coat, the tows catching the light by their direction
+  const weaveMat = surfMat({ roughness: 0.28, metalness: 0.15, envMapIntensity: 0.9 }, `
+    float fw = max(length(fwidth(vLP)), 1e-5), aa = 1. - smoothstep(.0007, .0028, fw);
+    vec2 q = vec2(atan(vLP.z, vLP.x) * .015, vLP.y) / .0025, cq = floor(q), f2 = fract(q);
+    float tw = mod(cq.x + cq.y, 4.) < 2. ? 1. : 0., edge = min(min(f2.x, 1. - f2.x), min(f2.y, 1. - f2.y));
+    diffuseColor.rgb = vec3(.03, .032, .036) * (1. + aa * (tw * .9 - .2 + smoothstep(0., .18, edge) * .25));
+    rM = 1. - aa * tw * .3; bH = aa * smoothstep(0., .25, edge) * .00012;`, '', surfU);
+  // motor bells: dark anodised aluminium with cooling windows round the side and spokes on top, the copper windings showing through
+  const bellMat = surfMat({ roughness: 0.35, metalness: 0.8, envMapIntensity: 0.8 }, `
+    float fw = max(length(fwidth(vLP)), 1e-5), ang = atan(vLP.z, vLP.x), r = length(vLP.xz);
+    float slot = lineAA(abs(fract(ang / 6.2831853 * 14.) - .5) * r * 6.2831853 / 14., .0035, fw) * step(abs(vLP.y), .009) * step(.03, r);
+    float spoke = 1. - lineAA(abs(fract(ang / 6.2831853 * 6.) - .5) * r * 6.2831853 / 6., .0045, fw);
+    spoke *= step(.0155, vLP.y) * smoothstep(.011, .013, r) * smoothstep(.029, .027, r);
+    float hole = max(slot, spoke);
+    diffuseColor.rgb = mix(vec3(.16, .16, .18) * (.9 + .2 * vn3(vLP * 300.)), vec3(.32, .16, .07), hole);
+    rM = mix(1., 1.8, hole); bH = -hole * .0008;`, '', surfU);
+  const decal = (w, h, draw) => { // a printed label: canvas texture, mipmapped and anisotropic
+    const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, metalness: 0, envMap: env, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -2 });
+  };
+  const idLabel = decal(512, 256, (x, w, h) => {
+    x.fillStyle = '#e8e5dd'; x.fillRect(0, 0, w, h); x.fillStyle = '#1a1a1a';
+    x.font = 'bold 54px Inter, Helvetica, sans-serif'; x.fillText('ARES-7 SCOUT', 22, 70);
+    x.font = '28px "Share Tech Mono", monospace'; x.fillText('FLIGHT MODEL FM-2   S/N 0007', 24, 118); x.fillText('MASS 1.92 kg   CG REF A', 24, 152);
+    for (let i = 0; i < 60; i++) { const bw = 2 + (i * 7919 % 5); x.fillRect(24 + i * 7.4, 178, bw, 54); }
+    x.strokeStyle = '#1a1a1a'; x.lineWidth = 6; x.strokeRect(3, 3, w - 6, h - 6);
+  });
+  const warnLabel = decal(256, 96, (x, w, h) => {
+    x.fillStyle = '#e3b21c'; x.fillRect(0, 0, w, h); x.fillStyle = '#141414';
+    x.beginPath(); x.moveTo(48, 14); x.lineTo(84, 80); x.lineTo(12, 80); x.closePath(); x.fill();
+    x.fillStyle = '#e3b21c'; x.font = 'bold 44px Inter, sans-serif'; x.fillText('!', 41, 74);
+    x.fillStyle = '#141414'; x.font = 'bold 24px Inter, sans-serif'; x.fillText('ROTATING', 98, 44); x.fillText('BLADES', 98, 74);
+  });
+  const portLabel = decal(128, 64, (x, w, h) => { x.fillStyle = '#2a2a2c'; x.fillRect(0, 0, w, h); x.fillStyle = '#d9d6cf'; x.font = 'bold 20px "Share Tech Mono", monospace'; x.fillText('SVC  J3', 14, 26); x.fillText('ARM  J4', 14, 52); });
   function makeDrone() {
     const g = new THREE.Group(), arms = [], rotors = [];
     const carbon = surfMat({ roughness: 0.4, metalness: 0.3 }, `
       diffuseColor.rgb = vec3(.035, .036, .04) * (.85 + .3 * vn3(vLP * 60.)); rM = .9;`, '', surfU);
     // belly in foil, shell on top, battery radiator fins at the back
-    g.add(mesh(roundBox(0.34, 0.44, 0.09, 0.07, 0.02), goldFoil, 0, -0.01, 0));
+    g.add(mesh(roundBox(0.34, 0.44, 0.09, 0.07, 0.02), droneFoil, 0, -0.01, 0));
     g.add(mesh(roundBox(0.31, 0.4, 0.07, 0.065, 0.025), shellMat, 0, 0.06, 0.005));
     for (let i = 0; i < 5; i++) g.add(mesh(new THREE.BoxGeometry(0.2, 0.05, 0.004), M.alu, 0, 0.0, 0.225 + i * 0.012));
     // top: radio puck and whip, vents
-    g.add(mesh(new THREE.CylinderGeometry(0.035, 0.038, 0.016, 20), M.white, 0.06, 0.103, 0.08), mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.12, 6), M.dark, -0.08, 0.15, 0.12));
-    for (let i = 0; i < 3; i++) g.add(mesh(new THREE.BoxGeometry(0.08, 0.006, 0.012), M.dark, -0.04, 0.097, -0.06 + i * 0.022));
+    g.add(mesh(new THREE.CylinderGeometry(0.035, 0.038, 0.016, 32), M.white, 0.06, 0.103, 0.08), mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.002, 32), M.dark, 0.06, 0.1115, 0.08));
+    g.add(mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.012, 14), M.alu, -0.08, 0.101, 0.12), mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.02, 10), M.dark, -0.08, 0.117, 0.12));
+    for (let i = 0; i < 8; i++) g.add(mesh(new THREE.TorusGeometry(0.0042, 0.0009, 4, 10), M.tung, -0.08, 0.129 + i * 0.0026, 0.12).rotateX(Math.PI / 2));
+    g.add(mesh(new THREE.CylinderGeometry(0.0018, 0.0018, 0.09, 6), M.dark, -0.08, 0.186, 0.12), mesh(new THREE.SphereGeometry(0.0035, 8, 6), M.dark, -0.08, 0.232, 0.12));
+    g.add(mesh(new THREE.BoxGeometry(0.03, 0.004, 0.03), M.white, 0.1, 0.098, -0.12), mesh(new THREE.BoxGeometry(0.02, 0.0015, 0.02), droneFoil, 0.1, 0.1005, -0.12));
+    // cooling grille: a recessed frame with louvres
+    g.add(mesh(new THREE.BoxGeometry(0.094, 0.004, 0.066), M.dark, -0.04, 0.0955, -0.038));
+    for (let i = 0; i < 7; i++) { const lv = mesh(new THREE.BoxGeometry(0.084, 0.0016, 0.007), M.alu, -0.04, 0.0975, -0.064 + i * 0.0087); lv.rotation.x = 0.5; g.add(lv); }
+    // printed labels: ID plate on the top, a warning on each side, the service-port label by the connectors
+    { const lb = mesh(new THREE.PlaneGeometry(0.084, 0.042), idLabel, -0.065, 0.0952, 0.1); lb.rotation.x = -Math.PI / 2; g.add(lb); }
+    for (const sx of [-1, 1]) { const wl = mesh(new THREE.PlaneGeometry(0.05, 0.019), warnLabel, sx * 0.1905, -0.01, -0.08); wl.rotation.y = sx * Math.PI / 2; g.add(wl); }
+    { const pl = mesh(new THREE.PlaneGeometry(0.034, 0.017), portLabel, 0.1905, -0.012, 0.075); pl.rotation.y = Math.PI / 2; g.add(pl); }
+    // service connectors on the right flank: circular mil-spec plugs with knurled collars and a dust cap on a lanyard
+    for (const [zz, r] of [[0.035, 0.011], [0.06, 0.008]]) {
+      const c1 = mesh(new THREE.CylinderGeometry(r * 1.25, r * 1.25, 0.004, 6), M.alu, 0.192, -0.012, zz); c1.rotation.z = Math.PI / 2; g.add(c1);
+      const c2 = mesh(new THREE.CylinderGeometry(r, r, 0.01, 20), M.dark, 0.198, -0.012, zz); c2.rotation.z = Math.PI / 2; g.add(c2);
+      const c3 = mesh(new THREE.CylinderGeometry(r * 0.75, r * 0.75, 0.002, 20), M.tung, 0.2035, -0.012, zz); c3.rotation.z = Math.PI / 2; g.add(c3);
+    }
+    g.add(tube([V3(0.2, -0.012, 0.047), V3(0.21, -0.03, 0.05), V3(0.206, -0.04, 0.06)], 0.0011, M.dark));
     // nose: gimbal yoke, camera ball, lens; two lights; stereo navigation cameras looking down
     const gim = new THREE.Group(); gim.position.set(0, -0.03, -0.235);
     gim.add(mesh(new THREE.BoxGeometry(0.012, 0.07, 0.05), M.alu, -0.058, 0.01, 0), mesh(new THREE.BoxGeometry(0.012, 0.07, 0.05), M.alu, 0.058, 0.01, 0), mesh(new THREE.BoxGeometry(0.128, 0.012, 0.05), M.alu, 0, 0.045, 0));
     gim.add(mesh(new THREE.SphereGeometry(0.05, 24, 16), carbon));
     const lens = mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.03, 24), M.alu, 0, 0, -0.045); lens.rotation.x = Math.PI / 2; gim.add(lens);
-    const lg = mesh(new THREE.CircleGeometry(0.022, 24), glass, 0, 0, -0.0605); lg.rotation.y = Math.PI; gim.add(lg);
+    const lg = mesh(new THREE.CircleGeometry(0.022, 32), glass, 0, 0, -0.0605); lg.rotation.y = Math.PI; gim.add(lg);
+    gim.add(mesh(new THREE.TorusGeometry(0.0235, 0.002, 6, 32), M.dark, 0, 0, -0.0605), mesh(new THREE.TorusGeometry(0.012, 0.0012, 6, 24), M.tung, 0, 0, -0.058));
+    for (let b = 0; b < 4; b++) { const a = b / 4 * Math.PI * 2 + 0.4; gim.add(mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.002, 6), M.tung, Math.cos(a) * 0.04, Math.sin(a) * 0.04, -0.0455).rotateX(Math.PI / 2)); }
     g.add(gim);
     for (const sx of [-0.1, 0.1]) { g.add(mesh(new THREE.BoxGeometry(0.05, 0.03, 0.012), M.dark, sx, -0.02, -0.222)); const l = mesh(new THREE.CircleGeometry(0.014, 16), new THREE.MeshBasicMaterial({ color: 0xfff4dd }), sx, -0.02, -0.2285); l.rotation.y = Math.PI; g.add(l); }
-    for (const sx of [-0.035, 0.035]) { const c = mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.02, 12), M.dark, sx, -0.06, -0.15); g.add(c); g.add(mesh(new THREE.CircleGeometry(0.008, 12), glass, sx, -0.0705, -0.15).rotateX(Math.PI / 2)); }
+    for (const sx of [-0.035, 0.035]) { const c = mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.02, 12), M.dark, sx, -0.06, -0.15); g.add(c); g.add(mesh(new THREE.CircleGeometry(0.008, 20), glass, sx, -0.0705, -0.15).rotateX(Math.PI / 2), mesh(new THREE.TorusGeometry(0.0095, 0.0015, 6, 20), M.alu, sx, -0.0705, -0.15).rotateX(Math.PI / 2)); }
     // landing legs
-    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const a = V3(sx * 0.11, -0.05, sz * 0.15), b = V3(sx * 0.15, -0.15, sz * 0.19); g.add(rod(a, b, 0.006, M.alu), mesh(new THREE.SphereGeometry(0.012, 10, 8), M.dark, b.x, b.y, b.z)); }
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const a = V3(sx * 0.11, -0.04, sz * 0.15), m = V3(sx * 0.14, -0.1, sz * 0.18), b = V3(sx * 0.155, -0.155, sz * 0.195);
+      g.add(tube([a, m, b], 0.0055, carbon), mesh(new THREE.BoxGeometry(0.03, 0.014, 0.024), M.alu, a.x, a.y + 0.004, a.z));
+      g.add(rod(a.clone().lerp(m, 0.3), a.clone().lerp(m, 0.75), 0.0085, M.dark));
+      const ft = mesh(new THREE.SphereGeometry(0.013, 14, 10), M.dark, b.x, b.y - 0.004, b.z); ft.scale.y = 0.6; g.add(ft);
+    }
     const bladeMat = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.35, metalness: 0.2, transparent: true, opacity: 1, envMap: env, side: THREE.DoubleSide });
     const discMat = new THREE.MeshBasicMaterial({ color: 0x26262a, transparent: true, opacity: 0, depthWrite: false });
     for (let k = 0; k < 4; k++) {
       const a = Math.PI / 4 + k * Math.PI / 2, hinge = new THREE.Group();
       hinge.position.set(Math.cos(a) * 0.14, 0.02, Math.sin(a) * 0.17); hinge.rotation.y = -a;
       hinge.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.045, 14), M.alu)); // hinge knuckle
-      const arm = mesh(new THREE.CylinderGeometry(0.012, 0.017, 0.34, 12), carbon, 0.18, 0, 0); arm.rotation.z = Math.PI / 2; hinge.add(arm);
+      const arm = mesh(new THREE.CylinderGeometry(0.012, 0.017, 0.34, 18), weaveMat, 0.18, 0, 0); arm.rotation.z = Math.PI / 2; hinge.add(arm);
       // bell motor: stator mount, spinning bell with cooling slots
-      hinge.add(mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.02, 20), M.dark, 0.36, 0.005, 0), mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.032, 20), M.alu, 0.36, 0.031, 0), mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.02, 10), M.dark, 0.36, 0.055, 0));
+      hinge.add(mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.02, 20), M.dark, 0.36, 0.005, 0), mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.032, 40), bellMat, 0.36, 0.031, 0), mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.02, 10), M.dark, 0.36, 0.055, 0));
       // nav light under the motor: red on the left, green on the right
       hinge.add(mesh(new THREE.SphereGeometry(0.009, 10, 8), new THREE.MeshBasicMaterial({ color: Math.cos(a) < 0 ? 0xff3020 : 0x30ff60 }), 0.36, -0.012, 0));
       const rotor = new THREE.Group(); rotor.position.set(0.36, 0.068, 0);
       for (const s of [0, Math.PI]) { const b = new THREE.Mesh(bladeGeo, bladeMat); b.rotation.y = s; if (k % 2) b.scale.z = -1; rotor.add(b); }
+      rotor.add(mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.012, 20), M.dark), mesh(new THREE.SphereGeometry(0.011, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.alu, 0, 0.006, 0));
+      for (const sx of [-0.01, 0.01]) rotor.add(mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 0.003, 8), M.tung, sx, 0.0065, 0.008));
       const disc = new THREE.Mesh(new THREE.CircleGeometry(0.19, 32), discMat); disc.rotation.x = -Math.PI / 2; rotor.add(disc);
       hinge.add(rotor); g.add(hinge); arms.push(hinge); rotors.push(rotor);
     }
+    // --- finer parts: a seam trim between shell and belly, screws, a hatch with latches, a lidar puck and a sun sensor,
+    // a nose sensor bar, motor wiring along the arms, arm braces and hinge locks, status LEDs and an orange ID stripe
+    g.add(mesh(roundBox(0.325, 0.415, 0.012, 0.068, 0.004), M.dark, 0, 0.03, 0.003));
+    for (const [x, z] of [[-0.13, -0.17], [0.13, -0.17], [-0.13, 0.17], [0.13, 0.17], [0, -0.18], [0, 0.18], [-0.14, 0], [0.14, 0]]) g.add(mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.004, 8), M.alu, x, 0.099, z));
+    g.add(mesh(new THREE.BoxGeometry(0.12, 0.004, 0.1), M.white, 0.02, 0.1, -0.02));
+    for (const x of [-0.035, 0.075]) g.add(mesh(new THREE.BoxGeometry(0.012, 0.006, 0.016), M.alu, x, 0.102, -0.075));
+    g.add(mesh(new THREE.BoxGeometry(0.31, 0.003, 0.02), new THREE.MeshStandardMaterial({ color: 0xd2561c, roughness: 0.5 }), 0, 0.0975, 0.15));
+    g.add(mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.03, 20), M.dark, 0, -0.072, 0.05), mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 20), glass, 0, -0.092, 0.05));
+    g.add(mesh(new THREE.BoxGeometry(0.03, 0.01, 0.03), M.white, 0.1, 0.104, 0.15), mesh(new THREE.BoxGeometry(0.018, 0.004, 0.018), glass, 0.1, 0.11, 0.15));
+    g.add(mesh(new THREE.BoxGeometry(0.16, 0.022, 0.02), M.dark, 0, 0.035, -0.215));
+    for (const x of [-0.05, 0, 0.05]) g.add(mesh(new THREE.CircleGeometry(0.006, 12), glass, x, 0.035, -0.2255).rotateY(Math.PI));
+    for (const [x, c] of [[-0.06, 0x30ff60], [0.06, 0x20a0ff]]) g.add(mesh(new THREE.SphereGeometry(0.005, 8, 6), new THREE.MeshBasicMaterial({ color: c }), x, 0.06, 0.225));
+    for (const h of arms) {
+      h.add(tube([V3(0.02, -0.015, 0), V3(0.18, -0.019, 0), V3(0.345, -0.012, 0)], 0.0035, harness));       // motor wires
+      h.add(rod(V3(0.02, -0.03, 0.0), V3(0.16, -0.012, 0), 0.004, M.alu));                                     // brace
+      h.add(mesh(new THREE.BoxGeometry(0.03, 0.012, 0.03), M.alu, 0.03, 0.022, 0));                             // hinge lock
+      h.add(mesh(new THREE.CylinderGeometry(0.022, 0.016, 0.03, 14), M.dark, 0.36, -0.022, 0));                 // motor mount
+      h.add(mesh(new THREE.BoxGeometry(0.045, 0.012, 0.026), M.dark, 0.075, -0.024, 0));                       // ESC under the arm
+      for (let f = 0; f < 6; f++) h.add(mesh(new THREE.BoxGeometry(0.04, 0.006, 0.0014), M.alu, 0.075, -0.033, -0.01 + f * 0.004)); // its heatsink fins
+      for (const cx of [0.13, 0.22, 0.3]) h.add(mesh(new THREE.TorusGeometry(0.0155, 0.0016, 4, 14), M.dark, cx, -0.002, 0).rotateY(Math.PI / 2));     // cable clips
+      for (let b = 0; b < 4; b++) { const a = b / 4 * Math.PI * 2 + 0.785; h.add(mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.002, 6), M.tung, 0.36 + Math.cos(a) * 0.006, 0.066, Math.sin(a) * 0.006)); }
+    }
     g.userData = { arms, rotors, bladeMat, discMat, spin: 0 };
-    return g;
+    return bakeAO(bake(g, o => arms.includes(o)));
   }
   function setDrone(d, unfold, rpm, dt) { // unfold 0 folded up .. 1 flying; rpm 0..1
     const u = d.userData;
@@ -407,44 +817,72 @@ export function createEDL(ctx) {
     u.spin += rpm * dt * 140; u.rotors.forEach((r, k) => { r.rotation.y = u.spin * (k % 2 ? 1 : -1); });
     u.bladeMat.opacity = 1 - sstep(0.35, 0.8, rpm); u.discMat.opacity = sstep(0.3, 0.8, rpm) * 0.35;
   }
-  // parachute: a 21.5 m disk-gap-band in red and white gores, its lines gathered to a single riser
-  const chuteU = { inflate: { value: 0 }, pack: { value: 1 }, time: U.time };
-  const chuteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, side: THREE.DoubleSide, envMap: env, envMapIntensity: 0.3 });
+  // parachute: a 21.5 m disk-gap-band (about 16 m across inflated) in orange and white gores, 80 lines gathered to one riser.
+  // Inflation is crown first, as in the flight footage: the ram air runs up the streamer and blows a bulb at the apex, the bulb
+  // swells down the canopy with the mouth still pinched (a squid), then the skirt snaps open; after it the canopy breathes (area pulsing at ~2 Hz while still
+  // supersonic) and lobes a little. Between the radial tapes the fabric bulges out, and the band's hem scallops between lines.
+  const CHUTE = { R: 7.9, Rh: 7.6, D: 7.9, gores: 80 };
+  const chuteU = { inflate: { value: 0 }, pack: { value: 1 }, breath: { value: 0 }, time: U.time };
+  const CHUTE_GLSL = `
+    float chH(vec3 p){ return clamp(-p.y / ${CHUTE.D.toFixed(2)}, 0., 1.); }
+    float chFl(float h){ return clamp(inflate * 1.7 - h * .7, 0., max(inflate, 0.)); }    // crown first, skirt last
+    float chBr(float h, float a){ return 1. + breath * sin(time * 13.8 + h * 1.2) + .025 * inflate * sin(a * 2. + time * 2.3) + .015 * inflate * sin(a * 3. - time * 3.1); }
+    float chGx(float a){ return 2. * fract(a / 6.2831853 * ${CHUTE.gores}.) - 1.; }`;
+  const chuteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, side: THREE.DoubleSide, envMap: env, envMapIntensity: 0.3 });
   chuteMat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, chuteU);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float inflate, pack, time; varying vec3 vLP; ${NOISE}`)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float inflate, pack, breath, time; varying vec3 vLP; ${NOISE} ${CHUTE_GLSL}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        { float a = atan(position.z, position.x), x = chGx(a), fl = chFl(chH(position));
+          objectNormal = normalize(objectNormal + vec3(-sin(a), 0., cos(a)) * x * .9 * fl); }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vLP = position;
-        float ang = atan(position.z, position.x), f = inflate;
-        float breathe = 1. + .035 * sin(time * 2.6 + ang * 3.) * f;
-        // packed in its bag (pack = 1), then stripped out to a streamer hanging from the apex, then inflated
-        transformed.xz *= mix(mix(.06, .03, pack), 1., f) * breathe;
-        transformed.y = mix(position.y * mix(1.5, .22, pack), position.y, f);
-        transformed += normal * (vn3(vec3(position.xz * .5, time * 1.5)) - .5) * .35 * f;`);
+        float ang = atan(position.z, position.x), h = chH(position), fl = chFl(h), x = chGx(ang), bul = 1. - x * x;
+        // in the bag (pack = 1), stripped out to a long streamer, then filling from the mouth up
+        float rs = mix(mix(.05, .025, pack), 1., fl) * chBr(h, ang);
+        transformed.xz = position.xz * rs + normalize(position.xz + 1e-4) * bul * .17 * fl * smoothstep(.0, .1, h);
+        transformed.y = mix(position.y * mix(1.6, .22, pack), position.y, clamp(inflate * 1.3, 0., 1.)) + bul * .5 * smoothstep(.94, 1., h) * fl;
+        // flutter while it fills, a slow ripple after
+        float fz = fl * (1. - fl) * 4. * step(inflate, 1.);
+        transformed += normal * (vn3(vec3(position.xz * .9, time * (3. + 30. * fz))) - .5) * (.12 * inflate + .9 * fz);
+        transformed.xz *= 1. + fz * .12 * sin(ang * 2. + 1.3 + h * 3.);   // fills a little lopsided`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vLP; ${NOISE}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float ang = atan(vLP.z, vLP.x) / 6.2831853 + .5, gore = floor(ang * 80.);
-        float rr = length(vLP.xz), band = step(vLP.y, -2.2);
-        float ring = band > .5 ? 9. : floor(rr / 2.6);
-        float red = step(.55, h13(vec3(gore, ring, 7.)));
-        vec3 c = mix(vec3(.95, .93, .9), vec3(.78, .14, .08), red);
-        float seam = smoothstep(.04, 0., abs(fract(ang * 80.) - .5) - .46);
-        diffuseColor.rgb = c * (1. - seam * .3);`);
+        float ang = atan(vLP.z, vLP.x) / 6.2831853 + .5, gore = floor(ang * ${CHUTE.gores}.), gx = fract(ang * ${CHUTE.gores}.);
+        float rr = length(vLP.xz), band = step(vLP.y, -5.);
+        float ring = band > .5 ? 9. : floor(rr / 2.);
+        float red = step(.5, h13(vec3(gore, ring, 7.))) * step(.9, rr);
+        vec3 c = mix(vec3(.93, .91, .87), vec3(.86, .3, .1), red);
+        // radial tapes on the seams, circumferential tapes at the ring joins, the vent band
+        float tape = max(smoothstep(.12, .02, min(gx, 1. - gx)), smoothstep(.1, .02, abs(fract(rr / 2.) - .5) * 2. * (1. - band)));
+        tape = max(tape, band * smoothstep(.12, .03, min(abs(vLP.y + 5.05), abs(vLP.y + ${(-CHUTE.D).toFixed(2)} * -1.) )));
+        diffuseColor.rgb = mix(c, vec3(.96, .95, .92), tape * .7);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        // the fabric is thin: lit through by the bright sky behind it (the tapes, doubled, block more)
+        totalEmissiveRadiance += diffuseColor.rgb * .32 * (1. - tape * .5);`);
   };
   function makeChute() {
     const g = new THREE.Group();
-    // canopy apex at y=0 (vent), disk down to y≈-2, gap, then the band
-    const disk = new THREE.Mesh(lathe([[0.45, 0.02], [2.5, -0.18], [5, -0.75], [7.5, -1.6], [9.4, -2.05]], 80), chuteMat);
-    const bandG = new THREE.Mesh(lathe([[9.7, -2.45], [9.8, -3.4], [9.7, -4.4]], 80), chuteMat);
-    const lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xd8d0c4, transparent: true, opacity: 0.55 }));
-    const lp = new Float32Array(80 * 2 * 3 + 6); lines.geometry.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+    // apex vent at y=0; the disk domes down to y=-4.6, a gap, then the band from -5.0 to the hem at -7.9
+    const diskP = []; for (let i = 0; i <= 16; i++) { const t = i / 16, a = t * 1.22; diskP.push([0.55 + Math.sin(a) * 7.4 / Math.sin(1.22), -(1 - Math.cos(a)) * 4.6 / (1 - Math.cos(1.22))]); }
+    const bandP = []; for (let i = 0; i <= 6; i++) { const t = i / 6; bandP.push([lerp(7.95, CHUTE.Rh, t * t), lerp(-5.0, -CHUTE.D, t)]); }
+    const disk = new THREE.Mesh(lathe(diskP, CHUTE.gores * 4), chuteMat), bandG = new THREE.Mesh(lathe(bandP, CHUTE.gores * 4), chuteMat);
+    disk.frustumCulled = bandG.frustumCulled = false;
+    const lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xcfc6b8, transparent: true, opacity: 0.3 }));
+    const lp = new Float32Array(CHUTE.gores * 12); lines.geometry.setAttribute('position', new THREE.BufferAttribute(lp, 3));
     add(g, disk, bandG, lines);
     g.userData = { lines, lp };
     return g;
   }
-  function setChute(c, inflate, conf, pack) { // conf: confluence point in chute-local space (the riser's top); same mapping as the shader
-    const { lines, lp } = c.userData, f = inflate, s = lerp(lerp(0.06, 0.03, pack), 1, f), yb = lerp(-4.4 * lerp(1.5, 0.22, pack), -4.4, f);
-    for (let k = 0; k < 80; k++) { const a = k / 80 * Math.PI * 2; lp.set([Math.cos(a) * 9.7 * s, yb, Math.sin(a) * 9.7 * s, conf.x, conf.y, conf.z], k * 6); }
+  function setChute(c, inflate, conf, pack, snake) { // conf: the confluence in chute-local space; mirrors the shader at the hem (h = 1, on the seams)
+    const { lines, lp } = c.userData, f = inflate, t = U.time.value, br = chuteU.breath.value;
+    const hf = clamp(f * 1.7 - 0.7, 0, Math.max(f, 0)); // the hem's fill (chFl at h = 1)
+    const rs = lerp(lerp(0.05, 0.025, pack), 1, hf), yb = lerp(-CHUTE.D * lerp(1.6, 0.22, pack), -CHUTE.D, clamp(f * 1.3, 0, 1));
+    for (let k = 0; k < CHUTE.gores; k++) {
+      const a = (k / CHUTE.gores - 0.5) * Math.PI * 2, s = rs * (1 + br * Math.sin(t * 13.8 + 1.2) + 0.025 * f * Math.sin(a * 2 + t * 2.3) + 0.015 * f * Math.sin(a * 3 - t * 3.1));
+      const hx = Math.cos(a) * CHUTE.Rh * s, hz = Math.sin(a) * CHUTE.Rh * s, mx = (hx + conf.x) / 2 + snake.x, my = (yb + conf.y) / 2 + snake.y, mz = (hz + conf.z) / 2 + snake.z;
+      lp.set([hx, yb, hz, mx, my, mz, mx, my, mz, conf.x, conf.y, conf.z], k * 12);
+    }
     lines.geometry.attributes.position.needsUpdate = true; lines.geometry.computeBoundingSphere();
   }
   // plasma. At 5.5 km/s the CO2 ahead of the shield is compressed into a shock layer a few tens of centimetres thick and heated
@@ -497,7 +935,8 @@ export function createEDL(ctx) {
         if (disc > 0. && abs(a) > 1e-5) { float s = sqrt(disc), ta = (-b - s) / (2. * a), tb = (-b + s) / (2. * a); if (ta > tb) { float x = ta; ta = tb; tb = x; }
           if (a > 0.) { t0 = max(t0, ta); t1 = min(t1, tb); } else if (t1 > tb - .01) t0 = max(t0, tb); else t1 = min(t1, ta); }
         if (t1 <= t0) discard;
-        const int N = 12; float dt = (t1 - t0) / float(N), j = fract(ign(gl_FragCoord.xy) + time * 7.13);
+        // the dither is fixed to the screen, not re-rolled each frame: with no history to average it, a moving dither crawls
+        const int N = 18; float dt = (t1 - t0) / float(N), j = ign(gl_FragCoord.xy);
         vec3 L = vec3(0.); float T = 1.;
         for (int i = 0; i < N; i++){
           vec3 p = ro + rd * (t0 + (float(i) + j) * dt);
@@ -534,7 +973,8 @@ export function createEDL(ctx) {
         vec3 p = vec3(cos(a) * r, -0.2, sin(a) * r) + vec3(cos(a), 0., sin(a)) * age * (2. + seed.z * 3.) + vec3(0., 1., 0.) * age * (45. + seed.w * 60.);
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         vA = (1. - age) * heat * step(.7, seed.z + heat * .25);
-        gl_PointSize = max(1., (.04 + seed.w * .1) * scale / -mv.z); gl_Position = projectionMatrix * mv;
+        float ps = (.04 + seed.w * .1) * scale / -mv.z; vA *= min(1., ps * ps / 2.25); // under a pixel and a half they fade rather than flicker
+        gl_PointSize = max(1.5, ps); gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `uniform float cool; varying float vA; void main(){ float d = length(gl_PointCoord - .5); gl_FragColor = vec4(mix(vec3(1., .7, .35), vec3(.85, .9, 1.), cool) * vA * (1. - .5 * cool) * smoothstep(.5, .0, d) * 1.2, 1.); }`,
   });
@@ -542,8 +982,14 @@ export function createEDL(ctx) {
   // RCS thruster puffs and pyro puffs: a few soft additive sprites reused
   const puffMat = new THREE.ShaderMaterial({
     uniforms: {}, transparent: true, depthWrite: false,
-    vertexShader: `attribute float alpha; attribute float size; varying float vA; void main(){ vA = alpha; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_PointSize = size * 700. / -mv.z; gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `varying float vA; void main(){ float d = length(gl_PointCoord - .5); gl_FragColor = vec4(vec3(.92, .9, .88), vA * smoothstep(.5, .1, d)); }`,
+    // pyro smoke: torn, lumpy, grey-brown, thinning fast; each puff its own shape (seeded by where it is)
+    vertexShader: `attribute float alpha; attribute float size; varying float vA, vS; void main(){ vA = alpha; vS = fract(sin(dot(position, vec3(12.9, 78.2, 37.7))) * 4375.); vec4 mv = modelViewMatrix * vec4(position, 1.); gl_PointSize = size * 700. / -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `varying float vA, vS; ${NOISE}
+      void main(){ vec2 q = gl_PointCoord - .5; float d = length(q);
+        float n = vn3(vec3(q * 5., vS * 50.)) * .55 + vn3(vec3(q * 11., vS * 50. + 3.)) * .3 + vn3(vec3(q * 23., vS * 50. + 7.)) * .15;
+        float a = smoothstep(.5, .15, d + (n - .5) * .55) * smoothstep(.3, .7, n + (.5 - d) * .6);
+        vec3 c = mix(vec3(.42, .39, .36), vec3(.75, .72, .68), n) * (.8 + .3 * (-q.y));
+        gl_FragColor = vec4(c, vA * a); }`,
   });
   const PUFFS = 64, puffGeo = new THREE.BufferGeometry();
   puffGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PUFFS * 3), 3)); puffGeo.setAttribute('alpha', new THREE.BufferAttribute(new Float32Array(PUFFS), 1)); puffGeo.setAttribute('size', new THREE.BufferAttribute(new Float32Array(PUFFS), 1));
@@ -559,27 +1005,36 @@ export function createEDL(ctx) {
   const plasmaGroup = add(new THREE.Group(), wake, sparks);
   stack.add(shock); // the shock layer stands off the shield itself, so it tilts with the vehicle's angle of attack
   const chute = makeChute(); chute.visible = false;
-  const riser = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V3(), V3()]), new THREE.LineBasicMaterial({ color: 0xd8d0c4, transparent: true, opacity: 0.7 }));
+  const riser = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 13 }, () => V3())), new THREE.LineBasicMaterial({ color: 0xd8d0c4, transparent: true, opacity: 0.7 }));
   const masses = EBM.map(() => mesh(ebmGeo, M.tung));
-  add(fg, stack, plasmaGroup, chute, riser, puffs, ...masses);
+  // heat shield separation: fragments of the pyro bolts and their fairings thrown out from the rim
+  const frags = Array.from({ length: 14 }, (_, k) => mesh(k % 3 ? new THREE.BoxGeometry(0.05, 0.03, 0.08) : new THREE.CylinderGeometry(0.025, 0.025, 0.09, 8), k % 2 ? M.alu : M.dark));
+  add(fg, stack, plasmaGroup, chute, riser, puffs, ...masses, ...frags);
 
   // ================================================================ main-scene props for the last shots: sky crane, scout, dust
   const crane = makeDescentStage(), droneMain = makeDrone();
   crane.scale.setScalar(1); droneMain.scale.setScalar(1.25);
   const DUST = 2200, dustGeo = new THREE.BufferGeometry();
   { const sd = new Float32Array(DUST * 4); for (let i = 0; i < DUST * 4; i++) sd[i] = Math.random(); dustGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DUST * 3), 3)); dustGeo.setAttribute('seed', new THREE.BufferAttribute(sd, 4)); }
-  const dustU = { time: U.time, center: { value: V3() }, power: { value: 0 }, crash: { value: V3() }, crashT: { value: -1 }, sunDir: { value: SUN_DIR.clone() } };
+  const dustU = { spots: { value: [V3(), V3(), V3(), V3()] }, spotK: { value: [0, 0, 0, 0] }, time: U.time, center: { value: V3() }, power: { value: 0 }, crash: { value: V3() }, crashT: { value: -1 }, sunDir: { value: SUN_DIR.clone() } };
   const dustMat = new THREE.ShaderMaterial({
     uniforms: dustU, transparent: true, depthWrite: false,
-    vertexShader: `attribute vec4 seed; uniform float time, power, crashT; uniform vec3 center, crash; varying float vA; varying float vL;
+    vertexShader: `attribute vec4 seed; uniform float time, power, crashT; uniform vec3 center, crash; uniform vec3 spots[4]; uniform float spotK[4]; varying float vA; varying float vL; varying float vSd;
       void main(){
         vec3 p; float a, sz;
         if (seed.w < .8) {
           // the rocket blast: dust thrown out along the ground in a widening ring, curling up at its edge
           float age = fract(time * (.35 + seed.z * .25) + seed.x);
-          float ang = seed.y * 6.2831853 + age * .4, r = 1. + age * (14. + seed.z * 16.);
-          p = center + vec3(cos(ang) * r, .15 + age * age * (3. + seed.z * 5.) * (.5 + power), sin(ang) * r);
-          a = power * (1. - age) * smoothstep(0., .06, age) * .75; sz = 3. + age * 9.;
+          // the downwash scours fine dust off the surface and blows it out low along the ground in a widening ring
+          // each particle belongs to one of the four spots where a pair of canted jets reaches the ground
+          int k = int(min(seed.z * 4., 3.)); float fk = fract(seed.z * 4.);
+          vec3 sp = k == 0 ? spots[0] : k == 1 ? spots[1] : k == 2 ? spots[2] : spots[3];
+          float kk = k == 0 ? spotK[0] : k == 1 ? spotK[1] : k == 2 ? spotK[2] : spotK[3];
+          vec2 out2 = normalize(sp.xz - center.xz + 1e-3);
+          float ang = seed.y * 6.2831853 + age * .25, r = .5 + age * (7. + fk * 11.);
+          vec2 d2 = vec2(cos(ang), sin(ang)); d2 = normalize(d2 + out2 * .6);   // blown mostly away from the vehicle
+          p = sp + vec3(d2.x * r, .06 + age * age * (.6 + fk * 1.6) * (.4 + power), d2.y * r);
+          a = power * kk * (1. - age) * smoothstep(0., .08, age) * .34; sz = 1. + age * 4.5;
         } else {
           // the descent stage hitting the ground far off: a slow, rising plume
           float age = clamp((time - crashT) / 6., 0., 1.);
@@ -587,11 +1042,17 @@ export function createEDL(ctx) {
           p = crash + vec3(cos(ang) * r, age * (8. + seed.x * 26.), sin(ang) * r);
           a = step(0., time - crashT) * (1. - age) * .45; sz = 6. + age * 18.;
         }
-        vL = .75 + .25 * seed.x;
+        vL = .75 + .25 * seed.x; vSd = seed.y * 7. + seed.z;
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         vA = a; gl_PointSize = sz * 520. / -mv.z; gl_Position = projectionMatrix * mv;
       }`,
-    fragmentShader: `varying float vA; varying float vL; void main(){ vec2 q = gl_PointCoord - .5; float d = length(q); float shade = .75 + .35 * (-q.y + .2); gl_FragColor = vec4(vec3(.5, .38, .28) * vL * shade, vA * smoothstep(.5, .05, d)); }`,
+    fragmentShader: `varying float vA; varying float vL; varying float vSd; ${NOISE}
+      void main(){ vec2 q = gl_PointCoord - .5; float d = length(q);
+        // each puff its own torn shape: noise breaks the edge and the inside, lit from above
+        float n = vn3(vec3(q * 4., vSd * 40.)) * .5 + vn3(vec3(q * 9., vSd * 40. + 3.)) * .3 + vn3(vec3(q * 20., vSd * 40. + 7.)) * .2;
+        float a = smoothstep(.5, .12, d + (n - .5) * .6) * smoothstep(.25, .65, n + (.5 - d) * .5);
+        vec3 c = vec3(.6, .46, .34) * vL * (.75 + .45 * (-q.y + .2)) * (.85 + .3 * n);
+        gl_FragColor = vec4(c, vA * a * .8); }`,
   });
   const dust = new THREE.Points(dustGeo, dustMat); dust.frustumCulled = false;
   const craneRig = add(new THREE.Group(), crane, droneMain, dust);
@@ -599,7 +1060,27 @@ export function createEDL(ctx) {
 
   // ================================================================ the prologue's own frame: native screen resolution (the scout's feed is deliberately coarser), 4x MSAA
   const rtE = new THREE.WebGLRenderTarget(16, 9, { samples: 4, type: THREE.HalfFloatType });
+  rtE.depthTexture = new THREE.DepthTexture(16, 9);
+  const rtHz = new THREE.WebGLRenderTarget(8, 5, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  hazeU.tDepth.value = rtE.depthTexture;
+  const _cc = new THREE.Color();
+  function hazePass(scene, cam, vehicle) { // render the heat-haze cones into rtHz; returns whether there was anything to draw
+    if (!vehicle.visible || !vehicle.userData.plumes.some(m => m.uniforms.thr.value > 0.01)) return false;
+    renderer.getClearColor(_cc); const ca = renderer.getClearAlpha(), bgS = scene.background, au = renderer.shadowMap.autoUpdate, lm = cam.layers.mask;
+    renderer.setClearColor(0, 0); scene.background = null; renderer.shadowMap.autoUpdate = false; cam.layers.set(HZ_LAYER);
+    hazeU.cNear.value = cam.near; hazeU.cFar.value = cam.far; hazeU.res.value.set(rtHz.width, rtHz.height);
+    renderer.setRenderTarget(rtHz); renderer.render(scene, cam);
+    renderer.setClearColor(_cc, ca); scene.background = bgS; renderer.shadowMap.autoUpdate = au; cam.layers.mask = lm;
+    return true;
+  }
   const rtEOut = new THREE.WebGLRenderTarget(16, 9, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  // dissolves: at a cut, the outgoing shot's last frame is held and faded out over the new one
+  const rtHold = new THREE.WebGLRenderTarget(16, 9, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const copyScene = new THREE.Scene(); copyScene.add(new THREE.Mesh(quadGeo, new THREE.ShaderMaterial({ uniforms: { src: { value: rtEOut.texture } }, depthTest: false, depthWrite: false,
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+    fragmentShader: `uniform sampler2D src; varying vec2 vUv; void main(){ gl_FragColor = texture2D(src, vUv); }` })));
+  const DISSOLVES = [45, 51, 53.6, 57.4], DISSOLVE_LEN = 0.7;
+  let prevU = null, holdT = -1;
   // the planet is smooth, distant and costly to shade: it renders coarser and is laid under the full-resolution vehicles
   const rtBg = new THREE.WebGLRenderTarget(16, 9, { samples: 4, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   const bgQuad = new THREE.Scene(); bgQuad.add(new THREE.Mesh(quadGeo, new THREE.ShaderMaterial({
@@ -627,7 +1108,7 @@ export function createEDL(ctx) {
     if (adaptive) adapt();
     const w = Math.max(320, Math.round(Math.min(1920, W, H * 16 / 9) * (adaptive ? dyn.s : 1))), h = Math.round(w * 9 / 16);
     if (rtE.width !== w || rtE.height !== h) {
-      rtE.setSize(w, h); rtEOut.setSize(w, h);
+      rtE.setSize(w, h); rtEOut.setSize(w, h); rtHold.setSize(w, h); rtHz.setSize(w >> 1, h >> 1);
       const bw = Math.min(w, Math.max(Math.round(1024 * dyn.s), Math.round(w * 0.6))); rtBg.setSize(bw, Math.round(bw * 9 / 16));
     }
     return h;
@@ -635,14 +1116,19 @@ export function createEDL(ctx) {
 
   // ================================================================ cinema pass: tone mapping, grain, vignette, letterbox, fades
   const cineMat = new THREE.ShaderMaterial({
-    uniforms: { src: { value: rtE.texture }, exposure: { value: 1 }, time: { value: 0 }, fade: { value: 1 }, flash: { value: 0 }, flareP: { value: new THREE.Vector2() }, flareI: { value: 0 }, blurD: { value: new THREE.Vector2() }, aspect: { value: 16 / 9 } },
+    uniforms: { hz: { value: rtHz.texture }, hzK: { value: 0 }, sDepth: { value: rtE.depthTexture }, hold: { value: rtHold.texture }, holdK: { value: 0 }, src: { value: rtE.texture }, exposure: { value: 1 }, time: { value: 0 }, fade: { value: 1 }, flash: { value: 0 }, flareP: { value: new THREE.Vector2() }, flareI: { value: 0 }, blurD: { value: new THREE.Vector2() }, aspect: { value: 16 / 9 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
-    fragmentShader: `uniform sampler2D src; uniform float exposure, time, fade, flash, flareI, aspect; uniform vec2 flareP, blurD; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D src, hold, hz, sDepth; uniform float hzK, holdK, exposure, time, fade, flash, flareI, aspect; uniform vec2 flareP, blurD; varying vec2 vUv;
       float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
       vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
       void main(){
         vec2 uv = vUv, c = uv - .5;
-        vec3 hdr = texture2D(src, uv).rgb;
+        vec3 hdr;
+        if (hzK > 0.) { // heat haze: look up the frame through the offsets; never pull in something nearer than this pixel
+          vec3 o = texture2D(hz, uv).xyz * hzK; vec2 su = uv + o.xy;
+          if (texture2D(sDepth, su).x < texture2D(sDepth, uv).x - 1e-4) su = uv;
+          hdr = texture2D(src, su).rgb * (1. + o.z * 6.);
+        } else hdr = texture2D(src, uv).rgb;
         // entry: the frame smeared along the flow (speed, heat shimmer), and the glare of the stagnation point
         if (dot(blurD, blurD) > 1e-8) {
           vec3 acc = vec3(0.); float jj = h(uv * 917. + time);
@@ -662,7 +1148,7 @@ export function createEDL(ctx) {
         col = pow(col, vec3(1. / 2.2));
         col += (h(uv * 1280. + fract(time * 13.7) * 300.) - .5) * .022;
         float bar = step(abs(c.y), .5 * (16. / 9.) / 2.2);     // 2.2:1 letterbox
-        gl_FragColor = vec4(col * bar * fade, 1.);
+        gl_FragColor = vec4(mix(col * bar * fade, texture2D(hold, vUv).rgb, holdK), 1.);
       }`,
     depthTest: false, depthWrite: false,
   });
@@ -673,17 +1159,24 @@ export function createEDL(ctx) {
     const gamma = lerp(0.21, 1.45, sstep(25, 33, u)); // flight path angle steepens to a vertical fall under the parachute
     return V3(0, -Math.sin(gamma), -Math.cos(gamma)).normalize();
   };
-  // parachute: mortar at 27 s throws the bag back along the wind; the bag pays out the bridle and suspension lines first
-  // (line stretch at 27.7 s), then the canopy strips out of it and inflates (27.75-28.2 s) with an overshoot. After the
-  // snatch the capsule swings under the riser as a damped pendulum while the canopy itself oscillates gently.
-  const CH = { fire: 27, stretch: 0.7, bridle: 8, lines: 31.6, depth: 4.4 }, CH_L = CH.bridle + CH.lines + CH.depth;
+  // parachute: the mortar at 27 s throws the bag out at ~45 m/s back along the wind; drag slows it as it pays out the bridle
+  // and suspension lines, which trail straight behind it with a little snaking (line stretch ~0.85 s after the mortar). The
+  // canopy strips out as a streamer, fills crown first and snaps open about half a second later with an overshoot; the peak
+  // load (~9 g) jerks the capsule round under the riser, and it swings there as a damped pendulum.
+  const CH = { fire: 27, stretch: 0.85, open: 0.55, bridle: 5, lines: 26, depth: 7.9 }, CH_L = CH.bridle + CH.lines + CH.depth;
+  const CH_S1 = CH.fire + CH.stretch, CH_S2 = CH_S1 + CH.open; // line stretch, peak opening load
+  const chInfl = it => { // canopy inflation from line stretch: streamer, crown bulb, squid, skirt open, overshoot, settle
+    if (it < 0.08) return 0;
+    if (it < CH.open) { const a = (it - 0.08) / (CH.open - 0.08), e = a * a * (3 - 2 * a); return 1.1 * Math.pow(e, 1.3); }
+    const t = it - CH.open; return 1 + 0.1 * Math.exp(-t * 3.2) * Math.cos(t * 12.5);
+  };
   const chuteDir = (u, v) => { // from the capsule towards the canopy: up the relative wind, coning a few degrees
     const s = sideOf(v), w = V3().crossVectors(s, v).normalize(), k = sstep(28, 30, u);
     return v.clone().negate().addScaledVector(s, Math.sin(u * 0.9) * 0.06 * k).addScaledVector(w, Math.cos(u * 0.7) * 0.05 * k).normalize();
   };
   const hangQ = (u, v) => { // capsule axis (+y) along the riser, plus a pendulum swing kicked off by the snatch
     const t = Math.max(0, u - CH.fire - CH.stretch), d = chuteDir(u, v), s = sideOf(v);
-    const sw = 0.32 * Math.exp(-t / 1.6) * Math.sin(t * 2 * Math.PI / 1.7) + 0.05 * Math.sin(u * 1.15);
+    const sw = 0.5 * Math.exp(-t / 1.6) * Math.sin(t * 2 * Math.PI / 1.7) + 0.05 * Math.sin(u * 1.15);
     const sw2 = 0.12 * Math.exp(-t / 2.2) * Math.sin(t * 2 * Math.PI / 2.1 + 1) + 0.04 * Math.cos(u * 0.8);
     const ax = d.clone().applyAxisAngle(s, sw).applyAxisAngle(V3().crossVectors(s, d).normalize(), sw2);
     return qAlign(V3(0, 1, 0), ax);
@@ -723,9 +1216,13 @@ export function createEDL(ctx) {
     else {
       const into = v.clone().applyAxisAngle(side, aoa);
       q = qAlign(V3(0, -1, 0), into).premultiply(new THREE.Quaternion().setFromAxisAngle(v, bankS));
-      if (u > 27.7) q.slerp(hangQ(u, v), sstep(27.7, 28.0, u)); // the snatch at line stretch yanks it round under the riser
+      if (u > CH_S1) q.slerp(hangQ(u, v), sstep(CH_S1, CH_S2 + 0.12, u)); // the opening load yanks it round under the riser
     }
-    stack.quaternion.copy(q); stack.position.set(0, 0, 0); stack.updateMatrixWorld();
+    // the capsule against a camera that keeps falling: a small tug at line stretch, then the hard deceleration as the canopy opens
+    const yk = (t0, r) => { const t = u - t0; return t > 0 ? (1 - Math.exp(-t * r)) * Math.exp(-t / 2.2) : 0; };
+    const yank = 0.35 * yk(CH_S1, 30) + 4.2 * yk(CH_S2 - 0.12, 14);
+    const yankV = chuteDir(u, Vtraj(u)).multiplyScalar(yank);
+    stack.quaternion.copy(q); stack.position.copy(yankV); stack.updateMatrixWorld();
     // --- entry heating: rises from 9 s, peaks at 13-15 s, gone by 23 s
     const ht = sstep(8.6, 12.5, u) * (1 - sstep(17, 24, u)) * (0.9 + 0.1 * noise3(u * 9, 0, 0));
     heat.value = ht; charV.value = sstep(10, 17, u); cool.value = sstep(15, 17.5, u);
@@ -744,42 +1241,60 @@ export function createEDL(ctx) {
     const ct = u - CH.fire;
     chute.visible = ct > 0 && u < 51; riser.visible = chute.visible;
     let infl = 0, dist = 0, pack = 1;
-    const top = V3(0, 2.62, 0).applyQuaternion(q), dirC = chuteDir(u, v);
+    const top = V3(0, 2.62, 0).applyQuaternion(q).add(yankV), dirC = chuteDir(u, v);
     if (ct > 0) {
-      once('mortar', () => puff(u, top, dirC.clone().multiplyScalar(14), 0.6, 1.2, 8));
-      const pay = Math.min(1, ct / CH.stretch); dist = CH_L * (1 - Math.pow(1 - pay, 2.2)); // the bag slows as the lines pay out
-      pack = 1 - sstep(CH.stretch - 0.05, CH.stretch + 0.12, ct);
-      const it = ct - CH.stretch - 0.05; infl = it < 0 ? 0 : Math.min(1.12, it / 0.4) - (it > 0.4 ? 0.12 * Math.min(1, (it - 0.4) / 0.5) : 0);
-      infl = Math.max(0, infl) * (1 + 0.04 * Math.sin(u * 2.1));
-      if (it > 0.25) once('chuteSnap', () => puff(u, top.clone().addScaledVector(dirC, CH_L - CH.depth), dirC.clone().multiplyScalar(-3), 3, 1.4, 6));
+      // the bag leaves at ~45 m/s and drag slows it (x = L(1 - (1 - t/T)^1.6), so v0 = 1.6 L / T); the lines go taut with a slight overshoot
+      const pay = Math.min(1, ct / CH.stretch), st = ct - CH.stretch;
+      dist = CH_L * (1 - Math.pow(1 - pay, 1.6)) + (st > 0 ? 0.5 * Math.exp(-st * 9) * Math.sin(st * 30) : 0);
+      pack = 1 - sstep(CH.stretch - 0.04, CH.stretch + 0.1, ct);
+      infl = chInfl(st) * (1 + 0.04 * Math.sin(u * 2.1));
     }
     // apex on the line through the riser; the confluence sits a bridle length out (or at the bag until then)
     chute.position.copy(top).addScaledVector(dirC, dist); chute.quaternion.copy(qAlign(V3(0, 1, 0), dirC)); chute.updateMatrixWorld();
     chuteU.inflate.value = clamp(infl, 0, 1.15); chuteU.pack.value = pack;
+    { const it = ct - CH.stretch - CH.open; // breathing: strong just after the snatch, settling to a steady supersonic pulse, gone once subsonic
+      chuteU.breath.value = Math.min(1, infl) * (0.07 * Math.exp(-Math.max(0, it) / 1.3) + 0.028 * (1 - sstep(31, 35, u))); }
     const conW = top.clone().addScaledVector(dirC, Math.min(CH.bridle, dist));
-    setChute(chute, clamp(infl, 0, 1.1), chute.worldToLocal(conW.clone()), pack);
-    riser.geometry.setFromPoints([top, conW]);
+    // while the lines pay out they snake: a wave running out along them, damped once they are taut
+    const snk = ct > 0 ? 0.6 * (1 - sstep(CH.stretch - 0.15, CH.stretch + 0.05, ct)) : 0, sd = sideOf(dirC), wd = V3().crossVectors(sd, dirC);
+    const snakeW = sd.clone().multiplyScalar(Math.sin(ct * 21) * snk).addScaledVector(wd, Math.cos(ct * 17) * snk * 0.6).applyQuaternion(chute.quaternion.clone().invert());
+    setChute(chute, clamp(infl, 0, 1.12), chute.worldToLocal(conW.clone()), pack, snakeW);
+    const rp = []; for (let i = 0; i <= 12; i++) { const f = i / 12; rp.push(top.clone().lerp(conW, f).addScaledVector(sd, Math.sin(f * 7 - ct * 21) * snk * 0.25 * Math.sin(f * Math.PI))); }
+    riser.geometry.setFromPoints(rp);
     // --- heat shield separation at 34 s: it drops away along the fall, tumbling
     const hs = u - 34;
-    if (hs > 0) { once('hsSep', () => puff(u, V3(0, -0.6, 0).applyQuaternion(q), v.clone().multiplyScalar(3), 0.8, 1.5, 10)); }
     shell.shield.position.set(0, 0, 0); shell.shield.rotation.set(0, 0, 0);
-    if (hs > 0) { const d = 0.5 * 3.2 * hs * hs + hs * 0.8; const loc = stack.worldToLocal(v.clone().multiplyScalar(d)); shell.shield.position.copy(loc); shell.shield.rotation.set(hs * 0.35, 0, hs * 0.22); }
+    if (hs > 0) {
+      // the bolts fire: pyro smoke jets out round the rim, fragments fly, the shield is kicked off and spins away
+      if (hs < 0.25) once('hsPyro', () => { for (let k = 0; k < 8; k++) { const a = (k + 0.5) / 8 * Math.PI * 2, rim = V3(Math.cos(a) * 2.1, -0.08, Math.sin(a) * 2.1).applyQuaternion(q), out = V3(Math.cos(a), 0, Math.sin(a)).applyQuaternion(q);
+        puff(u, rim, out.multiplyScalar(7).addScaledVector(v, 2.5), 0.42, 0.9, 6); } });
+      const d = 7 * hs + 0.5 * 4 * hs * hs; const loc = stack.worldToLocal(v.clone().multiplyScalar(d));
+      shell.shield.position.copy(loc); shell.shield.rotation.set(hs * 1.1 + 0.12 * Math.min(1, hs * 25), hs * 0.5, hs * 0.7);
+    }
+    frags.forEach((m, k) => { m.visible = hs > 0 && hs < 3; if (!m.visible) return;
+      const a = (k + 0.37 * k) / 14 * Math.PI * 2, out = V3(Math.cos(a), 0.15 * Math.sin(k * 3.1), Math.sin(a)).applyQuaternion(q), sp = 5 + (k % 4) * 1.6;
+      m.position.copy(V3(Math.cos(a) * 2.1, -0.08, Math.sin(a) * 2.1).applyQuaternion(q)).addScaledVector(out, sp * hs).addScaledVector(v, 1.8 * hs * hs);
+      m.rotation.set(hs * (7 + k), hs * (5 + k * 0.7), hs * 3); });
     shell.shield.visible = hs < 7;
+    { const fl = t0 => { const t = u - t0; return t > 0 ? Math.exp(-t * 28) : 0; };
+      const f1 = fl(CH.fire), f2 = fl(34), f3 = fl(45.6);
+      pyroLight.intensity = 40 * (f1 + f2 + f3);
+      pyroLight.position.copy(f1 > Math.max(f2, f3) ? top : f2 > f3 ? V3(0, -0.3, 0).applyQuaternion(q) : V3(0, 0.2, 0).applyQuaternion(q)); }
     // --- backshell separation at 45.6 s: the descent stage (with the scout) falls free, lights its engines at 46.6, diverts sideways
     const bs = u - 45.6;
     let dsWorld = null;
     if (bs > 0) {
-      once('bsSep', () => puff(u, V3(0, 0.1, 0).applyQuaternion(q), v.clone().multiplyScalar(2), 0.7, 1.2, 10));
       // free fall for a second, then the engines hold it while the backshell, still on its parachute, slows above it; then a sideways divert
-      const fall = bs < 1 ? 1.855 * bs * bs : 1.855 + 3.71 * (bs - 1) + 1.6 * (bs - 1) * (bs - 1);
+      // a second of free fall (Mars g), then the engines bite: the drop is braked hard, continuous in position and speed
+      const tb = bs - 1, fall = bs < 1 ? 1.855 * bs * bs : 1.855 + 3.31 * (1 - Math.exp(-2.5 * tb)) / 2.5 + 0.4 * tb;
       const div = Math.max(0, bs - 1.5) ** 2 * 1.3;
       dsWorld = v.clone().multiplyScalar(fall).addScaledVector(side, div);
       const loc = stack.worldToLocal(dsWorld.clone());
       dsFg.position.copy(loc); droneFg.position.copy(loc).add(V3(0, -0.15, 0));
     } else { dsFg.position.set(0, 0.05, 0); droneFg.position.set(0, -0.1, 0); }
     dsFg.visible = u > 33.9; droneFg.visible = u > 33.9;
-    const thrFg = sstep(46.6, 46.9, u);
-    dsFg.userData.plumes.forEach(m => { m.uniforms.thr.value = thrFg * (0.85 + 0.15 * noise3(u * 20, 1, 0)); });
+    const thrFg = sstep(46.6, 46.75, u) * (1 + 0.5 * Math.exp(-Math.max(0, u - 46.6) * 1.5));
+    dsFg.userData.plumes.forEach(m => { m.uniforms.thr.value = thrFg * (0.85 + 0.15 * noise3(u * 20, 1, 0)); }); nozGlow.value = thrFg;
     setDrone(droneFg, 0, 0, dt);
     // puffs
     const pa = puffGeo.attributes;
@@ -791,7 +1306,7 @@ export function createEDL(ctx) {
       pa.alpha.array[i] = age > 0 && life < 1 ? (1 - life) * 0.5 : 0; pa.size.array[i] = p.size * (0.6 + life * 2.5);
     }
     pa.position.needsUpdate = pa.alpha.needsUpdate = pa.size.needsUpdate = true;
-    return { v, side, up, q, dsWorld, chuteTop: top.clone().addScaledVector(v, -dist) };
+    return { v, side, up, q, dsWorld, yankV, chuteTop: top.clone().addScaledVector(v, -dist) };
   }
 
   // per-shot cameras; each returns { scene: 'space' | 'main', exposure, fov }
@@ -810,16 +1325,27 @@ export function createEDL(ctx) {
       p.add(shake(u, 0.05 + heat.value * 0.35));
       look(fgCam, p, v.clone().multiplyScalar(4), Math.sin(u * 0.7) * 0.03); return { exp: lerp(1, 0.75, heat.value), fov: 46 };
     }
-    if (u < 26) { // side view as the glow dies, balance masses thrown off
+    if (u <= CH.fire - 0.6) { // side view as the glow dies, balance masses thrown off
       const p = V3().addScaledVector(side, 13).addScaledVector(up, 1.5).addScaledVector(v, -1.5).add(shake(u, 0.05));
       look(fgCam, p, V3()); return { exp: 0.95, fov: 40 };
     }
+    if (u > CH.fire - 0.6 && u < 29.9) { // deployment: just beside and below the capsule, looking up the lines; the canopy shoots out above it
+      const top = V3(0, 2.62, 0).applyQuaternion(S.q), d = v.clone().negate(), k = sstep(26.4, 29.9, u);
+      const p = top.clone().addScaledVector(d, -9 + k * 1.5).addScaledVector(side, 15 - k * 2).addScaledVector(up, 3.5)
+        .add(shake(u, 0.03 + (u > CH.fire ? 0.05 * Math.exp(-(u - CH.fire) * 6) : 0) + (u > CH_S1 ? 0.1 * Math.exp(-(u - CH_S1) * 8) : 0) + (u > CH_S2 - 0.1 ? 0.5 * Math.exp(-(u - CH_S2 + 0.1) * 2.6) : 0)));
+      look(fgCam, p, top.clone().addScaledVector(d, 12)); return { exp: 0.95, fov: 64 };
+    }
+    if (u >= 29.9 && u < 31.4) { // the up-look camera on the backshell: mortar, bag, lines, the canopy filling; it swings with the capsule
+      const q = S.q, p = V3(0.78, 2.66, 0.3).applyQuaternion(q).add(S.yankV).add(shake(u, u > CH_S2 - 0.1 && u < 29.2 ? 0.06 * Math.exp(-(u - CH_S2) * 2.5) : 0.004));
+      fgCam.position.copy(p); fgCam.up.copy(V3(1, 0, 0).applyQuaternion(q)); fgCam.lookAt(V3(0, 40, 0).applyQuaternion(q)); fgCam.updateMatrixWorld();
+      return { exp: 0.9, fov: 38 };
+    }
     if (u < 33) { // parachute: from beside and below, looking back up the lines
-      const p = V3().addScaledVector(side, 24).addScaledVector(v, 7).addScaledVector(up, -3).add(shake(u, u > 27.7 && u < 29.2 ? 0.4 * Math.exp(-(u - 27.7) * 1.8) + 0.06 : 0.06));
+      const p = V3().addScaledVector(side, 24).addScaledVector(v, 7).addScaledVector(up, -3).add(shake(u, u > CH_S2 - 0.1 && u < 30 ? 0.4 * Math.exp(-(u - CH_S2 + 0.1) * 1.8) + 0.06 : 0.06));
       look(fgCam, p, V3().addScaledVector(v, -16)); return { exp: 0.95, fov: 58 };
     }
     if (u < 39) { // heat shield separation: from underneath, the shield falls past the camera
-      const p = V3().addScaledVector(v, 6.5).addScaledVector(side, 3.2).addScaledVector(up, 1.0).add(shake(u, 0.03));
+      const p = V3().addScaledVector(v, 6.5).addScaledVector(side, 3.2).addScaledVector(up, 1.0).add(shake(u, 0.03 + (u > 34 ? 0.3 * Math.exp(-(u - 34) * 4) : 0)));
       look(fgCam, p, V3(0, 0, 0).addScaledVector(v, -2)); return { exp: 1.0, fov: 62 };
     }
     if (u < 45) { // above the canopy, looking down past it to Jezero
@@ -837,7 +1363,7 @@ export function createEDL(ctx) {
     // crane: descends from 76 m into its hover by 54 s, lets the scout go, holds a moment, then pitches over and flies
     // away at full throttle (to crash well beyond the ridge, as the real descent stage does)
     const hoverY = CR.y, REL = 54;
-    const descend = sstep(51, 54, u);
+    const pd = clamp((u - 51) / 2.7, 0, 1), descend = 1 - Math.pow(1 - pd, 3); // fast, then a hard stop into the hover
     const cp = CR.clone(); cp.y = lerp(hoverY + 55, hoverY, descend);
     let pitch = 0;
     const fa = u - 56.4;
@@ -845,8 +1371,19 @@ export function createEDL(ctx) {
     // a small bob upward as it sheds the scout's mass
     const rel = u - REL; if (rel > 0) cp.y += 0.35 * (1 - Math.exp(-rel * 2)) * (fa > 0 ? 1 : 1);
     crane.position.copy(cp); crane.rotation.set(0, 0.4, -pitch);
-    const thr = (fa < 0 ? 0.75 + 0.25 * (1 - descend) : 1) * (0.9 + 0.1 * noise3(u * 18, 2, 0));
-    crane.userData.plumes.forEach(m => { m.uniforms.thr.value = u < 63.2 ? thr : 0; });
+    const thr = (fa < 0 ? 0.8 + 0.7 * Math.pow(1 - pd, 2) : 1.1) * (0.88 + 0.12 * noise3(u * 18, 2, 0)); // full throttle while braking
+    crane.userData.plumes.forEach(m => { m.uniforms.thr.value = u < 63.2 ? thr : 0; }); nozGlow.value = u < 63.2 ? thr : 0;
+    { // where each pair's jets meet the ground: the dust is blown out from there, not from under the middle
+      crane.updateMatrixWorld(true); const gy = hgt(cp.x, cp.z), nz = crane.userData.nozzles;
+      for (let k = 0; k < 4; k++) {
+        const acc = dustU.spots.value[k].set(0, 0, 0); let reach = 0;
+        for (const e of [nz[k * 2], nz[k * 2 + 1]]) {
+          const o = V3().setFromMatrixPosition(e.matrixWorld), ax = V3(0, -1, 0).transformDirection(e.matrixWorld), s = (o.y - gy) / Math.max(0.2, -ax.y);
+          acc.addScaledVector(o.addScaledVector(ax, s), 0.5); reach += 0.5 * s;
+        }
+        acc.y = hgt(acc.x, acc.z); dustU.spotK.value[k] = sstep(48, 14, reach);
+      }
+    }
     // scout: held under the crane, released at 54 s into free fall (Mars gravity, 3.71 m/s²), arms unfolding and rotors spinning
     // up as it drops; its own thrust arrests the fall from 55.4 s, then it flies low to the start of the FPV run and hovers
     const hold = cp.clone().add(V3(0, -0.32, 0));
@@ -862,20 +1399,21 @@ export function createEDL(ctx) {
       tumble = sstep(0, 0.3, rel) * (1 - sstep(0.9, tc + 0.4, rel));
     }
     droneMain.position.copy(dp);
+    state.washPow = rel > 0.9 ? sstep(4.5, 1.2, dp.y - hgt(dp.x, dp.z)) * sstep(REL + 0.9, REL + 1.6, u) : 0; // its rotors raise dust once it is flying low
     const yaw = Math.atan2(-fpvDir.x, -fpvDir.z), turn = sstep(REL + 2.6, REL + 5.4, u);
     const fly = sstep(REL + 2.5, REL + 3.2, u) * (1 - sstep(REL + 5.2, REL + 6.4, u)); // nose down while it flies in
     droneMain.rotation.set(-0.22 * fly + tumble * 0.35 * Math.sin(u * 5.1), lerp(0.4, yaw, turn) + tumble * 0.4 * Math.sin(u * 3.3), tumble * 0.3 * Math.sin(u * 4.2 + 1));
     setDrone(droneMain, sstep(REL + 0.15, REL + 0.8, u), sstep(REL + 0.5, REL + 1.3, u), dt);
     // dust: thrown up under the crane while it is low and burning; the crash raises a plume far off
     dustU.center.value.set(cp.x, hgt(cp.x, cp.z), cp.z);
-    dustU.power.value = sstep(hoverY + 45, hoverY + 8, cp.y) * (u < 63.2 ? 1 : 0) * clamp(1 - Math.max(0, cp.y - hoverY - 6) / 30, 0, 1);
+    dustU.power.value = Math.min(1.4, sstep(hoverY + 50, hoverY + 6, cp.y) * (u < 63.2 ? 1 : 0) * clamp(1 - Math.max(0, cp.y - hoverY - 6) / 36, 0, 1) * (1 + 0.5 * Math.pow(1 - pd, 2)));
     const crashAt = V3(230, 0, 520); crashAt.y = hgt(crashAt.x, crashAt.z);
     dustU.crash.value.copy(crashAt); dustU.crashT.value = 63.6;
     crane.visible = u < 63.6;
     // cameras
     if (u < REL - 0.4) { // from the ground, low, as the crane comes down into its own dust
       const base = CR.clone().add(V3(-19, 0, 24)); base.y = hgt(base.x, base.z) + 1.6;
-      look(camera, base.add(shake(u, 0.03 + dustU.power.value * 0.08)), cp.clone().lerp(dustU.center.value, 0.5)); return { exp: 0.78, fov: 62 };
+      look(camera, base.add(shake(u, 0.03 + dustU.power.value * 0.08 + 0.12 * Math.pow(1 - pd, 2) * pd * 4)), cp.clone().lerp(dustU.center.value, 0.5)); return { exp: 0.78, fov: 62 };
     }
     if (u < REL + 3.4) { // in the air below and beside the crane: the scout drops out of it, unfolds and catches itself
       const base = CR.clone().add(V3(-3.6, -4.6, 4.2));
@@ -989,6 +1527,7 @@ export function createEDL(ctx) {
     bgCam.position.set(0, altKm, drKm).addScaledVector(fgCam.position, 0.001); bgCam.quaternion.copy(fgCam.quaternion);
     bgCam.fov = fgCam.fov = shot.fov;
     planet.setSite(...(u < 8 ? OLYMPUS : JEZERO)); // the opening shot passes over Olympus Mons (licence: the real approach to Jezero never sees it)
+    planet.uniforms.msK.value = lerp(1.5, 0.35, sstep(12, 60, altKm)); // low down, light bounced many times fills the haze
     planet.update(bgCam, altKm, u); fgCam.updateProjectionMatrix(); bgCam.updateMatrixWorld();
     { // the sun stands low over the planet while we are high (raking light brings out the relief), climbing to the afternoon sun of the landing site
       const el = THREE.MathUtils.degToRad(lerp(9, 43, sstep(10, 32, u))), az = Math.atan2(SUN_DIR.x, SUN_DIR.z);
@@ -999,7 +1538,7 @@ export function createEDL(ctx) {
     fgHemi.intensity = lerp(0.35, 1.1, sstep(20, 30, u)); fgHemi.color.setRGB(0.9, 0.75, 0.6).lerp(new THREE.Color(0.4, 0.4, 0.5), 1 - sstep(20, 30, u));
     cineMat.uniforms.exposure.value = shot.exp; cineMat.uniforms.time.value = u;
     cineMat.uniforms.fade.value = sstep(0, 1.2, u) * (1 - sstep(64, 64.6, u)) * (u > 50.85 && u < 51 ? 0 : 1);
-    cineMat.uniforms.flash.value = (u > 27.55 && u < 27.7 ? 0.25 : 0);
+    cineMat.uniforms.flash.value = 0;
     { // stagnation-point glare and flow blur, while the plasma burns
       const cu = cineMat.uniforms; cu.flareI.value = 0; cu.blurD.value.set(0, 0); cu.aspect.value = fgCam.aspect;
       if (!useMain && heat.value > 0.01) {
@@ -1011,12 +1550,32 @@ export function createEDL(ctx) {
         cu.blurD.value.set(dx / l / fgCam.aspect, dy / l).multiplyScalar(0.014 * heat.value);
       }
     }
+    // a cut was crossed since the last frame: hold what was on screen and dissolve from it
+    if (prevU !== null && u > prevU && u - prevU < 0.5) for (const c of DISSOLVES) if (prevU < c && u >= c) { renderer.setRenderTarget(rtHold); renderer.render(copyScene, quadCam); holdT = c; }
+    if (prevU !== null && u < prevU) holdT = -1;
+    prevU = u;
+    cineMat.uniforms.holdK.value = holdT >= 0 && u >= holdT ? 1 - sstep(holdT, holdT + DISSOLVE_LEN, u) : 0;
     renderer.setRenderTarget(rtE);
     if (useMain) {
       camera.fov = shot.fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
       hud.prepMain();
+      if (hud.wash) hud.wash(Math.min(dt, 0.05), state.washPow || 0, droneMain.position);
       renderer.render(mainScene, camera);
+      cineMat.uniforms.hzK.value = hazePass(mainScene, camera, crane) ? 1 : 0;
+    } else if (u >= 45) { // from the cut into the powered-descent shot, so the switch of landscape is never seen mid-shot
+      // backshell separation to the cut: low enough that the planet model shows its coarseness, so the vehicles are drawn over
+      // the drone flight's own landscape, the camera at the real altitude above the landing site
+      // licence: a couple of hundred metres over the middle of the wash the drone will fly, not the true 2 km, so the ground
+      // below is the detailed terrain and looks as it does in the flight
+      const AX = -24, AZ = 215, anchor = V3(AX, hgt(AX, AZ) + 14 + altKm * 12, AZ); // over the floor of the wash, looking across at the mesa
+      camera.fov = shot.fov; camera.position.copy(anchor).add(fgCam.position); camera.quaternion.copy(fgCam.quaternion);
+      camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+      hud.prepMain(1);
+      renderer.render(mainScene, camera);
+      renderer.autoClear = false; renderer.clearDepth(); renderer.render(fg, fgCam); renderer.autoClear = true;
+      cineMat.uniforms.hzK.value = hazePass(fg, fgCam, dsFg) ? 1 : 0;
     } else {
+      cineMat.uniforms.hzK.value = 0;
       renderer.setRenderTarget(rtBg); renderer.render(bg, bgCam);
       renderer.setRenderTarget(rtE); renderer.render(bgQuad, quadCam);
       renderer.autoClear = false; renderer.clearDepth(); renderer.render(fg, fgCam); renderer.autoClear = true;

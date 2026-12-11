@@ -207,6 +207,32 @@ ${H.slice(1).map((_, j) => `      u = boxUV(ll, hB${j + 1}); w = boxW(u, .08); i
                    mix(mix(h13(i+vec3(0,0,1)), h13(i+vec3(1,0,1)), f.x), mix(h13(i+vec3(0,1,1)), h13(i+vec3(1,1,1)), f.x), f.y), f.z); }
       vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
       vec3 marsify(vec3 c){ float l = dot(c, vec3(.3, .55, .15)); return mix(c, l * vec3(1.75, .86, .5), .7); }
+      // ---- detail below the data (metres, in the flat local frame): rolling relief, wind ridges and two sizes of small craters,
+      // each scale fading in once a pixel is small enough to hold it. x: height (m), y: albedo shift
+      float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+      float vn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(h12(i), h12(i + vec2(1, 0)), f.x), mix(h12(i + vec2(0, 1)), h12(i + vec2(1, 1)), f.x), f.y); }
+      vec2 craters(vec2 m, float C, float fpM){
+        vec2 b = floor(m / C - .5), acc = vec2(0.);
+        for (int j = 0; j < 4; j++) { vec2 cc = b + vec2(float(j - (j / 2) * 2), float(j / 2));
+          float e = h12(cc + 3.1); if (e < .45) continue;
+          vec2 ctr = (cc + .2 + .6 * vec2(h12(cc), h12(cc + 7.7))) * C; float rad = C * (.1 + .25 * pow(h12(cc + 1.3), 2.));
+          float q = length(m - ctr) / rad, fresh = h12(cc + 5.5);
+          float bowl = -(1. - q * q) * step(q, 1.) * .2 * rad, rim = exp(-pow((q - 1.05) / .18, 2.)) * .05 * rad;
+          float ej = exp(-max(q - 1., 0.) * 2.2) * step(1., q) * fresh;
+          acc += vec2((bowl + rim) * mix(.5, 1., fresh), step(q, 1.) * -.12 * (1. - q) + ej * .1 * fresh); }
+        return acc * smoothstep(C * .06, C * .015, fpM);
+      }
+      vec2 detail(vec2 m, float fpM){
+        vec2 o = vec2(0.); float L = 900.;
+        for (int i = 0; i < 6; i++) { float w = smoothstep(L * .25, L * .06, fpM); if (w > 0.) { float n = vn2(m / L + float(i) * 7.3) - .5; o += vec2(n * L * .035, n * .14) * w; } L *= .33; }
+        // transverse aeolian ridges: short crests across the wind, in patches
+        vec2 wd = normalize(vec2(.8, .6)); float ph = dot(m, wd) / 38. + vn2(m / 120.) * 3.;
+        float tar = pow(abs(sin(ph * 3.14159)), 3.) * smoothstep(.55, .7, vn2(m / 700. + 4.)) * smoothstep(8., 2., fpM);
+        o += vec2(tar * 1.4, tar * .08);
+        o += craters(m, 420., fpM) + craters(m + 97., 95., fpM);
+        return o;
+      }
       void main(){
         vec3 pd = normalize(vPd); vec2 ll = LL(pd);
         float lat = radians(ll.y), lon = radians(ll.x);
@@ -219,6 +245,15 @@ ${H.slice(1).map((_, j) => `      u = boxUV(ll, hB${j + 1}); w = boxW(u, .08); i
         vec3 east = vec3(-sin(lon), 0., -cos(lon)), north = vec3(-sin(lat) * cos(lon), cos(lat), sin(lat) * sin(lon));
         vec3 nP = normalize(pd - gE * east - gN * north);
         vec3 nW = nP * toPlanet;               // planet frame -> local frame (transpose)
+        float fpM = fp * 59166.;                 // metres per pixel
+        vec2 det = vec2(0.);
+        if (fpM < 60.) {
+          // one evaluation; the slope comes from screen-space derivatives (three's perturbNormalArb), in metres
+          det = detail(vW.xz * 1000., fpM);
+          vec3 dpx = dFdx(vW * 1000.), dpy = dFdy(vW * 1000.); float dhx = dFdx(det.x), dhy = dFdy(det.x);
+          vec3 r1 = cross(dpy, nW), r2 = cross(nW, dpx); float dt = dot(dpx, r1);
+          nW = normalize(mix(nW, normalize(abs(dt) * nW - sign(dt) * (dhx * r1 + dhy * r2) * relief * .6), step(1e-9, abs(dt))));
+        }
         // ---- albedo: Viking colour, CTX luminance detail on top
         vec3 alb = lin(texture2D(gCol, vec2(ll.x / 360., (ll.y + 90.) / 180.)).rgb);
         vec2 u; float w;
@@ -232,7 +267,7 @@ ${cMd.map((_, i) => `        u = boxUV(ll, cBM${i}); w = boxW(u, .07); if (w > 0
         // fine grit below the data, fading in only when very close
         float near = smoothstep(.002, .0002, fp);
         alb *= 1. + near * (vn3(pd * 9e5) - .5) * .25;
-        alb *= 1.55;
+        alb *= 1.55 * (1. + det.y);
         // ---- light
         vec3 P = vW - centre; float r = length(P); vec3 up = P / r; float hA = r - R;
         float mu = dot(up, sunW);

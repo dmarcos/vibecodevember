@@ -47,8 +47,9 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createEDL } from './edl.js?v=35';
-import { loadMarsData } from './planet.js?v=3';
+import { createEDL } from './edl.js?v=67';
+import { loadMarsData } from './planet.js?v=5';
+import { createHall } from './hall.js?v=41';
 
 const params = new URLSearchParams(location.search);
 const CAPTURE = params.has('capture');
@@ -154,7 +155,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   float fogFactor = min(1.0 - exp(-fogDensity * vFogDepth), .985);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
 #endif`;
-const FOG_OUT = new THREE.Color(0.9, 0.82, 0.74), FOG_IN = new THREE.Color(0, 0, 0), FOG_D_OUT = 0.00042, FOG_D_IN = 0.02;
+const FOG_OUT = new THREE.Color(0.88, 0.62, 0.46), FOG_IN = new THREE.Color(0, 0, 0), FOG_D_OUT = 0.00042, FOG_D_IN = 0.02;
 scene.fog = new THREE.FogExp2(FOG_OUT.clone(), FOG_D_OUT);
 const camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.03, 30000);
 
@@ -165,22 +166,23 @@ const gltfLoader = new GLTFLoader();
 const loadGLTF = url => new Promise((res, rej) => gltfLoader.load(url, res, undefined, () => rej(new Error('could not load ' + url))));
 const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('could not load ' + url)); im.src = url; });
 const T = {};
-const ASSET_V = '10'; // bump when a baked asset changes, so browsers do not keep a stale copy
+const ASSET_V = '23'; // bump when a baked asset changes, so browsers do not keep a stale copy
 const texList = [];
 // ground layers: diffuse with the scan's height in alpha, plus a normal map
-const groundList = ['coast_sand_01', 'gray_rocks', 'rocky_trail', 'stacked_stone_wall', 'rock_wall_10'];
+const groundList = ['coast_sand_01', 'gray_rocks', 'rocky_trail', 'stacked_stone_wall', 'rock_wall_10', 'large_sandstone_blocks_01']; // the last: the hall's ashlar (Poly Haven, CC0)
 const rockNames = ['moon_rock_01', 'moon_rock_03', 'moon_rock_07', 'namaqualand_boulder_02'];
-const [texs, gtexs, rocks, aliensBuf, caveBuf, hirise, marsTex, marsData] = await Promise.all([
+const [texs, gtexs, rocks, alienGltf, caveBuf, hirise, marsTex, marsData] = await Promise.all([
   Promise.all(texList.map(async n => [n, await loadTex(`assets/tex/${n}/diff.jpg`, true), await loadTex(`assets/tex/${n}/nor.jpg`, false)])),
   Promise.all(groundList.map(async n => [n, await loadTex(`assets/tex/${n}/dh.webp`, true), await loadTex(`assets/tex/${n}/nor.jpg`, false)])),
   Promise.all(rockNames.map(n => loadGLTF(`assets/models/${n}/${n}_1k.gltf`))),
-  fetch('assets/aliens.bin?v=' + ASSET_V).then(r => { if (!r.ok) throw new Error('could not load aliens.bin'); return r.arrayBuffer(); }),
+  loadGLTF('assets/models/aliens/grey.glb?v=' + ASSET_V), // rigged grey alien from Fab; textures repacked by tools/prepare-grey-alien.py
   fetch('assets/cave.bin?v=' + ASSET_V).then(r => { if (!r.ok) throw new Error('could not load cave.bin'); return r.arrayBuffer(); }),
   loadImg('assets/nasa/hirise.jpg'),
   loadTex('assets/nasa/mars_mdim_8k.jpg', false),  // Viking MDIM 2.1 colour mosaic (USGS); decoded to linear in the shader
   loadMarsData(THREE),                              // MOLA + Mars 2020 CTX elevation, CTX + Viking imagery (tools/build-mars-data.py)
 ]);
 for (const [n, d, nr] of [...texs, ...gtexs]) T[n] = { d, n: nr };
+T.large_sandstone_blocks_01.a = await loadTex('assets/tex/large_sandstone_blocks_01/arm.jpg', false); // AO, roughness, metal
 
 // shared GLSL helpers
 const GLSL_NOISE = /* glsl */`
@@ -201,10 +203,11 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(20000, 48, 24), new THREE.Sh
   fragmentShader: `uniform vec3 sunDir, hor; uniform float inside; varying vec3 vD;
     void main(){
       vec3 d = normalize(vD); float y = max(d.y, 0.);
-      vec3 zen = vec3(.56, .56, .68);
-      vec3 c = mix(hor * 1.04, zen, pow(y, .55));
+      // butterscotch: dust-laden air, peach at the horizon, a little deeper overhead, a broad pale glare round the sun
+      vec3 zen = vec3(.64, .42, .31);
+      vec3 c = mix(hor * 1.06, zen, pow(y, .6));
       float s = max(dot(d, sunDir), 0.);
-      c += vec3(1., .93, .85) * (pow(s, 6.) * .22 + pow(s, 40.) * .3) + vec3(1.) * smoothstep(.99996, .99999, s) * 12.;
+      c += vec3(1., .9, .78) * (pow(s, 4.) * .32 + pow(s, 24.) * .5 + pow(s, 200.) * .8) + vec3(1.) * smoothstep(.99996, .99999, s) * 12.;
       if (d.y < 0.) c = hor;
       gl_FragColor = vec4(c * (1. - inside), 1.);
     }`,
@@ -218,10 +221,10 @@ sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 500 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
-const hemi = new THREE.HemisphereLight(0xdcd6e2, 0x8a6a50, 1.05);
+const hemi = new THREE.HemisphereLight(0xe6c2aa, 0x9a5c3e, 1.05); // the sky's light is dusty peach; the ground bounces red
 scene.add(hemi);
 // the drone's lights: two spots beside the camera
-const spotA = new THREE.SpotLight(0xfff2e0, 0, 40, 1.05, 0.75, 2);
+const spotA = new THREE.SpotLight(0xfff2e0, 0, 60, 1.05, 0.75, 1.4);
 const spotB = new THREE.SpotLight(0xfff2e0, 0, 40, 1.05, 0.75, 2);
 spotA.castShadow = true; spotA.shadow.mapSize.set(1024, 1024); spotA.shadow.bias = -0.0006; spotA.shadow.camera.near = 0.08; spotA.shadow.normalBias = 0.02;
 scene.add(spotA, spotA.target, spotB, spotB.target);
@@ -269,7 +272,7 @@ function terrainMaterial() {
       // height lookups inside the marching loops use an explicit isotropic mip (anisotropic taps there are very costly)
       float lodP, lodF;
       float gh(vec2 xz){ return hmix(textureLod(tPlate, xz * PS, lodP).a, textureLod(tFine, ROT * xz * FS, lodF).a).y; }
-      vec3 marsCol(vec3 c){ float l = dot(c, vec3(.3, .55, .15)); return mix(l * vec3(1.32, .95, .62), c * vec3(1.15, .95, .78), .25); }
+      vec3 marsCol(vec3 c){ float l = dot(c, vec3(.3, .55, .15)); l = pow(l / .35, 1.2) * .35; return mix(l * vec3(1.62, .76, .46), c * vec3(1.3, .8, .6), .12) * .84; } // rust-salmon, as Perseverance's natural-colour mosaics show Jezero
       vec3 terrainAlbedo(){
         vec3 p = vWP; vec3 n = normalize(vWN), mnn = normalize(vMN);
         float d = length(vWP - cameraPosition);
@@ -277,9 +280,9 @@ function terrainMaterial() {
         float flat_ = smoothstep(.82, .97, mnn.y);
         float nz = vn3(vec3(p.xz * .25, 6.));
         // where the floor is gravel, where it is fine sand, where plates of bedrock poke through
-        float gravel = smoothstep(.42, .62, vMask.x + (nz - .5) * .25);
+        float gravel = smoothstep(.28, .5, vMask.x + (nz - .5) * .25); // most of the floor is a lag of gravel and pebbles
         wRock = smoothstep(.6, .8, vMask.z + (nz - .5) * .3) * .9;
-        float drift = smoothstep(.55, .7, vMask.w + (vn3(vec3(p.xz * .08, 2.)) - .5) * .25) * flat_;
+        float drift = smoothstep(.62, .76, vMask.w + (vn3(vec3(p.xz * .08, 2.)) - .5) * .25) * flat_;
         // sand: the scanned grit, plus wind ripples on the drifts
         vec2 su = ROT2 * p.xz * SS; vec4 sd = texture2D(tSand, su); vec3 sn = unpackN(texture2D(tSandN, su)); sn.xy = sn.xy * ROT2;
         vec3 sandC = sd.rgb;
@@ -311,7 +314,7 @@ function terrainMaterial() {
         vec3 c = mix(sandC * vec3(1.06, 1.02, .98), grC, g);
         vec3 tn = mix(vec3(sn.xy * .6 + rip, 1.), grN, g);
         float cav = mix(mix(.92, 1.04, sd.a), grCav, g);
-        c = mix(c, vec3(.62, .55, .47), drift * .55); // drifts are paler and finer
+        c = mix(c, vec3(.6, .5, .42), drift * .55); // drifts are paler and finer
         vec3 nw = normalize(n + vec3(tn.x, 0., tn.y) * 1.05);
         // the hillside: a sand mantle streaked down the fall line, with bands of darker rock where the layers crop out
         float slope = smoothstep(.96, .82, mnn.y) * (1. - smoothstep(.6, .45, mnn.y));
@@ -358,6 +361,32 @@ function terrainMaterial() {
         gN = nw;
         vec3 m = marsCol(c);
         m *= cav * (.9 + .2 * vMask.z);
+        // a film of fine reddish dust over everything that isn't a cliff: softens the grit, fills the gaps, darker clods and paler wind-scoured patches
+        float dn = vn3(vec3(p.xz * 1.3, 4.)) * .6 + vn3(vec3(p.xz * 5.2, 2.)) * .4, dpatch = vn3(vec3(p.xz * .18, 11.));
+        vec3 dust = vec3(.58, .29, .17) * (.82 + .36 * dn) * mix(.88, 1.1, dpatch);
+        m = mix(m, dust, (.06 + .22 * smoothstep(.55, .8, dpatch)) * (1. - steep * .7));
+        // coarse lag gravel left by the wind in darker patches; paler fine dust caught in hollows
+        float coarse = smoothstep(.5, .72, vn3(vec3(p.xz * .09, 21.)) + (vn3(vec3(p.xz * .6, 4.)) - .5) * .3) * (1. - steep);
+        m = mix(m, m * vec3(.62, .64, .7), coarse * .75); // dark grey basalt pebbles
+        // pale bedrock breaking through the dust: flat plates of fine sandstone, fractured into polygons, dust packed into
+        // the cracks and drifted over their edges; each plate its own tone, smooth and a little brighter than the dust
+        float pave = smoothstep(.64, .76, fbm3(vec3(p.xz * .03, 31.)) + (vn3(vec3(p.xz * .35, 5.)) - .5) * .3) * flat_ * (1. - drift) * (1. - steep);
+        if (pave > .001) {
+          vec2 g = p.xz * .85 + vec2(vn3(vec3(p.xz * .7, 1.)), vn3(vec3(p.xz * .7, 9.))) * .6, ig = floor(g), fg = fract(g); float d1 = 9., d2 = 9.; vec2 id1 = ig;
+          for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = vec2(i, j), r = o + vec2(h13(vec3(ig + o, 1.)), h13(vec3(ig + o, 2.))) * .85 - fg; float dd = dot(r, r);
+            if (dd < d1) { d2 = d1; d1 = dd; id1 = ig + o; } else if (dd < d2) d2 = dd; }
+          float edge = (sqrt(d2) - sqrt(d1)) / .5 + (vn3(vec3(p.xz * 6., 3.)) - .5) * .05;
+          float fwp = fwidth(edge), crack = 1. - smoothstep(.01, .05 + fwp, edge);
+          float pid = h13(vec3(id1, 4.)), bury = smoothstep(.15, .55, vn3(vec3(p.xz * .9, 8.)) + (pid - .5) * .4);
+          vec3 slab = vec3(.56, .32, .21) * (.86 + .2 * pid) * (.9 + .16 * vn3(vec3(p.xz * 4., 6.))) * mix(1., .8, smoothstep(.4, .8, vn3(vec3(p.xz * 18., 2.))));
+          slab = mix(slab, vec3(.42, .38, .38), smoothstep(.75, .9, vn3(vec3(p.xz * 1.4, 12.))) * .45); // grey where the dust is scoured off
+          float k = pave * bury * (1. - crack * .85);
+          m = mix(m, slab, k * .85); m = mix(m, vec3(.34, .17, .1), pave * bury * crack * .45);
+          gN = normalize(mix(gN, n, pave * bury * .7));
+        }
+        // ripple crests armoured with dark granules
+        float crest = smoothstep(.6, .95, sin(dot(p.xz, normalize(vec2(.83, .55))) * 6.283 / .38 + vn3(vec3(p.xz * .6, 7.)) * 7.) * .5 + .5) * drift;
+        m = mix(m, m * vec3(.66, .6, .57), crest * .3 * smoothstep(.4, .7, vn3(vec3(p.xz * .25, 13.))) * smoothstep(30., 4., d));
         return m;
       }`)
       .replace('void main() {', `void main() {
@@ -381,10 +410,10 @@ function terrainGeo(x0, z0, x1, z1, nx, nz, drop) {
   g.setAttribute('mn', g.attributes.normal);
   return g;
 }
-const NEAR = [-170, -130, 170, 420];
+const NEAR = [-170, -130, 170, 560]; // reaches past the sky crane's hover point, where the scout is dropped
 // the near terrain is 5x8 tiles with three levels of detail chosen by distance. Every level is cut from one shared fine height grid,
 // with normals taken from that grid at a fixed spacing, so switching levels changes neither the heights at shared points nor the shading
-const TILE_NX = 5, TILE_NZ = 8, TW = (NEAR[2] - NEAR[0]) / TILE_NX, TD = (NEAR[3] - NEAR[1]) / TILE_NZ, TILE_FINE = 120, TILE_STEPS = [1, 2, 4], MACRO = 5;
+const TILE_NX = 5, TILE_NZ = 10, TW = (NEAR[2] - NEAR[0]) / TILE_NX, TD = (NEAR[3] - NEAR[1]) / TILE_NZ, TILE_FINE = 120, TILE_STEPS = [1, 2, 4], MACRO = 5;
 function tileGeos(x0, z0) {
   const n = TILE_FINE, sx = TW / n, sz = TD / n, pad = MACRO + 1, N = n + 1 + 2 * pad, H = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) H[j * N + i] = hgt(x0 + (i - pad) * sx, z0 + (j - pad) * sz);
@@ -444,20 +473,26 @@ function pathClearance(x, z) { let best = 1e9, by = 0; for (const p of pathSampl
 function rockMaterial(src, darken) {
   const m = new THREE.MeshStandardMaterial({ map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, roughness: 1, metalness: 0 });
   m.onBeforeCompile = sh => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWN2; varying vec3 vWP2;')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWN2; varying vec3 vWP2; varying float vSeed;')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
         mat4 rkM = modelMatrix;
         #ifdef USE_INSTANCING
           rkM = modelMatrix * instanceMatrix;
         #endif
-        vWN2 = normalize(mat3(rkM) * objectNormal); vWP2 = (rkM * vec4(transformed, 1.)).xyz;`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWN2; varying vec3 vWP2;\n${GLSL_NOISE}`)
+        vWN2 = normalize(mat3(rkM) * objectNormal); vWP2 = (rkM * vec4(transformed, 1.)).xyz;
+        vSeed = fract(sin(dot(rkM[3].xz, vec2(12.9898, 78.233))) * 43758.5453);`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWN2; varying vec3 vWP2; varying float vSeed;\n${GLSL_NOISE}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         float l = dot(diffuseColor.rgb, vec3(.3, .55, .15));
         float tone = vn3(vWP2 * .9);
-        vec3 base = l * mix(vec3(.72, .64, .58), vec3(1.1, .82, .58), tone * .7) * ${darken.toFixed(2)} * (.6 + .5 * vn3(vWP2 * 1.7));
-        float top = smoothstep(.45, .95, normalize(vWN2).y) * (.4 + .6 * vn3(vWP2 * 6.));
-        diffuseColor.rgb = mix(base, vec3(.58, .46, .34) * (.8 + .4 * vn3(vWP2 * 20.)), top * .65);`);
+        // each rock its own stone: dark grey basalt, brown, or rusty, from the scan's own light and dark
+        vec3 stone = mix(vec3(.5, .52, .57), vec3(.86, .6, .44), smoothstep(.45, .85, vSeed)) * mix(.75, 1.05, fract(vSeed * 7.3)); // grey-blue basalt, or tan layered sandstone
+        vec3 base = pow(l, 1.15) * stone * ${darken.toFixed(2)} * (.7 + .4 * tone) * (.75 + .35 * vn3(vWP2 * 1.7));
+        float ny = normalize(vWN2).y;
+        // orange dust settled on every upward face and in the hollows; the fresh grey-blue stone shows on the sides
+        float top = smoothstep(.05, .8, ny) * smoothstep(.25, .6, vn3(vWP2 * 6.) * .6 + vn3(vWP2 * 25.) * .4);
+        vec3 dustR = vec3(.6, .32, .2) * (.8 + .4 * vn3(vWP2 * 20.));
+        diffuseColor.rgb = mix(base * mix(.7, 1., smoothstep(-.6, .2, ny)), dustR, clamp(top * .9 + .15, 0., 1.));   // undersides darker, dust only where it settles`);
   };
   return m;
 }
@@ -488,11 +523,42 @@ rocks.forEach((g, k) => {
   const c = new THREE.Vector3(); bb.getCenter(c);
   geo.translate(-c.x, -bb.min.y, -c.z);
   const s = 1 / Math.max(size.x, size.y, size.z); geo.scale(s, s, s);
-  rockSets.push({ geo, lods: rockLods(geo), mat: rockMaterial(mesh.material, k === 3 ? 0.9 : 0.85) });
+  rockSets.push({ geo, lods: rockLods(geo), mat: rockMaterial(mesh.material, k === 3 ? 1.2 : 1.15) });
 });
+// seat each rock so no edge of its base hangs above the ground. The ground is the lowest of the exact height and the three
+// terrain levels of detail (a coarse mesh cuts the tops off bumps, which left stones floating in the distance)
+const groundH = (() => {
+  const SX = TW / TILE_FINE, SZ = TD / TILE_FINE, cache = new Map();
+  const at = (i, j) => { const k = i * 8192 + j; let h = cache.get(k); if (h === undefined) { h = hgt(NEAR[0] + i * SX, NEAR[1] + j * SZ); cache.set(k, h); } return h; };
+  const lat = (x, z, st) => {
+    const fx = (x - NEAR[0]) / (SX * st), fz = (z - NEAR[1]) / (SZ * st), i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+    const a = at(i * st, j * st), b = at((i + 1) * st, j * st), c = at(i * st, (j + 1) * st), d = at((i + 1) * st, (j + 1) * st);
+    return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+  };
+  return (x, z) => Math.min(hgt(x, z), lat(x, z, 1), lat(x, z, 2), lat(x, z, 4));
+})();
+rockSets.forEach(rs => {
+  const p = rs.geo.attributes.position; let top = 0;
+  for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+  const rim = [];
+  for (let k = 0; k < 20; k++) {
+    const dx = Math.cos(k / 20 * 6.2832), dz = Math.sin(k / 20 * 6.2832); let best = -1e9, bi = 0;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) < top * 0.22) { const e = p.getX(i) * dx + p.getZ(i) * dz; if (e > best) { best = e; bi = i; } }
+    rim.push(new THREE.Vector3(p.getX(bi), p.getY(bi), p.getZ(bi)));
+  }
+  rs.rim = rim;
+});
+const _rv = new THREE.Vector3();
+function seat(m, set) {
+  let lift = -1e9;
+  for (const v of rockSets[set].rim) { _rv.copy(v).applyMatrix4(m); lift = Math.max(lift, _rv.y - groundH(_rv.x, _rv.z)); }
+  if (lift > -0.01) m.elements[13] -= lift + 0.01;
+  return m;
+}
 {
   const placements = rockSets.map(() => []);
   const tryRock = (x, z, size, set) => {
+    if (Math.abs(hgt(x + 0.6, z) - hgt(x - 0.6, z)) + Math.abs(hgt(x, z + 0.6) - hgt(x, z - 0.6)) > 1.3) return; // nothing balanced on a cliff
     if (x < NEAR[0] + 2 || x > NEAR[2] - 2 || z < NEAR[1] + 2 || z > NEAR[3] - 2) return;
     if (Math.hypot(x - MOUTH.x, (z - MOUTH.z) * 1.2) < 2.6 + size) return;
     const [dp, py] = pathClearance(x, z), y = hgt(x, z);
@@ -500,18 +566,39 @@ rocks.forEach((g, k) => {
     if (Math.abs(x - MOUTH.x) < 2.5 + size && z > MOUTH.z && z < HOVER.z + 4) return; // keep the final approach clear
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.5, rnd() * 6.28, (rnd() - 0.5) * 0.5));
     const plate = size < 0.6 && rnd() < 0.3, sc = new THREE.Vector3(size * (0.8 + rnd() * 0.6), size * (plate ? 0.18 + rnd() * 0.22 : 0.5 + rnd() * 0.45), size * (0.8 + rnd() * 0.6));
-    placements[set].push(new THREE.Matrix4().compose(new THREE.Vector3(x, y - sc.y * 0.32, z), q, sc));
+    placements[set].push(seat(new THREE.Matrix4().compose(new THREE.Vector3(x, y - sc.y * 0.32, z), q, sc), set));
   };
   const around = () => { const s = rnd(); const p = outCurve.getPointAt(s); const t = outCurve.getTangentAt(s); const lat = (rnd() - 0.5) * 2, off = lat * 70 * Math.pow(Math.abs(lat), 0.6); return [p.x + t.z * off + (rnd() - 0.5) * 8, p.z - t.x * off + (rnd() - 0.5) * 8]; };
-  for (let i = 0; i < 34000; i++) { const [x, z] = around(); tryRock(x, z, 0.05 + Math.pow(rnd(), 3) * 0.3, (rnd() * 3) | 0); }
+  for (let i = 0; i < 60000; i++) { const [x, z] = around(); tryRock(x, z, 0.04 + Math.pow(rnd(), 3) * 0.26, (rnd() * 3) | 0); }
   for (let i = 0; i < 16000; i++) { const z = -20 + rnd() * 440, er = mesaEdge(z, mesaRight(z)), x = valleyX(z) + er - Math.pow(rnd(), 0.7) * 19; tryRock(x, z, 0.08 + Math.pow(rnd(), 2.5) * 0.7, (rnd() * 3) | 0); }
   for (let i = 0; i < 4200; i++) { const [x, z] = around(); tryRock(x, z, 0.18 + Math.pow(rnd(), 2) * 0.6, (rnd() * 3) | 0); }
   for (let i = 0; i < 420; i++) { const x = (rnd() - 0.5) * 320, z = NEAR[1] + rnd() * (NEAR[3] - NEAR[1]); tryRock(x, z, 0.6 + Math.pow(rnd(), 2) * 2.2, (rnd() * 3) | 0); }
+  // outcrops of layered sedimentary rock: platy beds stacked and stepped back, dipping a little, each bed broken into
+  // blocks, half buried in the dust (scanned stones flattened into slabs)
+  const outcrop = (x, z, S) => {
+    const [dp, py] = pathClearance(x, z), y0 = hgt(x, z);
+    if (dp < S * 1.4 + 1.5 && y0 + S > py - 0.8) return;
+    if (Math.hypot(x - MOUTH.x, (z - MOUTH.z) * 1.2) < 4 + S * 1.5 || (Math.abs(x - MOUTH.x) < 3 + S && z > MOUTH.z && z < HOVER.z + 4)) return;
+    if (Math.abs(hgt(x + 1, z) - hgt(x - 1, z)) + Math.abs(hgt(x, z + 1) - hgt(x, z - 1)) > 1.2) return;
+    const dip = rnd() * 6.28, dx = Math.cos(dip), dz = Math.sin(dip), beds = 2 + ((rnd() * 4) | 0), set = (rnd() * 3) | 0;
+    for (let b = 0; b < beds; b++) {
+      const w = S * (1 - b * 0.16), th = S * (0.12 + rnd() * 0.1), back = b * S * 0.2;
+      const pieces = 2 + ((rnd() * 3) | 0);
+      for (let k = 0; k < pieces; k++) {
+        const a = (k / pieces - 0.5) * w * 1.1, px = x - dx * back - dz * a + (rnd() - 0.5) * 0.2 * S, pz = z - dz * back + dx * a + (rnd() - 0.5) * 0.2 * S;
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.18, dip + (rnd() - 0.5) * 0.4, 0.12 + (rnd() - 0.5) * 0.12));
+        // the beds further back stand taller, so the outcrop steps up without any slab resting on air
+        const hb = th + b * S * 0.14, sc = new THREE.Vector3(w * (0.55 + rnd() * 0.3), hb, w * (0.5 + rnd() * 0.35));
+        placements[set].push(seat(new THREE.Matrix4().compose(new THREE.Vector3(px, hgt(px, pz) - th * 0.35, pz), q, sc), set));
+      }
+    }
+  };
+  for (let i = 0; i < 320; i++) { const [x, z] = around(); outcrop(x, z, 0.8 + Math.pow(rnd(), 2) * 2.6); }
   // blocks weathering out of the hillside at the head of the wash
   for (let i = 0; i < 1400; i++) { const x = (rnd() - 0.5) * 170, z = scarpEdge(x) + 6 - rnd() * 26; tryRock(x, z, 0.12 + Math.pow(rnd(), 2.2) * 1.4, (rnd() * 4) | 0); }
   // the cave mouth: an overhanging slab, blocks heaped against both sides, rubble spilling down the slope (the middle stays open)
   {
-    const put = (set, x, y, z, sx, sy, sz, rx, ry, rz) => placements[set].push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)));
+    const put = (set, x, y, z, sx, sy, sz, rx, ry, rz) => placements[set].push(seat(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)), set));
     const M = MOUTH;
     for (let i = 0; i < 70; i++) {
       const lat = (rnd() < 0.5 ? -1 : 1) * (0.7 + Math.pow(rnd(), 1.4) * 5), fz = M.z + 1.6 + rnd() * 7, sz = 0.15 + Math.pow(rnd(), 2) * 0.8;
@@ -553,13 +640,13 @@ const hillTex = (() => {
   const t = new THREE.DataTexture(a, HILL_RES, HILL_RES, THREE.RedFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 })();
 const tunnelUniforms = { tHill: { value: hillTex }, hillBox: { value: HILL_BOX }, tRockD: { value: T.rock_wall_10.d }, tRockN: { value: T.rock_wall_10.n }, tRedD: { value: T.rocky_trail.d }, tRedN: { value: T.rocky_trail.n }, tLenTotal: { value: TUN_LEN } };
-const CH_LEN = 6.5, CH_R = 1.35;
+const CH_LEN = 3, CH_R = 1.3;
 function tunnelRadius(s) {
   const L = TUN_LEN;
   let r = 0.82 + 0.1 * noise3(s * 0.22, 3.3, 1.1) + 0.05 * noise3(s * 0.9, 7.1, 2.2);
   r = lerp(1.38, r, sstep(0.5, 5, s)); // the throat flares out to the cave mouth
   const c0 = L - CH_LEN;
-  if (s > c0) { const u = (s - c0) / CH_LEN; r = lerp(r, CH_R, sstep(0, 0.35, u)); const cap = 1.7; if (s > L - cap) { const q = (s - (L - cap)) / cap; r = CH_R * Math.sqrt(Math.max(0, 1 - q * q)); } }
+  if (s > c0) { const u = (s - c0) / CH_LEN; r = lerp(r, CH_R, sstep(0, 1, u)); } // flares a little where it opens into the hall
   return Math.max(r, 0.001);
 }
 function tunnelFloor(s) { const L = TUN_LEN; return s > L - CH_LEN ? lerp(-0.62 * tunnelRadius(s), -CH_R * 0.66, sstep(L - CH_LEN, L - CH_LEN + 2.5, s)) : -0.62 * tunnelRadius(s); }
@@ -655,6 +742,12 @@ const tunnelFrames = [];
   tunnel.receiveShadow = true;
   scene.add(tunnel);
 }
+// ============================================================================ the hall at the end of the burrow (hall.js)
+const HALL = (() => {
+  const o = tunCurve.getPointAt(1), d = tunCurve.getTangentAt(1), floorY = o.y + tunnelFloor(TUN_LEN);
+  const h = createHall({ THREE, noise3, GLSL_NOISE, T, origin: o, dir: d, floorY, openingY: o.y - floorY });
+  scene.add(h.group); return h;
+})();
 // fallen stones on the tunnel floor
 {
   const list = [];
@@ -699,18 +792,19 @@ const caveMesh = (() => {
         gN = normalize(n + (cross(n, vec3(0, 1, 0)) * tn.x + vec3(0, 1, 0) * tn.y) * .8);
         vec3 c = a.rgb * mix(.5, 1.08, a.a);
         // a film of fine dust on every ledge that faces up
-        float up = smoothstep(.3, .75, n.y) * (.6 + .4 * vn3(p * 3.));
+        float up = smoothstep(.1, .6, n.y) * (.6 + .4 * vn3(p * 3.));
         vec2 hu = clamp((p.xz - hillBox.xy) / hillBox.z, 0., 1.);
         float buried = smoothstep(.7, 0., p.y - texture2D(tHill, hu).r - (vn3(p * 2.) - .5) * .4); // sand drifted against the foot
         vec3 sandC = texture2D(tSand, p.xz / 3.3).rgb * 1.05;
-        c *= 1.12 * (.85 + .3 * vn3(p * .8));
-        c = mix(c, sandC, clamp(up * .85 + buried, 0., 1.));
-        float l = dot(c, vec3(.3, .55, .15));
-        c = mix(l * vec3(1.32, .95, .62), c * vec3(1.15, .95, .78), .25);
+        // the stone itself grey with a cool cast where it is freshly broken, tan where weathered; the dust on it rust-orange
+        float l = (.08 + dot(c, vec3(.3, .55, .15)) * 1.6) * (.85 + .3 * vn3(p * .8)), wx = smoothstep(.3, .7, vn3(p * .5 + 4.));
+        vec3 stone = l * mix(vec3(1.05, 1.02, 1.08), vec3(1.4, .95, .72), wx);
+        float ls = dot(sandC, vec3(.3, .55, .15)); ls = pow(ls / .35, 1.2) * .35;
+        c = mix(stone, ls * vec3(1.62, .76, .46) * .84, clamp(up * .85 + buried, 0., 1.));
         // daylight fades a couple of metres into the throat
         vec3 rel = p - mouth; float along = dot(rel, mouthDir), rad = length(rel - mouthDir * along);
         caveK = 1. - smoothstep(-.6, 3., along) * smoothstep(1.9, 1.2, rad);
-        return c * vAO;
+        return c * mix(.45, 1., vAO);
       }`)
       .replace('#include <map_fragment>', 'diffuseColor.rgb = outcrop();')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.)).xyz);')
@@ -733,162 +827,169 @@ let envMap;
   const pm = new THREE.PMREMGenerator(renderer);
   const es = new THREE.Scene();
   es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), new THREE.MeshBasicMaterial({ color: 0x24140c, side: THREE.BackSide })));
-  const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.7, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 5, 5) })); lamp.position.set(0, 0.4, 9); lamp.lookAt(0, 0, 0); es.add(lamp);
+  for (const x of [-0.55, 0.55]) { const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.22, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(14, 13, 12) })); lamp.position.set(x, 0.3, 9); lamp.lookAt(0, 0, 0); es.add(lamp); }
+  const glow = new THREE.Mesh(new THREE.CircleGeometry(1.6, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.18, 0.15, 0.12) })); glow.position.set(0, 0.3, 9.2); glow.lookAt(0, 0, 0); es.add(glow);
+  const tunnel = new THREE.Mesh(new THREE.RingGeometry(2.4, 3.2, 40), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.16, 0.1, 0.06) })); tunnel.position.set(0, 0.2, 9.4); tunnel.lookAt(0, 0, 0); es.add(tunnel);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshBasicMaterial({ color: 0x4a2a18 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -3; es.add(floor);
   envMap = pm.fromScene(es, 0.04).texture;
 }
 const eyeShine = { value: 0 };
-function alienMaterial(rig) {
-  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.12, envMap, envMapIntensity: 0.45 });
+// skin: the model's own colour, roughness and normal maps, greyed toward the reference; light scatters under it (diffuse wraps
+// past the terminator, red furthest, and uses the smooth normal), a wet film lies over it in patches and in the creases
+// how much of the hall's point-light fill reaches the skin: little, so the top beam and the drone's lamps model it
+const alienPointK = { value: 0.3 }, alienThruK = { value: 0.18 }; // and how much light from behind comes through it
+function alienSkinMaterial(src) {
+  // glass-frog skin: pale, translucent, wet. The model's colour map is kept for its detail but pulled to a pale grey-green;
+  // veins and capillaries show through. Light wraps past the terminator warm (blood under the skin), and from behind it comes
+  // through yellow-green, strongest where the body is thin; a wet clear film lies over all of it, with fine pores and creases.
+  const m = new THREE.MeshPhysicalMaterial({ map: src.map, normalMap: src.normalMap, normalScale: src.normalScale.clone(), roughnessMap: src.roughnessMap, roughness: 1, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.05, envMap, envMapIntensity: 0.14, specularIntensity: 0.6, sheen: 0.4, sheenColor: new THREE.Color(0.75, 0.85, 0.7), sheenRoughness: 0.5 });
   m.onBeforeCompile = sh => {
-    sh.uniforms.headRot = { value: rig.mat3 }; sh.uniforms.headPivot = { value: rig.headPivot };
-    sh.uniforms.breath = { get value() { return rig.breath; } };
-    sh.uniforms.sssColor = { value: new THREE.Color(0.62, 0.85, 0.45) };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec4 attr; attribute float ao; uniform mat3 headRot; uniform vec3 headPivot; uniform float breath;
-      varying vec4 vAttr; varying float vAO; varying vec3 vOP;`)
-      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-        objectNormal = normalize(mix(objectNormal, headRot * objectNormal, attr.y));`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        transformed = mix(transformed, headPivot + headRot * (transformed - headPivot), attr.y);
-        transformed += objectNormal * attr.z * breath * .006;
-        vAttr = attr; vAO = ao; vOP = position;`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec4 vAttr; varying float vAO; varying vec3 vOP; uniform vec3 sssColor;
-      ${GLSL_NOISE}
-      float skinH(vec3 p){
-        // frog skin: smooth and soft, beaded with sparse droplets of moisture, fine pores
-        vec3 q = p * 150.; vec3 i = floor(q), f = fract(q); float md = 1., id = 0.;
-        for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec3 o = vec3(x, y, z); vec3 r = o + vec3(h13(i + o), h13(i + o + 17.), h13(i + o + 41.)) - f; float dd = dot(r, r); if (dd < md) { md = dd; id = h13(i + o + 5.); } }
-        float drop = step(.72, id) * sqrt(max(0., 1. - md / (.06 + .08 * id)));
-        return drop * 1.4 + vn3(p * 700.) * .1 + vn3(p * 90.) * .25;
-      }
-      float suitH(vec3 p){ return fbm3(p * vec3(70., 40., 70.)) * .8 + vn3(p * 400.) * .2; }`)
+    sh.uniforms.pointK = alienPointK; sh.uniforms.thruK = alienThruK; sh.uniforms.sssWarm = { value: new THREE.Color(0.95, 0.36, 0.28) }; sh.uniforms.sssThru = { value: new THREE.Color(0.68, 0.95, 0.42) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOP = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vOP; uniform vec3 sssWarm, sssThru; uniform float pointK, thruK;\n${GLSL_NOISE}`)
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
-        float gThin; float gSkin; float gGrime = 0.;
+        float gWet = 0., gThin = .5, gLk = 1.; vec3 gNs;
         void RE_Direct_SSS(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
-          RE_Direct_Physical(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
-          if (gSkin < .5) return;
-          vec3 L = directLight.direction;
-          float wrap = max(0., (dot(geometryNormal, L) + .6) / 1.6) - max(0., dot(geometryNormal, L)) * .6;
-          vec3 H = normalize(L + geometryNormal * .35);
-          float back = pow(saturate(dot(geometryViewDir, -H)), 3.) * 1.6;
-          vec3 sss = sssColor * (wrap * .3 + back * gThin * .7) * (.3 + .8 * gThin);
-          reflectedLight.directDiffuse += directLight.color * sss * material.diffuseColor;
+          IncidentLight dl = directLight; dl.color *= gLk;
+          PhysicalMaterial spec = material; spec.diffuseColor = vec3(0.);
+          RE_Direct_Physical(dl, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, spec, reflectedLight);
+          vec3 L = dl.direction, Nd = normalize(mix(gNs, geometryNormal, .25));
+          float ndl = dot(Nd, L);
+          vec3 w = vec3(.75, .42, .3);
+          vec3 diff = saturate((vec3(ndl) + w) / (1. + w)); diff *= diff * (1. + w * .5);
+          vec3 band = sssWarm * exp(-pow((ndl + .08) / .3, 2.)) * .32;
+          // light through the body from behind: along the view, through thin parts
+          float thru = pow(saturate(dot(geometryViewDir, -normalize(L + Nd * .3))), 3.) * (.6 + 1.6 * gThin) * thruK;
+          reflectedLight.directDiffuse += dl.color * (diff * BRDF_Lambert(material.diffuseColor) + band * material.diffuseColor + sssThru * thru * .5);
         }
         #undef RE_Direct
         #define RE_Direct RE_Direct_SSS`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-        gSkin = vAttr.x; gThin = vAttr.w;
-        vec3 p = vOP;
-        // skin: pale grey-green, translucent, darker mottling over the skull, faint veins beneath
-        // pale frog-green, paler and more translucent where thin; darker mottling over the skull and back; veins showing through
-        float mott = fbm3(p * 26.), veins = 1. - smoothstep(.0, .045, abs(fbm3(p * 18. + 3.) - .5)), fine = 1. - smoothstep(.0, .03, abs(vn3(p * 60. + 9.) - .5));
-        vec3 skin = mix(vec3(.13, .17, .11), vec3(.21, .26, .16), gThin);
-        skin = mix(skin, vec3(.15, .19, .13), smoothstep(.5, .72, mott) * (1. - gThin) * .8);
-        skin = mix(skin, vec3(.2, .24, .34), (veins * .45 + fine * .15) * (.4 + .6 * gThin));
-        skin *= (.92 + .16 * vn3(p * 300.)) * mix(.75, 1., vAO);
-        // the suit: worn, crinkled foil, dulled and caked with the burrow's orange dust in the folds and low down
-        vec3 suit = vec3(.55, .55, .54) * (.8 + .4 * vn3(vOP * 60.));
-        float grime = clamp(smoothstep(.75, .35, vAO) * .8 + smoothstep(.4, .05, vOP.y) * .55 + (fbm3(vOP * 25.) - .55) * .7, 0., 1.);
-        suit = mix(suit, vec3(.34, .19, .11), grime * .75);
-        gGrime = grime;
-        diffuseColor.rgb = mix(suit, skin, gSkin);`)
-      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(mix(.34 + .2 * vn3(vOP * 120.), .85, gGrime), .32 + .2 * vn3(vOP * 40.), gSkin);`)
-      .replace('#include <metalnessmap_fragment>', `float metalnessFactor = mix(.75 * (1. - gGrime), 0., gSkin);`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
-          float hh = gSkin > .5 ? skinH(vOP) * .0007 : suitH(vOP) * .0016;
-          vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
-          float dhx = dFdx(hh), dhy = dFdy(hh);
-          vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
-          float det = dot(dpx, r1);
-          vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-          normal = normalize(abs(det) * normal - grad * 2.);
+          vec3 c = diffuseColor.rgb; float l = dot(c, vec3(.3, .55, .15));
+          vec3 pale = l * vec3(.8, .9, .94);
+          c = mix(c * vec3(.9, .9, .92), pale, .85) * .8;
+          // veins and capillaries beneath the surface
+          float vein = 1. - smoothstep(.0, .03, abs(fbm3(vOP * 22.) - .5)), cap = 1. - smoothstep(.0, .02, abs(vn3(vOP * 70.) - .5));
+          c = mix(c, c * vec3(.75, .6, .72), vein * .45 + cap * .12);
+          // thin where the body is narrow: the limbs, fingers, the neck; thicker over the skull and trunk
+          float trunk = smoothstep(.15, .07, abs(vOP.x)) * smoothstep(.42, .5, vOP.y) * step(vOP.y, 1.06);
+          gThin = vOP.y > 1.08 ? .3 : 1. - trunk * .85;
+          diffuseColor.rgb = c;
+          gWet = .65 + .35 * smoothstep(.4, .7, fbm3(vOP * 26. + 2.));
         }`)
-      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-        reflectedLight.indirectDiffuse *= vAO; reflectedLight.indirectSpecular *= mix(1., vAO, .7);`)
-      .replace('#include <lights_fragment_begin>', `material.clearcoat = mix(.25, 1., gSkin); material.clearcoatRoughness = mix(.4, .03 + .08 * vn3(vOP * 35.), gSkin);
-        #include <lights_fragment_begin>`);
+      .replace('#include <normal_fragment_maps>', `gNs = normal;
+        #include <normal_fragment_maps>
+        { // pores and fine creases, for the close-up
+          float hh = (vn3(vOP * 900.) * .35 + pow(1. - abs(vn3(vOP * vec3(120., 500., 120.)) * 2. - 1.), 5.) * .65) * .00035;
+          vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); float dhx = dFdx(hh), dhy = dFdy(hh);
+          vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
+          normal = normalize(abs(det) * normal - sign(det) * (dhx * r1 + dhy * r2)); }`)
+      .replace('#include <lights_fragment_begin>', `material.clearcoat = gWet; material.clearcoatRoughness = mix(.12, .025, gWet);
+        ` + THREE.ShaderChunk.lights_fragment_begin.replace('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )', 'gLk = pointK;\n#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )')
+          .replace('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )', 'gLk = 1.;\n#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )'));
   };
-  m.customProgramCacheKey = () => 'alien-skin';
+  m.customProgramCacheKey = () => 'alien-skin-glassfrog';
   return m;
 }
-function eyeMaterial() {
-  // big wet black eyes: a dark lens over a faint tapetum that throws the drone's light back
-  const m = new THREE.MeshPhysicalMaterial({ color: 0x020203, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.01, envMap, envMapIntensity: 0.1, specularIntensity: 0.8 });
-  m.onBeforeCompile = sh => {
-    sh.uniforms.shine = eyeShine;
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float shine;')
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float facing = pow(saturate(dot(normalize(vNormal), normalize(vViewPosition))), 24.);
-        totalEmissiveRadiance += vec3(.09, .06, .02) * facing * shine;`);
-  };
-  return m;
+// the eyes: black glass, mirror-wet
+const alienEyeMat = new THREE.MeshPhysicalMaterial({ color: 0x030304, roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0, envMap, envMapIntensity: 1.3, specularIntensity: 1, ior: 1.38 });
+// the model comes with an Unreal-style skeleton and the artist's skin weights. The film poses it with its own simpler
+// skeleton (bones at identity in the model's rest pose, as below), so each of the model's bones is folded into the one of
+// ours it belongs to (twist bones into their limb, fingers into the hand, clavicles into the chest) and its joints are read
+// off the model. Model frame: metres, feet at y = 0, facing +z, L is the alien's left (+x).
+const AJ_PARENT = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck', upperArmL: 'chest', forearmL: 'upperArmL', handL: 'forearmL',
+  upperArmR: 'chest', forearmR: 'upperArmR', handR: 'forearmR', thighL: 'hips', shinL: 'thighL', footL: 'shinL', thighR: 'hips', shinR: 'thighR', footR: 'shinR',
+  // the fingers, so a hand can close round something: the four fingers' three phalanges each folded into one bone per
+  // level (they curl together), the thumb in two
+  f1L: 'handL', f2L: 'f1L', f3L: 'f2L', t1L: 'handL', t2L: 't1L', f1R: 'handR', f2R: 'f1R', f3R: 'f2R', t1R: 'handR', t2R: 't1R' };
+const AJ_NAMES = Object.keys(AJ_PARENT);
+const AJ = {}, AJ_END = {}, HANDK = {};
+const ALIEN_H = 1.32; // standing height, top of the skull
+function ajOf(n) {
+  n = n.replace(/_\d+$/, ''); const s = n.endsWith('_l') ? 'L' : n.endsWith('_r') ? 'R' : '';
+  if (n.startsWith('thigh')) return 'thigh' + s; if (n.startsWith('calf')) return 'shin' + s; if (/^(foot|ball)/.test(n)) return 'foot' + s;
+  if (n.startsWith('upperarm')) return 'upperArm' + s; if (n.startsWith('lowerarm')) return 'forearm' + s;
+  if (/^(index|middle|ring|pinky)_0[123]/.test(n)) return 'f' + n.match(/_0([123])/)[1] + s;
+  if (n.startsWith('thumb_01')) return 't1' + s; if (n.startsWith('thumb')) return 't2' + s;
+  if (/^(hand|index|middle|ring|pinky)/.test(n)) return 'hand' + s;
+  if (n === 'spine_01') return 'spine'; if (n.startsWith('spine') || n.startsWith('clavicle')) return 'chest';
+  if (n.startsWith('neck')) return 'neck'; if (n === 'head') return 'head'; return 'hips';
 }
-function membraneMaterial(side) {
-  const m = new THREE.MeshPhysicalMaterial({ color: 0xb9c2b4, roughness: 0.25, transparent: true, opacity: 0.85, clearcoat: 1, clearcoatRoughness: 0.05, envMap, depthWrite: false });
-  const u = { prog: { value: 0 } };
-  m.userData.u = u;
-  m.onBeforeCompile = sh => {
-    sh.uniforms.prog = u.prog;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLP = position;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLP; uniform float prog;')
-      .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
-        float sx = ${side > 0 ? '-' : ''}vLP.x;
-        if (sx > mix(-1.15, 1.15, prog) || vLP.z < 0.) discard;
-        diffuseColor.a *= .9;`);
+const alienGeo = (() => {
+  const parts = {};
+  alienGltf.scene.updateMatrixWorld(true);
+  alienGltf.scene.traverse(o => { if (o.isSkinnedMesh) parts[/Eye/.test(o.material.name) ? 'eyes' : /Teeth/.test(o.material.name) ? 'teeth' : 'skin'] = o; });
+  const body = parts.skin, bones = body.skeleton.bones; body.skeleton.update();
+  // the model arrives upside down and facing -z: turn it over, then scale it to height
+  const box = new THREE.Box3();
+  const fix = new THREE.Matrix4().makeRotationX(Math.PI);
+  const toModel = o => { // rest-pose transform of a skinned part into the model frame (all its bones agree at rest)
+    const k = o.geometry.attributes.skinIndex.getX(0), bm = new THREE.Matrix4().fromArray(o.skeleton.boneMatrices, k * 16);
+    return new THREE.Matrix4().multiplyMatrices(o.matrixWorld, o.bindMatrixInverse).multiply(bm).multiply(o.bindMatrix).premultiply(fix);
   };
-  m.customProgramCacheKey = () => 'membrane' + side;
-  return m;
-}
-{
-  const dv = new DataView(aliensBuf), jl = dv.getUint32(0, true);
-  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(aliensBuf, 4, jl)));
-  const base = 4 + jl + ((4 - ((4 + jl) % 4)) % 4);
-  for (const a of meta.aliens) {
-    let o = base + a.offset; const nv = a.verts;
-    const take = (n, C) => { const arr = new C(aliensBuf.slice(o, o + n * C.BYTES_PER_ELEMENT)); o += n * C.BYTES_PER_ELEMENT; return arr; };
-    const g = new THREE.BufferGeometry();
-    const posA = take(nv * 3, Float32Array);
-    g.setAttribute('position', new THREE.BufferAttribute(posA, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(take(nv * 3, Float32Array), 3));
-    g.setAttribute('attr', new THREE.BufferAttribute(take(nv * 4, Float32Array), 4));
-    g.setAttribute('ao', new THREE.BufferAttribute(take(nv, Float32Array), 1));
-    // surface nets give several triangles per feed pixel; the fine skin and suit detail is a shader bump, so decimate
-    const fullIdx = take(a.indices, Uint32Array);
-    const [lowIdx] = MeshoptSimplifier.simplify(fullIdx, posA, 3, Math.floor(fullIdx.length * 0.2 / 3) * 3, 0.0015, []);
-    console.log('alien tris', fullIdx.length / 3, '->', lowIdx.length / 3);
-    g.setIndex(new THREE.BufferAttribute(lowIdx, 1));
-    g.computeBoundingSphere();
-    const rig = { headPivot: new THREE.Vector3(...a.headPivot), headQ: new THREE.Quaternion(), mat3: new THREE.Matrix3(), breath: 0, phase: Math.random() * 6, blink: 0, nextBlink: 1 + Math.random() * 2 };
-    const mesh = new THREE.Mesh(g, alienMaterial(rig));
-    mesh.castShadow = true; mesh.receiveShadow = true;
-    ALIENS.add(mesh);
-    // eyes, each with a nictitating membrane that sweeps across when they blink
-    const head = new THREE.Group(); head.position.copy(rig.headPivot); ALIENS.add(head);
-    rig.head = head; rig.membranes = [];
-    for (const e of a.eyes) {
-      const M = new THREE.Matrix4().set(e.M[0][0], e.M[0][1], e.M[0][2], 0, e.M[1][0], e.M[1][1], e.M[1][2], 0, e.M[2][0], e.M[2][1], e.M[2][2], 0, 0, 0, 0, 1);
-      const q = new THREE.Quaternion().setFromRotationMatrix(M);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), eyeMaterial());
-      eye.scale.set(...e.r); eye.quaternion.copy(q); eye.position.set(...e.c).sub(rig.headPivot);
-      head.add(eye);
-      const side = Math.sign(e.c[0] - a.headPivot[0]) || 1;
-      const mem = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), membraneMaterial(side));
-      mem.scale.set(e.r[0] * 1.06, e.r[1] * 1.12, e.r[2] * 1.1); mem.quaternion.copy(q); mem.position.copy(eye.position);
-      head.add(mem); rig.membranes.push(mem);
-    }
-    alienRigs.push(rig);
+  const g = {}; for (const k in parts) { parts[k].skeleton.update(); g[k] = parts[k].geometry.clone().applyMatrix4(toModel(parts[k])); }
+  g.skin.computeBoundingBox(); const sc = ALIEN_H / (g.skin.boundingBox.max.y - g.skin.boundingBox.min.y), y0 = g.skin.boundingBox.min.y;
+  const norm = new THREE.Matrix4().makeScale(sc, sc, sc).multiply(new THREE.Matrix4().makeTranslation(0, -y0, 0));
+  for (const k in g) { g[k].applyMatrix4(norm); g[k].deleteAttribute('color'); }
+  const jp = name => { if (Array.isArray(name)) return name.reduce((a, n) => a.add(jp(n)), new THREE.Vector3()).multiplyScalar(1 / name.length);
+    const bn = bones.find(b => b.name.replace(/_\d+$/, '') === name); return bn.getWorldPosition(new THREE.Vector3()).applyMatrix4(fix).applyMatrix4(norm); };
+  const J = { hips: 'pelvis', spine: 'spine_01', chest: 'spine_03', neck: 'neck_01', head: 'head', upperArmL: 'upperarm_l', forearmL: 'lowerarm_l', handL: 'hand_l',
+    upperArmR: 'upperarm_r', forearmR: 'lowerarm_r', handR: 'hand_r', thighL: 'thigh_l', shinL: 'calf_l', footL: 'foot_l', thighR: 'thigh_r', shinR: 'calf_r', footR: 'foot_r' };
+  for (const s of ['l', 'r']) { const S = s.toUpperCase(), F = k => ['index', 'middle', 'ring', 'pinky'].map(f => `${f}_0${k}_${s}`);
+    J['f1' + S] = F(1); J['f2' + S] = F(2); J['f3' + S] = F(3); J['t1' + S] = 'thumb_01_' + s; J['t2' + S] = 'thumb_02_' + s;
+    // the line of the knuckles and the way the palm faces, for curling the fingers
+    HANDK[S] = { knuck: jp('index_01_' + s).sub(jp('pinky_01_' + s)).normalize(), thumb: jp('thumb_02_' + s).toArray() }; }
+  for (const n of AJ_NAMES) AJ[n] = [jp(J[n]).toArray(), AJ_PARENT[n]];
+  AJ_END.head = [0, ALIEN_H, AJ.head[0][2]]; AJ_END.hips = AJ.spine[0];
+  for (const s of ['l', 'r']) { const S = s.toUpperCase();
+    AJ_END['hand' + S] = jp('middle_03_' + s).toArray();
+    const ball = jp('ball_' + s); AJ_END['foot' + S] = [ball.x, 0.02, ball.z + 0.05]; }
+  // the model's weights, folded onto our bones (up to four per vertex, renormalised)
+  const map = bones.map(b => AJ_NAMES.indexOf(ajOf(b.name)));
+  const si0 = g.skin.attributes.skinIndex, sw0 = g.skin.attributes.skinWeight, N = si0.count, si = new Uint16Array(N * 4), sw = new Float32Array(N * 4);
+  for (let i = 0; i < N; i++) {
+    const acc = new Map();
+    for (let j = 0; j < 4; j++) { const w = sw0.getComponent(i, j); if (w > 0) { const k = map[si0.getComponent(i, j)]; acc.set(k, (acc.get(k) || 0) + w); } }
+    const w = [...acc].sort((x, y) => y[1] - x[1]).slice(0, 4), tot = w.reduce((x, y) => x + y[1], 0) || 1;
+    w.forEach(([k, x], j) => { si[i * 4 + j] = k; sw[i * 4 + j] = x / tot; });
   }
-  // seat them in the far corner of the chamber, facing back up the tunnel
-  const L = TUN_LEN, sA = L - 0.5;
-  const f = tunnelFrames[Math.round(sA / L * (tunnelFrames.length - 1))];
-  ALIENS.position.copy(f.c).addScaledVector(f.up, tunnelFloor(sA - 0.6)).addScaledVector(f.side, 0.42);
-  const fwd = f.t.clone().negate().setY(0).normalize();
-  ALIENS.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), fwd);
-  ALIENS.rotateY(-0.32);
+  const skin = g.skin;
+  skin.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); skin.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+  skin.computeBoundingSphere(); skin.boundingSphere.radius *= 1.6;
+  // eyes and teeth ride the head rigidly
+  const hp = new THREE.Vector3(...AJ.head[0]).negate();
+  for (const k of ['eyes', 'teeth']) { g[k].deleteAttribute('skinIndex'); g[k].deleteAttribute('skinWeight'); g[k].translate(hp.x, hp.y, hp.z); }
+  return { skin, eyes: g.eyes, teeth: g.teeth, mat: alienSkinMaterial(body.material), src: body.material };
+})();
+const alienTeethMat = new THREE.MeshStandardMaterial({ color: 0x5a5650, roughness: 0.45 });
+function makeAlienRig(name, pos, yaw, scale, mat = alienGeo.mat, eyes = true) {
+  const bones = {}, list = AJ_NAMES.map(n => { const b = new THREE.Bone(); b.name = n; bones[n] = b; return b; });
+  for (const n of AJ_NAMES) { const [p, par] = AJ[n]; bones[n].position.set(...p); if (par) { bones[par].add(bones[n]); bones[n].position.sub(new THREE.Vector3(...AJ[par][0])); } }
+  const mesh = new THREE.SkinnedMesh(alienGeo.skin, mat);
+  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+  mesh.add(bones.hips); mesh.updateMatrixWorld(true); mesh.bind(new THREE.Skeleton(list));
+  if (eyes) { bones.head.add(new THREE.Mesh(alienGeo.eyes, alienEyeMat)); bones.head.add(new THREE.Mesh(alienGeo.teeth, alienTeethMat)); }
+  mesh.position.set(...pos); mesh.rotation.y = yaw; mesh.scale.setScalar(scale); mesh.updateMatrix();
+  ALIENS.add(mesh); mesh.updateMatrixWorld(true);
+  const restL = Object.fromEntries(AJ_NAMES.map(n => [n, new THREE.Vector3(...AJ[n][0])]));
+  const restW = Object.fromEntries(AJ_NAMES.map(n => [n, restL[n].clone().applyMatrix4(mesh.matrix)]));
+  return { name, mesh, bones, restL, restW, inv: mesh.matrix.clone().invert(), headPivot: restW.head.clone(), phase: Math.random() * 6 };
+}
+const STATUES = [];
+// the statues carry the model's own sculpted detail (its normal map) under the stone
+HALL.statueMat.normalMap = alienGeo.mat.normalMap; HALL.statueMat.normalScale.copy(alienGeo.mat.normalScale).multiplyScalar(1.4); HALL.statueMat.needsUpdate = true;
+{
+  // ALIENS stays at the world origin: everything below is placed in world space
   scene.add(ALIENS);
+  const hallYaw = new THREE.Euler().setFromQuaternion(HALL.quat, 'YXZ').y;
+  // the living one: standing on the floor at the centre of the nave, facing the way in
+  const at = HALL.altarTop;
+  alienRigs.push(makeAlienRig('A', [at.x, at.y, at.z], hallYaw + Math.PI, 1.0));
+  // the statues: the same being, in stone, many times life size
+  alienRigs[0].baseY = alienRigs[0].mesh.position.y;
+  for (const st of HALL.statues) { const r = makeAlienRig('S', st.pos.toArray(), hallYaw + st.yaw, st.scale, HALL.statueMat, false); r.pose = st.pose; STATUES.push(r); }
   ALIENS.updateMatrixWorld(true);
 }
 
@@ -914,8 +1015,62 @@ const moteMat = new THREE.ShaderMaterial({
 });
 const motes = new THREE.Points(moteGeo, moteMat); motes.frustumCulled = false; scene.add(motes);
 
+// ============================================================================ rotor wash: dust scoured off the ground under the drone when it flies low
+const WASH = 1800, washGeo = new THREE.BufferGeometry();
+const washP = new Float32Array(WASH * 3), washA = new Float32Array(WASH), washS = new Float32Array(WASH), washV = new Float32Array(WASH * 3), washAge = new Float32Array(WASH).fill(99), washLife = new Float32Array(WASH);
+washGeo.setAttribute('seed', new THREE.BufferAttribute(Float32Array.from({ length: WASH }, () => Math.random()), 1));
+washGeo.setAttribute('position', new THREE.BufferAttribute(washP, 3)); washGeo.setAttribute('alpha', new THREE.BufferAttribute(washA, 1)); washGeo.setAttribute('size', new THREE.BufferAttribute(washS, 1));
+const washMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, uniforms: { sunDir: { value: SUN_DIR.clone() }, fogC: { value: FOG_OUT.clone() } },
+  vertexShader: `attribute float alpha, size, seed; varying float vA; varying float vF; varying float vSd;
+    void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vSd = seed; vF = 1. - exp(-length(mv.xyz) * .0004);
+      float px = size * 520. / -mv.z;
+      // fade the sprites that come close to the lens or would be clamped, instead of showing them as big flat discs
+      vA = alpha * smoothstep(.6, 2.5, -mv.z) * (1. - smoothstep(160., 240., px));
+      gl_PointSize = clamp(px, 1., 240.); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform vec3 fogC; varying float vA; varying float vF; varying float vSd; ${GLSL_NOISE}
+    void main(){ vec2 q = gl_PointCoord - .5; q.y *= 1.7; // a low, flattened billow hugging the ground
+      float d2 = dot(q, q) * 4.;
+      // soft density, never a hard rim: a gaussian body broken up by drifting noise, each sprite its own pattern
+      vec3 np = vec3(q * vec2(3., 5.), vSd * 60.);
+      float n = vn3(np) * .55 + vn3(np * 2.3 + 3.) * .3 + vn3(np * 5.1 + 7.) * .15;
+      float a = exp(-d2 * 3.2) * smoothstep(.15, .75, n) * 1.6;
+      if (a < .004) discard;
+      float shade = (.8 + .3 * (-q.y)) * (.88 + .24 * n);
+      gl_FragColor = vec4(mix(vec3(.64, .5, .38) * shade, fogC, vF * .5), vA * a); }`,
+});
+const wash = new THREE.Points(washGeo, washMat); wash.frustumCulled = false; scene.add(wash);
+let washNext = 0, washAcc = 0;
+function updateWash(dt, power, src = camera.position, ahead = null) {
+  // spawn: a ring under the drone, blown outward along the ground, a little up; more the lower and harder it flies.
+  // Seen from the drone's own camera most of it would fall out of frame below, so it is spread forward along the view too
+  if (params.has('freeze')) { // a frozen frame would pile it up; ?washsim lets a still show a settled cloud once
+    if (!params.has('washsim') || updateWash.done) return; updateWash.done = true; params.delete('freeze');
+    for (let k = 0; k < 120; k++) updateWash(1 / 30, power, src, ahead); params.set('freeze', ''); return;
+  }
+  washAcc += power * dt * 900;
+  const lead = ahead ? 2 + Math.random() * 4.5 : 0; // licence: seeded where the camera can see it
+  const gx = src.x + (ahead ? ahead.x * lead : 0), gz = src.z + (ahead ? ahead.z * lead : 0), gy = hgt(gx, gz);
+  while (washAcc >= 1) {
+    washAcc -= 1; const i = washNext; washNext = (washNext + 1) % WASH;
+    const a = Math.random() * Math.PI * 2, r = 0.2 + Math.random() * 0.6, sp = 2.5 + Math.random() * 4.5;
+    washP[i * 3] = gx + Math.cos(a) * r; washP[i * 3 + 1] = gy + 0.05; washP[i * 3 + 2] = gz + Math.sin(a) * r;
+    washV[i * 3] = Math.cos(a) * sp; washV[i * 3 + 1] = 0.15 + Math.random() * 0.6; washV[i * 3 + 2] = Math.sin(a) * sp;
+    washAge[i] = 0; washLife[i] = 1.2 + Math.random() * 2.2; washS[i] = 0.3 + Math.random() * 0.45;
+  }
+  for (let i = 0; i < WASH; i++) {
+    if (washAge[i] > washLife[i]) { washA[i] = 0; continue; }
+    washAge[i] += dt; const k = Math.exp(-dt * 1.6); // drag in thin air slows them; they drift and settle
+    washV[i * 3] *= k; washV[i * 3 + 2] *= k; washV[i * 3 + 1] = washV[i * 3 + 1] * k - 0.25 * dt;
+    washP[i * 3] += (washV[i * 3] + 0.4) * dt; washP[i * 3 + 1] += washV[i * 3 + 1] * dt; washP[i * 3 + 2] += washV[i * 3 + 2] * dt;
+    const f = washAge[i] / washLife[i];
+    washA[i] = 0.13 * Math.sin(Math.min(1, f * 4) * Math.PI / 2) * (1 - f) * (1 - f * 0.5); washS[i] = Math.min(washS[i] + dt * 0.7, 2.2);
+  }
+  washGeo.attributes.position.needsUpdate = washGeo.attributes.alpha.needsUpdate = washGeo.attributes.size.needsUpdate = true;
+}
+
 // ============================================================================ timeline
-const TL = { boot: 2.6, flyEnd: 31, lightsOn: 33.2, hoverEnd: 34.6, enter: 37.5, tunEnd: 64, reveal: 66.5, lost: 86, end: 92 };
+const TL = { boot: 2.6, flyEnd: 31, lightsOn: 33.2, hoverEnd: 34.6, enter: 37.5, tunEnd: 64, reveal: 70, lost: 87, end: 93 };
 function buildProfile(v, end, dt) { const tbl = [[0, 0]]; let s = 0; for (let t = dt; t <= end + 1e-6; t += dt) { s += v(t) * dt; tbl.push([t, s]); } return tbl; }
 const sAt = (tbl, t) => { if (t <= 0) return tbl[0][1]; const dt = tbl[1][0]; const i = Math.min(tbl.length - 2, Math.floor(t / dt)); const f = (t - tbl[i][0]) / dt; return lerp(tbl[i][1], tbl[i + 1][1], clamp(f, 0, 1)); };
 const outV = t => { if (t < TL.boot) return 0; const u = t - TL.boot; const slow = sstep(TL.flyEnd - 7, TL.flyEnd, t); return Math.min(1, u / 2) * (14 + 3 * Math.sin(u * 0.4)) * (1 - slow) + 0.8 * slow * (1 - sstep(TL.flyEnd, TL.flyEnd + 1, t)); };
@@ -923,13 +1078,20 @@ const outTbl = buildProfile(outV, TL.hoverEnd, 1 / 120);
 { const reach = outTbl[outTbl.length - 1][1]; for (const r of outTbl) r[1] *= outLen / reach; }
 const tunV = t => t < TL.enter ? 0 : (1.4 + 1.6 * sstep(TL.enter, TL.enter + 5, t)) * (1 - sstep(TL.tunEnd - 6, TL.tunEnd, t)) + 0.25 * (1 - sstep(TL.tunEnd, TL.tunEnd + 1.5, t)) * sstep(TL.tunEnd - 6, TL.tunEnd, t);
 const tunTbl = buildProfile(tunV, TL.end, 1 / 120);
-const STOP_S = TUN_LEN - 1.6;
+const STOP_S = TUN_LEN - 0.05;
+
 { const reach = sAt(tunTbl, TL.tunEnd + 1.5); for (const r of tunTbl) r[1] = Math.min(STOP_S, r[1] * (STOP_S / reach)); }
 const headTarget = new THREE.Vector3();
-{ headTarget.copy(alienRigs[0].headPivot).add(alienRigs[1].headPivot).multiplyScalar(0.5).add(new THREE.Vector3(0, 0.06, 0)); ALIENS.localToWorld(headTarget); }
+{ headTarget.copy(alienRigs[0].headPivot).add(new THREE.Vector3(0, 0.13, 0)); } // the face, not the base of the skull
+// into the hall: through the door, rising to take in the nave and the shafts of light, then the long approach that ends
+// close on the face of the one in the middle of the hall
+const HP = (x, y, z) => HALL.toW(new THREE.Vector3(x, y, z));
+const hallFwd = HP(0, 0, 1).sub(HP(0, 0, 0)).normalize(), HALL_PAN = +(params.get('hpan') ?? 0);
+const hallPath = new THREE.CatmullRomCurve3([tunCurve.getPointAt(1).add(new THREE.Vector3(0, 0.12, 0)), HP(0, 2.6, 4.5), HP(-1.6, 7.0, 12), HP(-3.2, 9.0, 21), HP(-2.4, 6.2, 29),
+  HP(-0.8, 2.6, HALL.AZ - 5.5), headTarget.clone().addScaledVector(hallFwd, -0.62).add(new THREE.Vector3(0, -0.02, 0))], false, 'centripetal');
 
 const cam = { roll: 0, yawRate: 0, speed: 0, agl: 0, inside: 0, lights: 0, dist: 0 };
-const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 let prevYaw = null;
 function poseAt(t) {
   let p, fwd, speed;
@@ -951,14 +1113,35 @@ function poseAt(t) {
     p = tunCurve.getPointAt(u);
     const f = tunnelFrames[Math.round(u * (tunnelFrames.length - 1))];
     p.addScaledVector(f.up, 0.12);
-    // sink to their eye level for the last metres
-    const sink = sstep(TL.tunEnd - 7, TL.tunEnd + 1, t);
-    p.y = lerp(p.y, headTarget.y + 0.04, sink);
     const ua = clamp((s + 2.4) / TUN_LEN, 0, 1);
-    fwd = _v.copy(tunCurve.getPointAt(ua)).sub(p).normalize();
-    const look = sstep(TL.tunEnd - 3, TL.tunEnd + 1.5, t);
-    fwd.lerp(_v2.copy(headTarget).sub(p).normalize(), look).normalize();
+    fwd = u < 0.999 ? _v.copy(tunCurve.getPointAt(ua)).sub(p).normalize() : _v.copy(tunCurve.getTangentAt(1));
+    // coming out of the burrow the tunnel slopes down to the hall floor: the pilot levels the camera before the opening,
+    // so the first sight of the hall is across it, not down at the floor
+    { const lv = sstep(TL.tunEnd - 8, TL.tunEnd - 4, t), md = lerp(1, 0.06, lv);
+      if (fwd.y < -md) { const hz = Math.hypot(fwd.x, fwd.z) || 1, k = Math.sqrt(1 - md * md) / hz; fwd.set(fwd.x * k, -md, fwd.z * k); } }
     speed = tunV(t);
+    // out of the burrow and into the hall: a slow glide in, taking in the columns, settling on the one in the middle
+    const g0 = clamp((t - TL.tunEnd - 1.2) / (TL.lost - 6 - TL.tunEnd - 1.2), 0, 1), g = g0 * g0 * (3 - 2 * g0); // eases out of the door and into the close-up
+    if (t > TL.tunEnd + 1.2) {
+      const gg = clamp(g, 0, 1);
+      p = hallPath.getPointAt(gg);
+      // early on, look up the nave, a little up, to take in the scale; then settle on its face
+      const along = _v2.copy(hallPath.getTangentAt(Math.min(gg, 0.97))).setY(0).normalize().add(_v.set(0, 0.28 * (1 - sstep(0.15, 0.45, gg)), 0)).normalize();
+      // at the top of the rise the pilot pans across the hall: the terraces down the side and the galleries high on the
+      // wall, every step and ledge of it packed, before settling on the one in the middle
+
+      // when the gun comes up the pilot holds on it: the camera turns to look straight down the barrel
+      const gunK = sstep(TL.lost - 4.3, TL.lost - 2.7, t) * 0.8;
+      _v3.copy(headTarget); if (gunK > 0 && typeof GUN !== 'undefined') _v3.lerp(GUN.g.localToWorld(_v4.set(0, 0, 0.15)), gunK);
+      // and the pilot eases back off the face as the arm comes up, so the outstretched arm and the face both stay in shot
+      p = p.clone().addScaledVector(hallFwd, -0.34 * sstep(TL.lost - 4.6, TL.lost - 2.6, t)).add(_v.set(0, 0.03 * sstep(TL.lost - 4.6, TL.lost - 2.6, t), 0));
+      fwd = along.lerp(_v.copy(_v3).sub(p).normalize(), sstep(0.2, 0.55, gg)).normalize();
+      { const sw = sstep(0.14, 0.32, gg) * (1 - sstep(0.42, 0.6, gg)); fwd.applyAxisAngle(_v.set(0, 1, 0), HALL_PAN * sw); fwd.y += 0.1 * sw; fwd.normalize(); }
+      // keep the horizon: never tip far toward the floor until the last approach to its face
+      const maxDown = lerp(0.06, 1, sstep(0.82, 1, gg));
+      if (fwd.y < -maxDown) { const hz = Math.hypot(fwd.x, fwd.z), k = Math.sqrt(1 - maxDown * maxDown) / hz; fwd.set(fwd.x * k, -maxDown, fwd.z * k); }
+      speed = 0.9 * Math.sin(gg * Math.PI) + 0.1;
+    }
   }
   return { p, fwd: fwd.clone(), speed, inTunnel };
 }
@@ -985,33 +1168,444 @@ function updateCamera(t, dt) {
 }
 
 // ============================================================================ alien behaviour
-// before the light finds them their heads are turned into each other and down
-const HIDE = [new THREE.Euler(0.35, -0.55, 0.15), new THREE.Euler(0.45, 0.7, -0.2)];
-function updateAliens(t, dt) {
-  const tr = t - TL.reveal;
-  alienRigs.forEach((r, k) => {
-    const snap = sstep(0, 0.32 + k * 0.15, tr - k * 0.18);
-    r.headQ.setFromEuler(HIDE[k]).slerp(new THREE.Quaternion(), snap);
-    const tremble = tr > 0 ? (0.012 + 0.02 * Math.exp(-tr * 0.6)) : 0.004;
-    const j = new THREE.Quaternion().setFromEuler(new THREE.Euler(noise3(t * 11 + k * 7, 1, 0) * tremble, noise3(t * 9 + k * 3, 2, 0) * tremble, noise3(t * 13 + k, 3, 0) * tremble * 0.6));
-    const lean = new THREE.Quaternion().setFromEuler(new THREE.Euler(k ? -0.05 * snap : 0.08 * snap * Math.max(0, Math.sin(tr * 0.35)), 0, k ? 0.06 * snap : 0));
-    r.headQ.multiply(j).multiply(lean);
-    r.head.quaternion.copy(r.headQ);
-    r.mat3.setFromMatrix4(_m.makeRotationFromQuaternion(r.headQ));
-    r.breath = Math.sin(t * (tr > 0 ? 7.5 : 3) + r.phase) * (tr > 0 ? 1 : 0.4);
-    // blinks: the membrane sweeps across from the inner corner
-    r.nextBlink -= dt;
-    if (r.nextBlink < 0 && tr > 0.6) { r.blink = 1e-3; r.nextBlink = 1.4 + Math.random() * 2.6; }
-    if (r.blink > 0) { r.blink += dt / 0.28; if (r.blink >= 1) r.blink = 0; }
-    const prog = r.blink > 0 ? Math.sin(r.blink * Math.PI) : 0;
-    for (const m of r.membranes) m.material.userData.u.prog.value = prog;
+// In the hall: one of them stands in the middle of the floor in a thin beam, head bowed, breathing slow.
+// When the drone's light reaches it, it does not startle: after a moment its head comes up and round, slowly, and it
+// regards the drone, tilting its head now and then. The statues around it stand in the poses of the ones who carved them:
+// hands joined before the chest, heads bowed; the great one at the back with its arms crossed over its chest.
+// Bones rest in the model's pose (identity rotations), so every rotation here is a target in the model's own frame; IK
+// places hands and feet.
+const _aq = new THREE.Quaternion(), _ae = new THREE.Euler(), _av = new THREE.Vector3(), _av2 = new THREE.Vector3();
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+function parentQ(r, name) { // the accumulated rotation of a bone's parents, in the model's frame
+  const q = new THREE.Quaternion(); const chain = [];
+  for (let b = r.bones[name].parent; b && b.isBone; b = b.parent) chain.unshift(b);
+  for (const b of chain) q.multiply(b.quaternion); return q;
+}
+function setModelQ(r, name, qm) { r.bones[name].quaternion.copy(parentQ(r, name).invert().multiply(qm)); } // give a bone a rotation in the model's frame
+const toL = (r, pA) => pA.clone().applyMatrix4(r.inv);
+function boneRot(r, name, x, y, z) { r.bones[name].quaternion.setFromEuler(_ae.set(x, y, z, 'YXZ')); }
+// two-bone IK: shoulder -> elbow -> wrist reaching targetA (ALIENS space), elbow bending toward poleA
+function ik2(r, up, lo, hand, targetA, poleA) {
+  const S = r.restL[up], E0 = r.restL[lo], W0 = r.restL[hand], T = toL(r, targetA), P = toL(r, poleA);
+  const a = E0.distanceTo(S), b = W0.distanceTo(E0), dv = T.clone().sub(S); const d = clamp(dv.length(), 0.05, a + b - 1e-3); dv.normalize();
+  const ca = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1), sa = Math.sqrt(1 - ca * ca);
+  const pv = P.clone().sub(S); pv.addScaledVector(dv, -pv.dot(dv)).normalize();
+  const E = S.clone().addScaledVector(dv, a * ca).addScaledVector(pv, a * sa), Tc = S.clone().addScaledVector(dv, d);
+  const q1 = new THREE.Quaternion().setFromUnitVectors(E0.clone().sub(S).normalize(), E.clone().sub(S).normalize());
+  const q2 = new THREE.Quaternion().setFromUnitVectors(W0.clone().sub(E0).applyQuaternion(q1).normalize(), Tc.clone().sub(E).normalize());
+  setModelQ(r, up, q1); setModelQ(r, lo, q2.multiply(q1));
+}
+// point a hand (wrist to fingertips) along a direction in the alien's own frame: draped, resting, wrapped
+function aimHand(r, hand, dir) { const rest = V(...AJ_END[hand]).sub(r.restL[hand]).normalize(); setModelQ(r, hand, new THREE.Quaternion().setFromUnitVectors(rest, dir.clone().normalize())); }
+// turn the head (model frame) so its face points at targetA, by `amt`, plus a tilt
+function lookAtA(r, targetA, amt, tilt, nod) {
+  const d = toL(r, targetA).sub(r.restL.head).normalize();
+  const q = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), d), amt);
+  q.multiply(_aq.setFromEuler(_ae.set(nod, 0, tilt, 'YXZ')));
+  setModelQ(r, 'head', q);
+}
+const L2A = (r, x, y, z) => V(x, y, z).applyMatrix4(r.mesh.matrix);
+// a hand given a full orientation: fingers (wrist to knuckles) along dir, palm facing palm; and the fingers curled
+const palmRest = S => { const d0 = V(...AJ_END['hand' + S]).sub(V(...AJ['hand' + S][0])).normalize(); const p = HANDK[S].knuck.clone().cross(d0).normalize(); return { d0, p0: S === 'L' ? p.negate() : p }; };
+function aimHandF(r, hand, dir, palm) {
+  const { d0, p0 } = palmRest(hand.slice(-1)), b0 = d0.clone().cross(p0);
+  const d = dir.clone().normalize(), p = palm.clone().addScaledVector(d, -palm.dot(d)).normalize(), b = d.clone().cross(p);
+  const m0 = new THREE.Matrix4().makeBasis(d0, p0, b0), m1 = new THREE.Matrix4().makeBasis(d, p, b);
+  setModelQ(r, hand, new THREE.Quaternion().setFromRotationMatrix(m1.multiply(m0.transpose())));
+}
+function curl(r, S, amt, thumb = amt) {
+  const { d0, p0 } = palmRest(S), ax = d0.clone().cross(p0).normalize();
+  r.bones['f1' + S].quaternion.setFromAxisAngle(ax, amt * 0.85); r.bones['f2' + S].quaternion.setFromAxisAngle(ax, amt * 1.15); r.bones['f3' + S].quaternion.setFromAxisAngle(ax, amt * 0.8);
+  r.bones['t1' + S].quaternion.setFromAxisAngle(d0, (S === 'L' ? -1 : 1) * thumb * 0.5); r.bones['t2' + S].quaternion.setFromAxisAngle(ax, thumb * 0.6);
+}
+// bake a posed rig into plain geometry in its own frame: skinning applied on the CPU, positions and normals
+function bakeRig(r) {
+  r.mesh.updateMatrixWorld(true); r.mesh.skeleton.update();
+  const g = r.mesh.geometry, P = g.attributes.position, N = g.attributes.normal, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, bm = r.mesh.skeleton.boneMatrices;
+  const inv = r.mesh.matrixWorld.clone().invert(), pos = new Float32Array(P.count * 3), nrm = new Float32Array(P.count * 3);
+  const m = new THREE.Matrix4(), acc = new THREE.Matrix4(), v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (let i = 0; i < P.count; i++) {
+    acc.elements.fill(0);
+    for (let j = 0; j < 4; j++) { const w = SW.getComponent(i, j); if (!w) continue; m.fromArray(bm, SI.getComponent(i, j) * 16); for (let e = 0; e < 16; e++) acc.elements[e] += m.elements[e] * w; }
+    acc.premultiply(inv).multiply(r.mesh.bindMatrix);
+    v.fromBufferAttribute(P, i).applyMatrix4(acc); n.fromBufferAttribute(N, i).applyMatrix3(nm.setFromMatrix4(acc)).normalize();
+    pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z; nrm[i * 3] = n.x; nrm[i * 3 + 1] = n.y; nrm[i * 3 + 2] = n.z;
+  }
+  return { pos, nrm };
+}
+const skinIdx32 = Uint32Array.from(alienGeo.skin.index.array);
+// a baked pose as geometry, simplified (meshoptimizer) toward a triangle count
+function bakedGeo(b, tris) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(b.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(b.nrm, 3)); g.setAttribute('uv', alienGeo.skin.attributes.uv);
+  let idx = skinIdx32;
+  if (tris && tris * 3 < skinIdx32.length) { idx = MeshoptSimplifier.simplify(skinIdx32, b.pos, 3, tris * 3, 0.3, [])[0];
+    if (idx.length / 3 > tris * 1.6) idx = MeshoptSimplifier.simplifySloppy(skinIdx32, b.pos, 3, null, tris * 3, 0.3)[0]; }
+  g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeBoundingSphere(); return g;
+}
+let statuesPosed = false;
+const gateCasters = [];
+function poseStatues() {
+  STATUES.forEach(r => {
+    if (r.pose === 'crossed') { // the colossi at the gate: arms crossed over the chest
+      ik2(r, 'upperArmL', 'forearmL', 'handL', L2A(r, -0.1, 0.9, 0.13), L2A(r, 0.35, 0.75, 0.05));
+      ik2(r, 'upperArmR', 'forearmR', 'handR', L2A(r, 0.1, 0.93, 0.14), L2A(r, -0.35, 0.75, 0.05));
+      aimHand(r, 'handL', V(-1, 0.25, 0)); aimHand(r, 'handR', V(1, 0.25, 0));
+    } else {        // hands joined before the chest
+      ik2(r, 'upperArmL', 'forearmL', 'handL', L2A(r, 0.018, 0.85, 0.17), L2A(r, 0.35, 0.6, 0.0));
+      ik2(r, 'upperArmR', 'forearmR', 'handR', L2A(r, -0.018, 0.85, 0.17), L2A(r, -0.35, 0.6, 0.0));
+      aimHand(r, 'handL', V(-0.15, 1, 0.25)); aimHand(r, 'handR', V(0.15, 1, 0.25));
+    }
+    boneRot(r, 'neck', 0.08, 0, 0); boneRot(r, 'head', 0.22, 0, 0);
+    // stone does not move: bake the posed shape into a plain mesh (lighter: the normal map carries the fine detail)
+    const g = bakedGeo(bakeRig(r), r.pose === 'crossed' ? 30000 : 18000);
+    const m = new THREE.Mesh(g, r.mesh.material); m.position.copy(r.mesh.position); m.quaternion.copy(r.mesh.quaternion); m.scale.copy(r.mesh.scale);
+    m.receiveShadow = true; m.castShadow = false; ALIENS.add(m); ALIENS.remove(r.mesh); if (r.pose === 'crossed') gateCasters.push(m);
   });
+}
+
+// ============================================================================ the crowd
+// Thousands of them, packed behind the leader, filling the hall to the gate, pressed up against the pillars; a clear ring
+// left round him. They are waiting: weight on one leg or both, leaning a little forward, heads up, every face turned to
+// the one in the beam; hands hanging, clasped before them or behind, arms folded, a hand holding the other arm. Each is the
+// same model posed once (a dozen ways of standing, legs placed by IK so the feet stay on the floor), its skinning baked
+// into plain geometry and simplified to four levels of detail by distance, drawn instanced. In the vertex shader each one
+// breathes and sways on its feet, and its head follows the leader; then, as the drone comes into the crossing, one after
+// another, slowly, they turn to follow the drone.
+const crowdU = { cTime: { value: 0 }, cTrack: { value: 0 }, cLead: { value: alienRigs[0].headPivot.clone().add(V(0, 0.13, 0)) } };
+const CROWD_VS = `
+  uniform float cTime, cTrack; uniform vec3 cLead; attribute vec3 cPv; attribute float cHw;
+  float cHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  void cMove(inout vec3 p, inout vec3 n){
+    #ifdef USE_INSTANCING
+    mat4 IM = modelMatrix * instanceMatrix;
+    #else
+    mat4 IM = modelMatrix;
+    #endif
+    float id = cHash(IM[3].xz);
+    // the head: on the leader, then turning to the camera, each in its own time
+    vec3 hw = (IM * vec4(cPv, 1.)).xyz; mat3 B = transpose(mat3(IM));
+    vec3 dL = B * (cLead - hw), dC = B * (cameraPosition - hw);
+    float tr = smoothstep(id * .7, id * .7 + .3, cTrack);
+    float yaw = mix(clamp(atan(dL.x, dL.z), -.7, .7) + .08 * sin(cTime * .11 + id * 40.), clamp(atan(dC.x, dC.z), -.85, .85), tr);
+    float pit = mix(clamp(atan(dL.y, length(dL.xz)), -.2, .3) + .04 * sin(cTime * .07 + id * 20.), clamp(atan(dC.y, length(dC.xz)), -.3, .4), tr * .85);
+    float cy = cos(yaw), sy = sin(yaw), cp = cos(-pit), sp = sin(-pit);
+    mat3 R = mat3(cy, 0., -sy, 0., 1., 0., sy, 0., cy) * mat3(1., 0., 0., 0., cp, sp, 0., -sp, cp);
+    p = mix(p, cPv + R * (p - cPv), cHw); n = normalize(mix(n, R * n, cHw));
+    // breath in the chest, a slow shifting on the feet
+    p.xz *= 1. + .012 * sin(cTime * (1. + id * .3) + id * 30.) * smoothstep(.55, .75, p.y) * smoothstep(1., .85, p.y);
+    p.x += sin(cTime * .31 + id * 50.) * .007 * p.y; p.z += sin(cTime * .23 + id * 70.) * .006 * p.y;
+  }`;
+function crowdMaterial(base, key) {
+  const ob = base.onBeforeCompile;
+  base.onBeforeCompile = sh => {
+    if (ob) ob(sh);
+    Object.assign(sh.uniforms, crowdU);
+    // in the crowd, lit from the side and behind, the warm scatter at the terminator would read as red skin: kept grey
+    if (sh.uniforms.thruK) { sh.uniforms.thruK = { value: 0.06 }; sh.uniforms.sssWarm = { value: new THREE.Color(0.5, 0.46, 0.44) };
+      sh.fragmentShader = sh.fragmentShader.replace('vec3 w = vec3(.75, .42, .3);', 'vec3 w = vec3(.4, .38, .36);'); }
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + CROWD_VS)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 cP = position; cMove(cP, objectNormal);')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = cP;');
+  };
+  base.customProgramCacheKey = () => key;
+  return base;
+}
+// two-bone IK on a rig whose parents may already be bent: from the joints where they are now (rig at the origin, so its
+// world is its own frame)
+const _wq = new THREE.Quaternion(), _pq = new THREE.Quaternion();
+function turnBone(b, qw) { // rotate a bone by qw in the world, keeping its parents
+  b.getWorldQuaternion(_wq); b.parent.getWorldQuaternion(_pq); b.quaternion.copy(_pq.invert().multiply(qw.multiply(_wq))); b.updateMatrixWorld(true);
+}
+function ik2c(r, up, lo, end, T, P) {
+  r.mesh.updateMatrixWorld(true);
+  const wp = n => r.bones[n].getWorldPosition(new THREE.Vector3());
+  const S = wp(up), E0 = wp(lo), W0 = wp(end), a = E0.distanceTo(S), b = W0.distanceTo(E0);
+  const dv = T.clone().sub(S), d = clamp(dv.length(), 0.05, a + b - 1e-3); dv.normalize();
+  const ca = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1), sa = Math.sqrt(1 - ca * ca);
+  const pv = P.clone().sub(S); pv.addScaledVector(dv, -pv.dot(dv)).normalize();
+  const E = S.clone().addScaledVector(dv, a * ca).addScaledVector(pv, a * sa);
+  turnBone(r.bones[up], new THREE.Quaternion().setFromUnitVectors(E0.clone().sub(S).normalize(), E.clone().sub(S).normalize()));
+  const E1 = wp(lo), W1 = wp(end);
+  turnBone(r.bones[lo], new THREE.Quaternion().setFromUnitVectors(W1.clone().sub(E1).normalize(), S.clone().addScaledVector(dv, d).sub(E1).normalize()));
+}
+const CROWD = (() => {
+  // ways of holding the arms, as targets in the body's rest frame (carried along with the chest when it leans)
+  const ARMS = {
+    hang: [[0.19, 0.675, 0.04, 0.35, 0.82, -0.45, 0.06, -1, 0.1, 0.35], [-0.19, 0.675, 0.04, -0.35, 0.82, -0.45, -0.06, -1, 0.1, 0.35]],
+    claspLow: [[0.03, 0.6, 0.15, 0.4, 0.7, 0.05, -0.7, -0.6, 0.25, 0.6], [-0.03, 0.59, 0.16, -0.4, 0.7, 0.05, 0.7, -0.6, 0.3, 0.6]],
+    claspHigh: [[0.02, 0.8, 0.17, 0.4, 0.62, 0, -0.5, 0.6, 0.4, 0.7], [-0.02, 0.79, 0.18, -0.4, 0.62, 0, 0.5, 0.6, 0.45, 0.7]],
+    behind: [[0.05, 0.62, -0.12, 0.45, 0.75, -0.05, -0.6, -0.5, -0.4, 0.5], [-0.05, 0.61, -0.12, -0.45, 0.75, -0.05, 0.6, -0.5, -0.4, 0.5]],
+    folded: [[-0.1, 0.86, 0.13, 0.35, 0.72, 0.05, -1, 0.2, 0, 0.6], [0.1, 0.88, 0.14, -0.35, 0.72, 0.05, 1, 0.25, 0, 0.6]],
+    holdArm: [[0.05, 0.64, 0.14, 0.4, 0.78, -0.25, -0.4, -0.8, 0.3, 0.4], [0.1, 0.7, 0.13, -0.4, 0.66, 0.05, 0.9, -0.2, 0.3, 0.9]],
+    wrist: [[0.0, 0.61, 0.15, 0.4, 0.72, 0.0, -0.9, -0.3, 0.2, 0.8], [-0.04, 0.58, 0.14, -0.35, 0.8, -0.2, 0.2, -1, 0.2, 0.3]],
+    oneHang: [[0.19, 0.675, 0.04, 0.35, 0.82, -0.45, 0.06, -1, 0.1, 0.3], [-0.06, 0.62, 0.15, -0.4, 0.68, 0.0, 0.6, -0.7, 0.35, 0.65]],
+  };
+  const KIT = ['hang', 'hang', 'claspLow', 'behind', 'hang', 'folded', 'hang', 'claspLow', 'wrist', 'oneHang', 'claspLow', 'behind'];
+  let ps = 11; const pr = () => { ps = (ps * 16807) % 2147483647; return (ps - 1) / 2147483646; };
+  const hi = AJ_NAMES.indexOf('head'), ni = AJ_NAMES.indexOf('neck');
+  const geos = KIT.map((arms, k) => {
+    const r = makeAlienRig('C', [0, 0, 0], 0, 1);
+    // stance: weight on one leg (the hips shift over it and tilt, the free knee bends) or on both; a lean forward, the
+    // neck reaching, the chin up: looking toward something it has waited a long time for
+    const side = k % 3 === 2 ? 0 : (pr() < 0.5 ? 1 : -1), lean = 0.015 + pr() * 0.035;
+    r.bones.hips.position.add(V(-side * 0.025, -0.004 * Math.abs(side), 0.005));
+    boneRot(r, 'hips', 0, (pr() - 0.5) * 0.15, side * 0.05);
+    boneRot(r, 'spine', lean, (pr() - 0.5) * 0.08, -side * 0.035); boneRot(r, 'chest', lean * 0.6, (pr() - 0.5) * 0.1, -side * 0.02);
+    boneRot(r, 'neck', 0.04 + pr() * 0.06, 0, 0); boneRot(r, 'head', -0.14 - pr() * 0.12, (pr() - 0.5) * 0.2, (pr() - 0.5) * 0.12);
+    r.mesh.updateMatrixWorld(true);
+    // the feet stay where they stood; the free one a little forward and out
+    for (const [S, k2] of [['L', 1], ['R', -1]]) {
+      const f = r.restL['foot' + S].clone(); if (side === -k2) f.add(V(k2 * 0.03, 0.01, 0.07));
+      ik2c(r, 'thigh' + S, 'shin' + S, 'foot' + S, f, f.clone().add(V(k2 * 0.05, 0.3, 0.6)));
+      r.bones['foot' + S].parent.getWorldQuaternion(_pq); r.bones['foot' + S].quaternion.copy(_pq.invert()); r.bones['foot' + S].updateMatrixWorld(true);
+    }
+    // the arms, carried with the chest
+    const ch = r.bones.chest, chq = ch.getWorldQuaternion(new THREE.Quaternion()), toC = v => v.clone().sub(r.restL.chest).applyMatrix4(ch.matrixWorld);
+    ARMS[arms].forEach(([x, y, z, px, py, pz, dx, dy, dz, cl], j) => { const S = j ? 'R' : 'L';
+      ik2c(r, 'upperArm' + S, 'forearm' + S, 'hand' + S, toC(V(x, y, z)), toC(V(px, py, pz)));
+      aimHand(r, 'hand' + S, V(dx, dy, dz).applyQuaternion(chq)); curl(r, S, cl); });
+    const b = bakeRig(r);
+    // where the head turns from, and how much of each vertex goes with it (from the skin weights)
+    r.mesh.updateMatrixWorld(true); const piv = r.bones.neck.getWorldPosition(new THREE.Vector3());
+    const SI = alienGeo.skin.attributes.skinIndex, SW = alienGeo.skin.attributes.skinWeight, n = SI.count, hw = new Float32Array(n), pv = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { let w = 0; for (let j = 0; j < 4; j++) { const bi = SI.getComponent(i, j); if (bi === hi) w += SW.getComponent(i, j); else if (bi === ni) w += SW.getComponent(i, j) * 0.4; } hw[i] = w; pv.set([piv.x, piv.y, piv.z], i * 3); }
+    const A = { position: new THREE.BufferAttribute(b.pos, 3), normal: new THREE.BufferAttribute(b.nrm, 3), uv: alienGeo.skin.attributes.uv, cPv: new THREE.BufferAttribute(pv, 3), cHw: new THREE.BufferAttribute(hw, 1) };
+    const tier = tris => { const g = new THREE.BufferGeometry(); for (const k3 in A) g.setAttribute(k3, A[k3]);
+      let idx = MeshoptSimplifier.simplify(skinIdx32, b.pos, 3, tris * 3, 0.3, [])[0];
+      if (idx.length / 3 > tris * 1.6) idx = MeshoptSimplifier.simplifySloppy(skinIdx32, b.pos, 3, null, tris * 3, 0.3)[0];
+      g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeBoundingSphere(); return g; };
+    // the eyes, rigid on the posed head
+    const e = alienGeo.eyes.clone(); e.applyMatrix4(r.bones.head.matrixWorld);
+    const ne = e.attributes.position.count; e.setAttribute('cHw', new THREE.BufferAttribute(new Float32Array(ne).fill(1), 1));
+    e.setAttribute('cPv', new THREE.BufferAttribute(new Float32Array(ne * 3).map((_, i) => piv.getComponent(i % 3)), 3));
+    const eLo = e.clone(); eLo.setIndex(new THREE.BufferAttribute(MeshoptSimplifier.simplify(Uint32Array.from(e.index.array), Float32Array.from(e.attributes.position.array), 3, 120 * 3, 0.1, [])[0], 1));
+    ALIENS.remove(r.mesh);
+    return { skin: [tier(4200), tier(1000), tier(360), tier(130)], eyes: [e, eLo] };
+  });
+  // where they stand, in the hall's frame: shoulder to shoulder, a clear ring round the leader, the mass widening back from
+  // him to fill nave and aisles to the colossi
+  const spots = [], TI = HALL.TIERS, onTiers = z => z > TI.z0 - 0.2 && z < TI.z1 + 0.2;
+  const clearOfPillars = (px, pz, r = 3.15) => !HALL.PILLARS.some(([qx, qz]) => Math.max(Math.abs(px - qx), Math.abs(pz - qz)) < r);
+  for (let z = HALL.AZ + 4.4, row = 0; z < HALL.L - 10.5; z += 0.54, row++) {
+    const hw = Math.min(onTiers(z) ? HALL.TIERS.x0 - 0.4 : HALL.W - 1.4, 4.5 + (z - HALL.AZ - 4.4) * 1.7 + noise3(z * 0.3, 7, 0) * 1.5), off = (row % 2) * 0.28;
+    for (let x = -hw + off; x <= hw; x += 0.56) {
+      const px = x + (rnd() - 0.5) * 0.2, pz = z + (rnd() - 0.5) * 0.2;
+      if (Math.hypot(px, pz - HALL.AZ) < 5.4 + noise3(px * 0.5, pz * 0.5, 3) * 0.9) continue;
+      if (HALL.PILLARS.some(([qx, qz]) => Math.max(Math.abs(px - qx), Math.abs(pz - qz)) < 3.15)) continue;
+      spots.push([px, pz]);
+    }
+  }
+  // and the front of the hall, from the door to the leader: packed both sides of a processional aisle left open down the
+  // middle, the way the drone comes in over their heads. Only seen on the way in (behind the camera at the end)
+  const front = [];
+  for (let z = 6.5, row = 0; z < HALL.AZ - 2.5; z += 0.54, row++) {
+    const off = (row % 2) * 0.28, aisle = 2.1 + noise3(z * 0.4, 2, 0) * 0.35 + sstep(HALL.AZ - 9, HALL.AZ - 4, z) * 1.2;
+    const xm = onTiers(z) ? TI.x0 - 0.4 : HALL.W - 1.4;
+    for (let x = -xm + off; x <= xm; x += 0.56) {
+      const px = x + (rnd() - 0.5) * 0.2, pz = z + (rnd() - 0.5) * 0.2;
+      if (Math.abs(px + 0.3) < aisle) continue;
+      if (Math.hypot(px, pz - HALL.AZ) < 5.4 + noise3(px * 0.5, pz * 0.5, 3) * 0.9) continue;
+      if (HALL.PILLARS.some(([qx, qz]) => Math.max(Math.abs(px - qx), Math.abs(pz - qz)) < 3.15)) continue;
+      front.push([px, pz]);
+    }
+  }
+  // the terraces, a row on every step, and the galleries high on the walls, two deep at the parapet
+  const raised = [];
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i < TI.n; i++) { const x = sx * (TI.x0 + (i + 0.5) * TI.d), y = (i + 1) * TI.rise;
+      for (let z = TI.z0 + 0.5 + (i % 2) * 0.34; z < TI.z1 - 0.4; z += 0.66) { const px = x + (rnd() - 0.5) * 0.2, pz = z + (rnd() - 0.5) * 0.2;
+        if (clearOfPillars(px, pz, 2.4)) raised.push([px, pz, y]); } }
+    for (const g of HALL.GALLERIES) for (const [dx, o] of [[0.75, 0], [1.45, 0.34]])
+      for (let z = 1.6 + o; z < HALL.L - 1.6; z += 0.68) raised.push([sx * (g.x0 + dx + (rnd() - 0.5) * 0.12), z + (rnd() - 0.5) * 0.2, g.y]);
+  }
+  for (const r of raised) (r[1] < HALL.AZ - 3 ? front : spots).push(r);
+  // far off, simplified hard, the texture coordinates no longer hold: those wear the skin's plain colour
+  const skinM = crowdMaterial(alienSkinMaterial(alienGeo.src), 'alien-crowd2'), eyeM = crowdMaterial(alienEyeMat.clone(), 'alien-crowd-eye2');
+  const farM = alienSkinMaterial(alienGeo.src); farM.map = null; farM.normalMap = null; farM.roughnessMap = null; farM.roughness = 0.6; farM.color.setRGB(0.42, 0.42, 0.4);
+  crowdMaterial(farM, 'alien-crowd2-far');
+  // detail by distance from where the drone ends, close in front of the leader
+  const lists = KIT.map(() => [[], [], [], []]);
+  for (const [x, z, y = 0] of spots) {
+    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 10 ? 0 : d < 20 ? 1 : d < 38 ? 2 : 3, s = 0.88 + rnd() * 0.17;
+    // facing the leader, more or less
+    const yaw = Math.atan2(-x, HALL.AZ - z) + (rnd() - 0.5) * 0.4;
+    lists[Math.floor(rnd() * KIT.length)][tier].push(new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
+  }
+  const fLists = KIT.map(() => [[], [], [], []]);
+  for (const [x, z, y = 0] of front) {
+    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 20 ? 1 : d < 34 ? 2 : 3, s = 0.88 + rnd() * 0.17;
+    const yaw = Math.atan2(-x, HALL.AZ - z) + (rnd() - 0.5) * 0.4;
+    fLists[Math.floor(rnd() * KIT.length)][tier].push(new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
+  }
+  const meshes = [], frontMeshes = [];
+  const mk = (geo, mat, mats, out) => { if (!mats.length) return; const im = new THREE.InstancedMesh(geo, mat, mats.length); mats.forEach((m, i) => im.setMatrixAt(i, m));
+    im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); HALL.group.add(im); meshes.push(im); if (out) out.push(im); };
+  lists.forEach((l, k) => { for (const t of [0, 1, 2, 3]) { mk(geos[k].skin[t], t < 2 ? skinM : farM, l[t]); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t]); } });
+  // and through the gate, beyond: the multitude goes on, thousands more filling the floor out there into the glow, dark
+  // against it (they stand outside the gate light's shadow map: their shadows would black out the hall)
+  const beyond = [], bLists = KIT.map(() => []);
+  for (let z = HALL.L + 3.2, row = 0; z < HALL.L + 82; z += 0.72, row++) {
+    const hw = 8.5 + (z - HALL.L) * 0.17, off = (row % 2) * 0.36;
+    for (let x = -hw + off; x <= hw; x += 0.74) {
+      const px = x + (rnd() - 0.5) * 0.26, pz = z + (rnd() - 0.5) * 0.26;
+      if ([HALL.L + 14, HALL.L + 30, HALL.L + 48, HALL.L + 66].some(qz => Math.abs(pz - qz) < 2.4 && [-24, -10, 10, 24].some(qx => Math.abs(px - qx) < 2.4))) continue;
+      const s = 0.88 + rnd() * 0.17, yaw = Math.atan2(-px, HALL.AZ - pz) + (rnd() - 0.5) * 0.5;
+      bLists[Math.floor(rnd() * KIT.length)].push(new THREE.Matrix4().compose(V(px, 0, pz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
+      beyond.length++;
+    }
+  }
+  const beyondMeshes = [];
+  bLists.forEach((l, k) => { if (!l.length) return; const im = new THREE.InstancedMesh(geos[k].skin[3], farM, l.length); l.forEach((m, i) => im.setMatrixAt(i, m));
+    im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); HALL.group.add(im); beyondMeshes.push(im); });
+  fLists.forEach((l, k) => { for (const t of [1, 2, 3]) { mk(geos[k].skin[t], t < 2 ? skinM : farM, l[t], frontMeshes); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t], frontMeshes); } });
+  return { meshes, frontMeshes, beyondMeshes, count: spots.length + front.length + beyond.length, tris: [...meshes, ...beyondMeshes].reduce((a, m) => a + m.count * m.geometry.index.count / 3, 0) };
+})();
+for (const m of CROWD.meshes) gateCasters.push(m);
+
+// ============================================================================ the leader's weapon
+// An old ray gun, held in one hand: a domed chrome body with three swept fins at the back, a barrel stacked with copper
+// cooling rings narrowing to a flared muzzle with a glass emitter deep in it, a dark ribbed grip raked back, a trigger
+// guard. Its own frame: muzzle toward +z, up +y, the grip below.
+const GUN = (() => {
+  const g = new THREE.Group();
+  const chrome = new THREE.MeshPhysicalMaterial({ color: 0xc4c8ce, metalness: 1, roughness: 0.16, clearcoat: 0.5, clearcoatRoughness: 0.1, envMap, envMapIntensity: 1.1 });
+  const copper = new THREE.MeshPhysicalMaterial({ color: 0xb8764a, metalness: 1, roughness: 0.3, envMap, envMapIntensity: 0.9 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1c1a19, roughness: 0.55, metalness: 0.2, envMap, envMapIntensity: 0.3 });
+  const crystal = new THREE.MeshPhysicalMaterial({ color: 0x0c1418, emissive: new THREE.Color(0.55, 0.85, 1), emissiveIntensity: 0.2, roughness: 0.05, clearcoat: 1, envMap, envMapIntensity: 1 });
+  const lathe = (pts, m, seg = 40) => { const geo = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), seg); geo.rotateX(Math.PI / 2); const o = new THREE.Mesh(geo, m); g.add(o); return o; };
+  // the body: a dome at the back swelling to a collar, then narrowing into the barrel
+  lathe([[0, -0.085], [0.012, -0.083], [0.022, -0.075], [0.029, -0.06], [0.032, -0.04], [0.031, -0.02], [0.026, -0.005], [0.027, 0.004], [0.027, 0.012], [0.02, 0.02], [0.013, 0.03], [0.012, 0.135], [0, 0.135]], chrome);
+  // the cooling rings, copper, narrowing toward the muzzle
+  for (let i = 0; i < 6; i++) { const c = new THREE.Mesh(new THREE.TorusGeometry(0.0205 - i * 0.0012, 0.0042, 10, 32), copper); c.position.z = 0.04 + i * 0.016; g.add(c);
+    const d = new THREE.Mesh(new THREE.CylinderGeometry(0.0195 - i * 0.0012, 0.0195 - i * 0.0012, 0.0035, 32).rotateX(Math.PI / 2), copper); d.position.z = 0.04 + i * 0.016; g.add(d); }
+  // the flared muzzle and the emitter in it
+  lathe([[0.012, 0.13], [0.015, 0.14], [0.021, 0.152], [0.024, 0.158], [0.022, 0.16], [0.013, 0.152], [0.009, 0.145], [0, 0.145]], chrome);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.0075, 20, 12), crystal); tip.scale.z = 1.5; tip.position.z = 0.148; g.add(tip);
+  // three swept fins round the dome
+  { const s = new THREE.Shape(); s.moveTo(-0.075, 0); s.bezierCurveTo(-0.08, 0.02, -0.095, 0.04, -0.1, 0.046); s.lineTo(-0.088, 0.046); s.bezierCurveTo(-0.06, 0.03, -0.03, 0.01, -0.01, 0); s.lineTo(-0.075, 0);
+    const fg = new THREE.ExtrudeGeometry(s, { depth: 0.0035, bevelEnabled: true, bevelThickness: 0.001, bevelSize: 0.001, bevelSegments: 2, curveSegments: 12 }); fg.translate(0, 0.018, -0.00175); fg.rotateY(-Math.PI / 2);
+    for (const a of [0, 2.2, -2.2]) { const f = new THREE.Mesh(fg, chrome); f.rotation.z = a; g.add(f); } }
+  // the grip, raked back, ribbed, and the trigger guard
+  { const gg = new THREE.LatheGeometry([[0, 0], [0.012, 0.002], [0.016, 0.01], [0.017, 0.04], [0.0165, 0.07], [0.015, 0.085], [0, 0.088]].map(([x, y]) => new THREE.Vector2(x, y)), 24);
+    gg.scale(0.75, 1, 1.15); gg.rotateX(0.42); gg.translate(0, -0.092, -0.062); g.add(new THREE.Mesh(gg, dark));
+    for (let i = 0; i < 5; i++) { const rr = new THREE.Mesh(new THREE.TorusGeometry(0.0158, 0.0016, 6, 24).rotateX(Math.PI / 2), dark); rr.scale.set(0.75, 1, 1.15); rr.rotation.x = 0.42; rr.position.set(0, -0.08 + i * 0.014, -0.057 + i * 0.006); g.add(rr); }
+    const guard = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.0022, 8, 24, Math.PI), chrome); guard.rotation.y = Math.PI / 2; guard.rotation.z = Math.PI; guard.position.set(0, -0.022, -0.012); g.add(guard);
+    const trig = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.016, 0.005), chrome); trig.position.set(0, -0.026, -0.014); trig.rotation.x = 0.3; g.add(trig); }
+  const flash = new THREE.PointLight(0xcfe6ff, 0, 12, 2); flash.position.z = 0.17; g.add(flash);
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  ALIENS.add(g);
+  // the wrist, in the gun's frame, when the hand is closed round the grip
+  return { g, crystal, flash, wrist: V(-0.014, -0.045, -0.105), handF: V(0, 0.55, 0.83).normalize() };
+})();
+const _gm = new THREE.Matrix4();
+function gunFrame(fwd) { const z = fwd.clone().normalize(), x = V(0, 1, 0).cross(z).normalize(), y = z.clone().cross(x); return new THREE.Quaternion().setFromRotationMatrix(_gm.makeBasis(x, y, z)); }
+
+// how the gun sits in the closed right hand, measured once on the rig: the grip runs along the knuckle line (index at the
+// top), the barrel out past the index finger along the line of the hand, and the grip's middle in the hollow of the fist
+const GRIP_CURL = 1.45, GRIP_THUMB = 1.1, GRIP_AT = V(0, -0.05, -0.044); // the point on the grip the fist closes round
+let _grip = null;
+function gunGrip(r) {
+  if (_grip) return _grip;
+  setModelQ(r, 'handR', new THREE.Quaternion()); curl(r, 'R', GRIP_CURL, GRIP_THUMB); r.mesh.updateMatrixWorld(true);
+  const at = n => r.mesh.worldToLocal(r.bones[n].getWorldPosition(new THREE.Vector3()));
+  const h = at('handR'), f1 = at('f1R'), f2 = at('f2R'), f3 = at('f3R');
+  const c = f1.clone().add(f2).add(f3).multiplyScalar(1 / 3).lerp(f1, 0.25).sub(h);   // the hollow of the fist, from the wrist
+  const { d0 } = palmRest('R'), k = HANDK.R.knuck.clone().negate();                    // down the grip: index to little finger
+  const gd = V(0, -0.91, -0.41), gz = V(0, 0, 1).addScaledVector(gd, -gd.z).normalize(); // gun frame: grip axis, and forward square to it
+  const fz = d0.clone().addScaledVector(k, -d0.dot(k)).normalize();
+  const mG = new THREE.Matrix4().makeBasis(gd, gz, gd.clone().cross(gz)), mH = new THREE.Matrix4().makeBasis(k, fz, k.clone().cross(fz));
+  const R = new THREE.Quaternion().setFromRotationMatrix(mH.multiply(mG.transpose()));   // the gun's rotation in the rest hand
+  _grip = { c, inv: R.clone().invert(), R };
+  return _grip;
+}
+
+function updateAliens(t, dt) {
+  if (!statuesPosed) { poseStatues(); statuesPosed = true; }
+  crowdU.cTime.value = t; crowdU.cTrack.value = sstep(TL.tunEnd + 0.5, TL.reveal + 7, t);
+  { const v = t < TL.lost - 6.5; for (const m of CROWD.frontMeshes) m.visible = v; } // behind the camera once it settles on the leader
+  const r = alienRigs[0];
+  // It stands on the floor in the middle of the crossing, in the beam, the ray gun hanging in its right hand, head a little
+  // bowed. When the drone has come close to its face, it turns its head, slowly, and looks into the lens; then lifts its arm
+  // straight at the drone, holds it there while the emitter gathers light, and fires.
+  r.mesh.position.y = r.baseY; r.mesh.updateMatrix(); r.inv.copy(r.mesh.matrix).invert();
+  const look = sstep(TL.lost - 6.2, TL.lost - 4.6, t), raise = sstep(TL.lost - 4.3, TL.lost - 2.7, t), ge = raise * raise * (3 - 2 * raise);
+  // Alive, not posed. It breathes, about thirteen times a minute: a slow fill that lifts and straightens the chest, a quicker
+  // release. Every few seconds the weight drifts from one foot to the other, the hips sliding over the standing leg and
+  // dropping on the free side, the spine bending back the other way so the head stays level; the feet stay planted.
+  // Small settling movements of the head; the free arm hangs and swings a little with the body. When it raises the gun
+  // the drift stills, but the breathing goes on.
+  const bp = t * 1.36 + 0.4, inh = Math.pow(0.5 + 0.5 * Math.sin(bp - 0.35 * Math.cos(bp)), 1.5); // asymmetric breath
+  const breath = (inh - 0.45) * 0.035;
+  const calm = 1 - ge * 0.7;
+  const shift = clamp(noise3(t * 0.08, 5, 0) * 2.2 + Math.sin(t * 0.19 + 1.3) * 0.45, -1, 1) * calm;
+  const sway = noise3(t * 0.37, 9, 0) * 0.006 * calm, hx = shift * 0.024;
+  if (!r.hips0) r.hips0 = r.bones.hips.position.clone();
+  r.bones.hips.position.copy(r.hips0).add(V(hx, -Math.abs(shift) * 0.006 - breath * 0.05, sway * 0.5));
+  // a duellist's stance as it raises: the right shoulder turns toward the drone, the weight settles back a little
+  const blade = ge * 0.32;
+  boneRot(r, 'hips', 0, blade * 0.35 + shift * 0.03, shift * 0.045 + sway);
+  boneRot(r, 'spine', 0.035 - breath * 0.5 - ge * 0.02, blade * 0.3 - shift * 0.015, -shift * 0.04 - sway * 0.6);
+  boneRot(r, 'chest', 0.025 - breath * 0.9 - ge * 0.02, blade * 0.35, -shift * 0.02 - sway * 0.4);
+  boneRot(r, 'neck', 0.1 + 0.12 * (1 - look) + breath * 0.8, -blade * 0.5, shift * 0.02);
+  // the legs: the feet stay where they stand; the knee of the free leg eases forward
+  r.mesh.updateMatrixWorld(true);
+  for (const [S, k2] of [['L', 1], ['R', -1]]) {
+    r.bones['thigh' + S].quaternion.identity(); r.bones['shin' + S].quaternion.identity(); r.bones['foot' + S].quaternion.identity();
+    const f = r.restL['foot' + S], free = Math.max(0, -shift * k2);
+    ik2c(r, 'thigh' + S, 'shin' + S, 'foot' + S, L2A(r, f.x, f.y, f.z), L2A(r, f.x + k2 * 0.04, f.y + 0.3, f.z + 0.6 + free * 0.4));
+    r.bones['foot' + S].parent.getWorldQuaternion(_pq); r.bones['foot' + S].quaternion.copy(_pq.invert().multiply(r.mesh.getWorldQuaternion(_wq))); r.bones['foot' + S].updateMatrixWorld(true);
+  }
+  // left arm: hanging, swinging a touch with the shifting body, the fingers loosely curled and never quite still
+  r.bones.upperArmL.quaternion.identity(); r.bones.forearmL.quaternion.identity(); r.mesh.updateMatrixWorld(true);
+  { const swing = noise3(t * 0.45, 1, 0) * 0.012 * calm;
+    const ch = r.bones.chest, toC = v => v.clone().sub(r.restL.chest).applyMatrix4(ch.matrixWorld);
+    ik2c(r, 'upperArmL', 'forearmL', 'handL', toC(V(0.19 + swing * 0.5, 0.675 + breath * 0.15, 0.04 + swing)), toC(V(0.35, 0.82, -0.45))); }
+  aimHand(r, 'handL', V(0.06, -1, 0.12)); curl(r, 'L', 0.42 + noise3(t * 0.6, 4, 0) * 0.1, 0.35);
+  // right arm: the gun hangs by the thigh, muzzle to the floor. Then the whole arm swings up from the shoulder in one arc,
+  // nearly straight, the gun riding the line of the forearm, until arm and barrel point at the drone; the elbow keeps a
+  // little give, the wrist stays locked
+  r.bones.upperArmR.quaternion.identity(); r.bones.forearmR.quaternion.identity(); r.bones.handR.quaternion.identity();
+  r.mesh.updateMatrixWorld(true);
+  const shW = r.bones.upperArmR.getWorldPosition(new THREE.Vector3()), elW = r.bones.forearmR.getWorldPosition(new THREE.Vector3()), haW = r.bones.handR.getWorldPosition(new THREE.Vector3());
+  const reach = elW.distanceTo(shW) + haW.distanceTo(elW), camW = camera.position;
+  const sh = toL(r, shW), camL = toL(r, camW);
+  const dLow = V(-0.2 + breath * 0.3, 0.675, 0.05).sub(sh).normalize(), aimD = camL.clone().sub(sh).normalize();
+  { const f = V(0, 0, 1), a = Math.acos(clamp(aimD.dot(f), -1, 1)); if (a > 0.9) aimD.copy(f).lerp(aimD, 0.9 / a).normalize(); }
+  // the arc: rotate the hanging direction toward the aim, rising forward (not swinging across the body)
+  const qArc = new THREE.Quaternion().setFromUnitVectors(dLow, aimD), dir = dLow.clone().applyQuaternion(new THREE.Quaternion().slerp(qArc, ge));
+  dir.x -= Math.sin(ge * Math.PI) * 0.08; dir.normalize();                                           // swings out a touch, past the hip
+  const ext = lerp(0.965, 0.93, ge) - Math.sin(ge * Math.PI) * 0.06;                                 // the elbow gives a little on the way up
+  const wr = sh.clone().addScaledVector(dir, reach * ext);
+  // the gun: along the forearm while it hangs and swings, then sighted on the lens
+  const aimF = camL.clone().sub(wr).normalize(), lowF = V(0.05, -0.8, 0.6).normalize();
+  const gF = lowF.clone().lerp(dir.clone().add(V(0, 0.25, 0)).normalize(), sstep(0, 0.6, ge)).lerp(aimF, sstep(0.55, 1, ge)).normalize();
+  const gQ = gunFrame(gF), grip = gunGrip(r), qH = gQ.clone().multiply(grip.inv);
+  // the faint tremor of a held arm, and the kick of the shot
+  const fireK = t > TL.lost - 0.35 ? Math.exp(-(t - TL.lost + 0.35) * 9) : 0;
+  wr.y += noise3(t * 0.7, 3, 0) * 0.004 * ge + fireK * 0.02; wr.addScaledVector(aimF, -fireK * 0.03);
+  ik2c(r, 'upperArmR', 'forearmR', 'handR', L2A(r, ...wr.toArray()), L2A(r, sh.x - 0.25, sh.y - lerp(0.05, 0.35, ge), sh.z - 0.25));
+  setModelQ(r, 'handR', qH); curl(r, 'R', GRIP_CURL, GRIP_THUMB);
+  r.mesh.updateMatrixWorld(true);
+  // the gun sits in the fist where the fist actually is
+  const wrA = toL(r, r.bones.handR.getWorldPosition(new THREE.Vector3()));
+  const gPos = wrA.add(grip.c.clone().applyQuaternion(qH)).sub(GRIP_AT.clone().applyQuaternion(gQ));
+  GUN.g.position.copy(gPos).applyMatrix4(r.mesh.matrix); GUN.g.quaternion.copy(r.mesh.quaternion).multiply(gQ); GUN.g.scale.setScalar(r.mesh.scale.x);
+  // the head: bowed, eyes on the floor ahead; then up and round, into the lens; a slight tilt while it looks, gone when it aims
+  const tilt = look * 0.1 * Math.sin((t - TL.lost + 6) * 0.9) * (1 - ge);
+  lookAtA(r, camera.position.clone(), look * 0.95, tilt + noise3(t * 0.21, 6, 0) * 0.03 * (1 - ge), 0.4 * (1 - look) + noise3(t * 0.3, 2, 0) * 0.035 - breath * 0.4);
+  // the emitter gathers light, and at the end lets it go
+  const charge = sstep(TL.lost - 2.4, TL.lost - 0.35, t), fire = t > TL.lost - 0.35 ? Math.exp(-(t - TL.lost + 0.35) * 7) : 0;
+  GUN.crystal.emissiveIntensity = 0.2 + 4 * charge * charge + 80 * fire; GUN.flash.intensity = 0.5 * charge * charge + 120 * fire;
+  HALL.update(t, TL.reveal);
   eyeShine.value = cam.lights * clamp(1.8 / Math.max(0.5, camera.position.distanceTo(headTarget)), 0, 1.2);
+  return fire;
 }
 
 // ============================================================================ the live feed: low resolution, compression, sensor noise, signal loss
 const FEED_W = 1280, FEED_H = 720, SCENE_W = 1024, SCENE_H = 576; // the camera renders a little under the stream's size
-const rtScene = new THREE.WebGLRenderTarget(SCENE_W, SCENE_H, { samples: 4, type: THREE.HalfFloatType });
+const rtScene = new THREE.WebGLRenderTarget(SCENE_W, SCENE_H, { samples: 4, type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(SCENE_W, SCENE_H) });
+// the hall's light beams, ray-marched at half resolution against the scene's depth, then added over it (hall.js vol)
+const rtVol = new THREE.WebGLRenderTarget(SCENE_W / 2, SCENE_H / 2, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
 const rtFeed = [0, 1].map(() => new THREE.WebGLRenderTarget(FEED_W, FEED_H, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
 let feedIdx = 0;
 const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -1097,8 +1691,8 @@ const mapCanvas = document.createElement('canvas'); mapCanvas.width = 220; mapCa
 function sigLevel(t) {
   if (t < TL.enter) return 0.95;
   const d = sAt(tunTbl, t) / TUN_LEN;
-  const hold = sstep(TL.tunEnd, TL.reveal + 1, t) * 0.3;
-  return clamp(0.92 - d * 0.75 + hold + 0.12 * noise3(t * 0.8, 4, 0) - (t > TL.lost - 3 ? (t - (TL.lost - 3)) / 3 : 0), 0.05, 1);
+  const hold = sstep(TL.tunEnd, TL.tunEnd + 6, t) * 0.72; // out of the narrow burrow the link recovers
+  return clamp(0.92 - d * 0.75 + hold + 0.12 * noise3(t * 0.8, 4, 0) - (t > TL.lost - 0.4 ? (t - (TL.lost - 0.4)) / 0.4 : 0), 0.05, 1);
 }
 function drawHUD(t) {
   const g = hx; g.setTransform(DPR, 0, 0, DPR, 0, 0); g.clearRect(0, 0, W, Hh);
@@ -1158,7 +1752,7 @@ function drawHUD(t) {
       if (!b) return; const q = brackets(b, 'rgba(255,120,100,.95)', 12, 1.8);
       txt(`BIO-${k + 1}  ${(36.2 + k * 0.7 + Math.sin(t * 3 + k) * 0.3).toFixed(1)}°C  HR ${(180 + k * 22 + Math.sin(t * 2 + k) * 8).toFixed(0)}`, q[0], q[1] - 22, 'left', 'rgba(255,120,100,.95)');
     });
-    if (blinkOn) txt('⚠ MOTION · 2 BIOSIGNATURES · HOLD POSITION', 640, 120, 'center', 'rgba(255,120,100,.95)');
+    if (blinkOn) txt('⚠ BIOSIGNATURE · LARGE CHAMBER · HOLD POSITION', 640, 120, 'center', 'rgba(255,120,100,.95)');
   }
   if (lost) { g.fillStyle = 'rgba(0,0,0,' + clamp((t - TL.lost) / 1.2, 0, 0.85) + ')'; g.fillRect(ox, oy, fw, fh); txt('NO SIGNAL', 640, 330, 'center'); txt('LINK LOST · LAST FRAME SOL 1712 15:42:07 LMST', 640, 360, 'center', 'rgba(225,245,225,.55)'); }
 }
@@ -1208,17 +1802,20 @@ soundBtn.onclick = e => { e.stopPropagation(); soundOn = !soundOn; soundBtn.text
 
 // ============================================================================ frame
 const VIEW = params.get('view');
-if (VIEW === 'aliens') TL.reveal = -1;
-let exteriorOn = true;
+if (VIEW === 'aliens') TL.reveal = params.has('tr') ? -(+params.get('tr')) : -1; // ?view=aliens&skip&freeze&tr=1.2: the performance at 1.2 s after the light
+let exteriorOn = true, gainS = 1;
 function setScene(t, dt) {
   updateCamera(t, dt);
+  // rotor wash: only outside, low, and stronger the faster it goes
+  updateWash(Math.min(dt, 0.05), (1 - cam.inside) * sstep(3.6, 1.0, cam.agl) * (0.35 + 0.65 * Math.min(1, cam.speed / 12)), camera.position, _v.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0).normalize());
   const inside = cam.inside;
   sun.intensity = 3.3 * (1 - inside); hemi.intensity = 1.05 * (1 - inside);
   sky.material.uniforms.inside.value = inside;
-  scene.fog.color.copy(FOG_OUT).lerp(FOG_IN, inside); scene.fog.density = lerp(FOG_D_OUT, FOG_D_IN, inside);
+  scene.fog.color.copy(FOG_OUT).lerp(FOG_IN, inside); scene.fog.density = lerp(FOG_D_OUT, FOG_D_IN, inside) * (1 - 0.75 * sstep(TL.tunEnd, TL.tunEnd + 3, t)); // the hall's air is clear
   // deep in the burrow with the mouth out of view: skip the surface and the sun's shadow pass entirely
   _v.subVectors(MOUTH, camera.position); const mouthD = _v.length(); camera.getWorldDirection(_v2);
   const showOut = inside < 1 || (mouthD < 5 || _v.dot(_v2) / mouthD > -0.3);
+  HALL.group.visible = inside > 0.99 && cam.dist > TUN_LEN * 0.4; // underground only: its vault would show through the plateau
   if (showOut !== exteriorOn) { exteriorOn = showOut; [nearT, farT, horizonT, sky, caveMesh, ...rockLOD.flatMap(r => r.lods)].forEach(o => o.visible = showOut); }
   sun.shadow.autoUpdate = inside < 1; spotA.shadow.autoUpdate = spotA.intensity > 0;
   sun.position.copy(camera.position).addScaledVector(SUN_DIR, 150); sun.target.position.copy(camera.position).add(_v.set(0, 0, -15).applyQuaternion(camera.quaternion).setY(0));
@@ -1226,14 +1823,18 @@ function setScene(t, dt) {
   cam.lights = t < TL.lightsOn ? 0 : sstep(TL.lightsOn, TL.lightsOn + 0.25, t) * (0.97 + 0.03 * noise3(t * 12, 0, 0));
   const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), u = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   spotA.position.copy(camera.position).addScaledVector(r, -0.11).addScaledVector(u, -0.05); spotB.position.copy(camera.position).addScaledVector(r, 0.11).addScaledVector(u, -0.05);
-  spotA.target.position.copy(camera.position).addScaledVector(f, 6); spotB.target.position.copy(spotA.target.position);
-  spotA.intensity = cam.lights * 3.2; spotB.intensity = cam.lights * 2.6;
+  // in the hall the lamps are tilted up a little, so their hot centre falls on the subject, not on the floor under the drone
+  spotA.target.position.copy(camera.position).addScaledVector(f, 6).addScaledVector(u, 1.1 * (HALL.group.visible ? 1 : 0)); spotB.target.position.copy(spotA.target.position);
+  // close to a subject the lamps are dimmed (the pilot backs them off) and the camera stops down
+  const near = sstep(0.9, 4.5, camera.position.distanceTo(headTarget));
+  spotA.intensity = cam.lights * 3.2 * lerp(0.3, 1, near); spotB.intensity = cam.lights * 2.6 * lerp(0.3, 1, near);
   // auto gain: the camera pushes its exposure in the dark
-  const gainT = inside > 0.5 ? (cam.lights > 0.1 ? 1.5 : 3.5) : 1;
-  feedMat.uniforms.gain.value += (gainT - feedMat.uniforms.gain.value) * Math.min(1, dt * 1.5);
+  const gainT = inside > 0.5 ? (cam.lights > 0.1 ? lerp(1.05, 1.5, near) : 3.5) : 1;
+  gainS += (gainT - gainS) * Math.min(1, dt * 1.5); feedMat.uniforms.gain.value = gainS;
+  if (params.has('gain')) feedMat.uniforms.gain.value = +params.get('gain'); // debug: fixed exposure
   const sig = sigLevel(t);
   feedMat.uniforms.signal.value = sig;
-  feedMat.uniforms.glitch.value = clamp((1 - sig) * 0.9 - 0.25, 0, 1) * 0.6 + (t > TL.lost - 1.2 ? clamp((t - (TL.lost - 1.2)) / 1.2, 0, 1) : 0) + (t > TL.lightsOn && t < TL.lightsOn + 0.15 ? 0.6 : 0);
+  feedMat.uniforms.glitch.value = clamp((1 - sig) * 0.9 - 0.25, 0, 1) * 0.6 + (t > TL.lost - 0.3 ? clamp((t - (TL.lost - 0.3)) / 0.3, 0, 1) : 0) + (t > TL.lightsOn && t < TL.lightsOn + 0.15 ? 0.6 : 0);
   feedMat.uniforms.boot.value = sstep(TL.boot * 0.5, TL.boot, t) * (t > TL.lost + 0.3 ? 0 : 1);
   moteMat.uniforms.time.value = t; moteMat.uniforms.center.value.copy(camera.position); moteMat.uniforms.lightOn.value = cam.lights * inside; moteMat.uniforms.camFwd.value.copy(f); moteMat.uniforms.outside.value = (1 - inside) * 0.6;
   if (VIEW === 'aliens') {
@@ -1242,7 +1843,13 @@ function setScene(t, dt) {
     spotA.position.copy(p); spotA.target.position.copy(headTarget); spotA.intensity = 3.2; spotB.position.copy(p).add(_v.set(0.2, 0, 0)); spotB.target.position.copy(headTarget); spotB.intensity = 2.6;
     feedMat.uniforms.gain.value = 1.5; feedMat.uniforms.signal.value = 1; feedMat.uniforms.glitch.value = 0; feedMat.uniforms.boot.value = 1;
   }
-  updateAliens(t, dt);
+  const fire = updateAliens(t, dt);
+  feedMat.uniforms.gain.value *= 1 + 40 * fire; // the shot blinds the camera
+  // ?cam=x,y,z,tx,ty,tz (relative to the burrow mouth): a free debug camera
+  // ?hcam=x,y,z,tx,ty,tz in the hall's own frame (x across, y up from its floor, z from the entrance)
+  if (params.has('hcam')) { const c = params.get('hcam').split(',').map(Number); camera.position.copy(HALL.toW(V(c[0], c[1], c[2]))); camera.lookAt(HALL.toW(V(c[3], c[4], c[5]))); camera.updateMatrixWorld(); spotA.intensity = spotB.intensity = 0; }
+  if (params.has('gcam')) { const c = params.get('gcam').split(',').map(Number); GUN.g.updateMatrixWorld(); camera.position.copy(GUN.g.localToWorld(V(c[0], c[1], c[2]))); camera.lookAt(GUN.g.localToWorld(V(0, -0.04, -0.06))); camera.updateMatrixWorld(); }
+  if (params.has('cam')) { const c = params.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]).add(MOUTH); camera.lookAt(_v.set(c[3], c[4], c[5]).add(MOUTH)); camera.updateMatrixWorld(); }
 }
 let frameNo = 0;
 // ?gputime: GPU milliseconds per frame from timer queries, in window.__gpu (recent frames)
@@ -1258,10 +1865,46 @@ function renderFrame(t) {
   renderFrameInner(t);
   if (q) { gpuT.gl.endQuery(gpuT.ext.TIME_ELAPSED_EXT); gpuT.q.push(q); }
 }
+const volScene = new THREE.Scene(); volScene.add(new THREE.Mesh(quadGeo, HALL.vol.material));
+// composited over the scene at full resolution: the half-resolution light upsampled with care at silhouettes (each of the
+// four nearest samples weighted by how close its depth is to this pixel's), and the hall's own haze: the air thickens with
+// distance toward a dim cold grey, paler toward the gate. Out: scene * transmittance + light.
+const volAddMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true,
+  blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  uniforms: { src: { value: rtVol.texture }, tDepth: { value: rtScene.depthTexture }, projInv: { value: new THREE.Matrix4() }, res: { value: new THREE.Vector2(SCENE_W / 2, SCENE_H / 2) },
+    gateV: { value: new THREE.Vector3() }, dens: { value: 0.0075 }, hazeC: { value: new THREE.Color(0.010, 0.012, 0.016) }, gateC: { value: new THREE.Color(0.16, 0.19, 0.24) } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+  fragmentShader: `uniform sampler2D src, tDepth; uniform mat4 projInv; uniform vec2 res; uniform vec3 gateV, hazeC, gateC; uniform float dens; varying vec2 vUv;
+    void main(){
+      float d = texture2D(tDepth, vUv).x;
+      vec4 v = projInv * vec4(vUv * 2. - 1., d * 2. - 1., 1.); v /= v.w;
+      float dist = min(length(v.xyz), 240.); vec3 rd = normalize(v.xyz);
+      vec2 tc = vUv * res - .5, f = fract(tc), px = 1. / res, b = (floor(tc) + .5) * px;
+      vec4 s0 = texture2D(src, b), s1 = texture2D(src, b + vec2(px.x, 0.)), s2 = texture2D(src, b + vec2(0., px.y)), s3 = texture2D(src, b + px);
+      float tol = .03 * dist + .05;
+      vec4 w = vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y) / (1. + abs(vec4(s0.a, s1.a, s2.a, s3.a) - dist) / tol) + 1e-5;
+      vec3 vol = (s0.rgb * w.x + s1.rgb * w.y + s2.rgb * w.z + s3.rgb * w.w) / dot(w, vec4(1.));
+      float T = exp(-dist * dens), gl = pow(max(dot(rd, gateV), 0.), 9.);
+      gl_FragColor = vec4(vol + (hazeC + gateC * gl) * (1. - T), T);
+    }` });
+const volAddScene = new THREE.Scene(); volAddScene.add(new THREE.Mesh(quadGeo, volAddMat));
+// the light from the gate draws its shadows once, the first time the hall is seen: everything that should throw one
+// (pillars, the colossi, the crowd) is made a caster for that one frame only
+let gateShadow = 0;
+const gateCast = on => { for (const m of [...HALL.casters, ...gateCasters]) m.castShadow = on; };
 function renderFrameInner(t) {
   feedMat.uniforms.time.value = t; feedMat.uniforms.frame.value = frameNo++;
   if (exteriorOn) { updateRocks(); updateTerrainLOD(); }
+  if (HALL.group.visible && gateShadow === 0) { gateCast(true); HALL.vol.gate.shadow.needsUpdate = true; gateShadow = 1; }
   renderer.setRenderTarget(rtScene); renderer.render(scene, camera);
+  if (gateShadow === 1) { gateCast(false); gateShadow = 2; }
+  if (HALL.group.visible) {
+    HALL.vol.sync(camera, rtScene.depthTexture);
+    volAddMat.uniforms.projInv.value.copy(camera.projectionMatrixInverse);
+    volAddMat.uniforms.gateV.value.copy(HALL.vol.gateW).sub(camera.position).transformDirection(camera.matrixWorldInverse);
+    renderer.setRenderTarget(rtVol); renderer.render(volScene, quadCam);
+    renderer.setRenderTarget(rtScene); renderer.autoClear = false; renderer.render(volAddScene, quadCam); renderer.autoClear = true;
+  }
   feedIdx ^= 1; feedMat.uniforms.prev.value = rtFeed[feedIdx ^ 1].texture;
   renderer.setRenderTarget(rtFeed[feedIdx]); renderer.render(feedScene, quadCam);
   blitMat.uniforms.src.value = rtFeed[feedIdx].texture;
@@ -1273,12 +1916,13 @@ const startPose = OUT_PTS[0].clone(); startPose.userDir = OUT_PTS[1].clone().sub
 const edl = createEDL({ THREE, renderer, mainScene: scene, camera, rtScene, quadCam, quadGeo, marsTex, marsData, hgt, noise3, SUN_DIR, startPose, sun });
 const P = edl.P;
 const edlHud = {
+  wash: (dt, power, pos) => updateWash(dt, power, pos),
   rtOut: rtFeed[0], ctx: hx, adaptive: !CAPTURE && !params.has('freeze'), W: () => W, H: () => Hh, DPR: () => DPR,
   blit: tex => { blitMat.uniforms.src.value = tex; renderer.setRenderTarget(null); renderer.render(blitScene, quadCam); },
   // the landscape as it is lit by day, for the sky-crane shots
-  prepMain: () => {
-    sun.intensity = 3.3; hemi.intensity = 1.05; sky.material.uniforms.inside.value = 0;
-    scene.fog.color.copy(FOG_OUT); scene.fog.density = FOG_D_OUT;
+  prepMain: (fogMul = 1) => {
+    sun.intensity = 3.3; hemi.intensity = 1.05; sky.material.uniforms.inside.value = 0; HALL.group.visible = false;
+    scene.fog.color.copy(FOG_OUT); scene.fog.density = FOG_D_OUT * fogMul;
     if (!exteriorOn) { exteriorOn = true; [nearT, farT, horizonT, sky, caveMesh, ...rockLOD.flatMap(r => r.lods)].forEach(o => o.visible = true); }
     sun.shadow.autoUpdate = true; spotA.intensity = spotB.intensity = 0;
     sun.position.copy(camera.position).addScaledVector(SUN_DIR, 150); sun.target.position.copy(camera.position).add(_v.set(0, 0, -25).applyQuaternion(camera.quaternion).setY(0));
@@ -1314,7 +1958,9 @@ function frame(now) {
   stepFilm(t, dt);
 }
 loadingEl.classList.add('done');
-window.__burrow = { edl, P, hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
+// compile the hall's programs now, at load, so the first frame inside it does not stall
+{ const v = HALL.group.visible; HALL.group.visible = true; renderer.compile(scene, camera); renderer.compile(volScene, quadCam); HALL.group.visible = v; }
+window.__burrow = { CROWD, GUN, AJ, HANDK, gateCasters, HALL, alienRigs, edl, P, hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
 const startEl = document.getElementById('start');
 if (params.has('t') || params.has('skip') || VIEW) { startEl.classList.add('gone'); requestAnimationFrame(frame); }
 else if (!CAPTURE) startEl.addEventListener('click', () => { startEl.classList.add('gone'); initAudio(); requestAnimationFrame(frame); }, { once: true });
