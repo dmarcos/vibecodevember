@@ -1184,7 +1184,7 @@ export function createEDL(ctx) {
   const sideOf = v => V3(1, 0, 0).cross(v).lengthSq() > 1e-4 ? V3().crossVectors(v, V3(0, 1, 0)).normalize() : V3(1, 0, 0);
   const qAlign = (from, to) => new THREE.Quaternion().setFromUnitVectors(from.clone().normalize(), to.clone().normalize());
   const shake = (u, amp) => V3(noise3(u * 17, 1.3, 0), noise3(u * 15, 2.7, 0), noise3(u * 19, 3.9, 0)).multiplyScalar(amp);
-  const CRUISE_ROLL = +(new URLSearchParams(location.search).get('croll') ?? -1.0), CRUISE_D = +(new URLSearchParams(location.search).get('cd') ?? 0.42), CRUISE_H = +(new URLSearchParams(location.search).get('ch') ?? -0.2);
+  const CRUISE_ROLL = +(new URLSearchParams(location.search).get('croll') ?? -1.0), CRUISE_FOV = +(new URLSearchParams(location.search).get('cfov') ?? 46), CRUISE_DIST = +(new URLSearchParams(location.search).get('cdist') ?? 12.5), CRUISE_D = +(new URLSearchParams(location.search).get('cd') ?? 0.42), CRUISE_H = +(new URLSearchParams(location.search).get('ch') ?? -0.2);
   const look = (cam, pos, target, roll = 0) => { cam.position.copy(pos); cam.up.set(0, 1, 0); cam.lookAt(target); if (roll) cam.rotateZ(roll); cam.updateMatrixWorld(); };
   const CR = startPose.clone().add(V3(9, 0, 18)); CR.y = hgt(CR.x, CR.z) + 21; // sky-crane hover point
   const fpvDir = startPose.userDir.clone();
@@ -1317,8 +1317,8 @@ export function createEDL(ctx) {
       // high over the planet: Mars a great disk filling the right of the frame, its limb arcing down through the middle,
       // Olympus Mons on it; the vehicle at the left against black space, its nose over the limb
       const h = CRUISE_H + u * 0.018, d = CRUISE_D - u * 0.006, f = V3(Math.sin(h) * Math.cos(d), -Math.sin(d), -Math.cos(h) * Math.cos(d));
-      look(fgCam, V3().addScaledVector(f, -(12.5 - u * 0.2)), f.clone(), CRUISE_ROLL + u * 0.004);
-      fgCam.translateX(+(new URLSearchParams(location.search).get("ctx") ?? 1.8)); fgCam.translateY(0.2); fgCam.rotateX(+(new URLSearchParams(location.search).get("ctilt") ?? -0.08)); fgCam.updateMatrixWorld(); return { exp: 1.0, fov: 46 };
+      look(fgCam, V3().addScaledVector(f, -(CRUISE_DIST - u * 0.2)), f.clone(), CRUISE_ROLL + u * 0.004);
+      fgCam.translateX(+(new URLSearchParams(location.search).get("ctx") ?? 1.8)); fgCam.translateY(0.2); fgCam.rotateX(+(new URLSearchParams(location.search).get("ctilt") ?? -0.08)); fgCam.updateMatrixWorld(); return { exp: 1.0, fov: CRUISE_FOV };
     }
     if (u > 12.2 && u < 16.4) { // peak heating, from ahead and to the side: the shield's face burning, the plasma streaming past
       const k = sstep(12.2, 16.4, u), p = V3().addScaledVector(v, 2.5 - k * 1.2).addScaledVector(side, -(14.5 - k * 2.5)).addScaledVector(up, 1.4).add(shake(u, 0.12 + heat.value * 0.25));
