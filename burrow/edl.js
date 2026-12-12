@@ -13,6 +13,8 @@ export const EDL_P = 66; // seconds of prologue
 export function createEDL(ctx) {
   const { THREE, renderer, mainScene, camera, rtScene, quadCam, quadGeo, marsTex, hgt, noise3, SUN_DIR, startPose, sun } = ctx;
   const clamp = (x, a, b) => x < a ? a : x > b ? b : x, lerp = (a, b, t) => a + (b - a) * t;
+  // HDR targets where the GPU can render to them (some mobile GPUs cannot): otherwise plain 8-bit
+  const HDR_T = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float') ? THREE.HalfFloatType : THREE.UnsignedByteType;
   const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const table = rows => x => { if (x <= rows[0][0]) return rows[0][1]; for (let i = 0; i < rows.length - 1; i++) { const [x0, y0] = rows[i], [x1, y1] = rows[i + 1]; if (x <= x1) return lerp(y0, y1, (x - x0) / (x1 - x0)); } return rows[rows.length - 1][1]; };
   const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -1059,9 +1061,9 @@ export function createEDL(ctx) {
   craneRig.visible = false; mainScene.add(craneRig);
 
   // ================================================================ the prologue's own frame: native screen resolution (the scout's feed is deliberately coarser), 4x MSAA
-  const rtE = new THREE.WebGLRenderTarget(16, 9, { samples: 4, type: THREE.HalfFloatType });
+  const rtE = new THREE.WebGLRenderTarget(16, 9, { samples: 4, type: HDR_T });
   rtE.depthTexture = new THREE.DepthTexture(16, 9);
-  const rtHz = new THREE.WebGLRenderTarget(8, 5, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const rtHz = new THREE.WebGLRenderTarget(8, 5, { type: HDR_T, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   hazeU.tDepth.value = rtE.depthTexture;
   const _cc = new THREE.Color();
   function hazePass(scene, cam, vehicle) { // render the heat-haze cones into rtHz; returns whether there was anything to draw
@@ -1082,7 +1084,7 @@ export function createEDL(ctx) {
   const DISSOLVES = [45, 51, 53.6, 57.4], DISSOLVE_LEN = 0.7;
   let prevU = null, holdT = -1;
   // the planet is smooth, distant and costly to shade: it renders coarser and is laid under the full-resolution vehicles
-  const rtBg = new THREE.WebGLRenderTarget(16, 9, { samples: 4, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const rtBg = new THREE.WebGLRenderTarget(16, 9, { samples: 4, type: HDR_T, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   const bgQuad = new THREE.Scene(); bgQuad.add(new THREE.Mesh(quadGeo, new THREE.ShaderMaterial({
     uniforms: { src: { value: rtBg.texture } }, depthTest: false, depthWrite: false,
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
@@ -1147,7 +1149,7 @@ export function createEDL(ctx) {
         col *= mix(.72, 1., smoothstep(1.15, .3, length(c * vec2(1.5, 1.))));
         col = pow(col, vec3(1. / 2.2));
         col += (h(uv * 1280. + fract(time * 13.7) * 300.) - .5) * .022;
-        float bar = step(abs(c.y), .5 * (16. / 9.) / 2.2);     // 2.2:1 letterbox
+        float bar = ${new URLSearchParams(location.search).has('fill') ? '1.' : 'step(abs(c.y), .5 * (16. / 9.) / 2.2)'}; // 2.2:1 letterbox (none when cropped to fill, e.g. square cuts)
         gl_FragColor = vec4(mix(col * bar * fade, texture2D(hold, vUv).rgb, holdK), 1.);
       }`,
     depthTest: false, depthWrite: false,
@@ -1475,48 +1477,80 @@ export function createEDL(ctx) {
   }
 
   // ================================================================ audio
+  // Sound you feel: the burn of entry is a turbulent roar over a deep rumble with the plasma crackling through it; every
+  // pyrotechnic event is a hard crack, a body of blast closing down, a sub drop and a long tail of debris, saturated and
+  // thrown into a big space; the engines are rocket roar, hiss and crackle. Randomness in the crackle only.
   let A = null;
   function initAudio(AC, out) {
-    const nb = AC.createBuffer(1, AC.sampleRate * 3, AC.sampleRate), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    const loop = (type, f, q) => { const s = AC.createBufferSource(); s.buffer = nb; s.loop = true; const fl = AC.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = AC.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(out); s.start(); return { g, fl }; };
-    A = { AC, out, nb, rumble: loop('lowpass', 160, 0.7), roar: loop('lowpass', 900, 0.5), flutter: loop('bandpass', 320, 1.2), hum: loop('lowpass', 90, 0.5) };
-    const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = 52; const og = AC.createGain(); og.gain.value = 0; o.connect(og); og.connect(out); o.start(); A.sub = og;
-    A.rot = [0, 1, 2, 3].map(k => { const r = AC.createOscillator(); r.type = 'sawtooth'; r.frequency.value = 40; const g = AC.createGain(); g.gain.value = 0; const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900; r.connect(f); f.connect(g); g.connect(out); r.start(); return { r, g }; });
+    const mk = (fn, sec = 3) => { const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate), d = b.getChannelData(0); fn(d); return b; };
+    const white = mk(d => { for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; });
+    const brown = mk(d => { let l = 0; for (let i = 0; i < d.length; i++) { l = (l + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = l * 3.5; } });
+    const pink = mk(d => { let b0 = 0, b1 = 0, b2 = 0; for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b0 = 0.997 * b0 + 0.029591 * w; b1 = 0.985 * b1 + 0.032534 * w; b2 = 0.95 * b2 + 0.048056 * w; d[i] = (b0 + b1 + b2 + w * 0.1848) * 1.6; } });
+    // grit: a soft tanh saturation on everything loud, then a big dark space for the blasts
+    const shaper = AC.createWaveShaper(); shaper.curve = Float32Array.from({ length: 2048 }, (_, i) => { const x = i / 1023.5 - 1; return Math.tanh(x * 2.4) / Math.tanh(2.4); }); shaper.oversample = '2x';
+    const sat = AC.createGain(); sat.gain.value = 1; sat.connect(shaper); shaper.connect(out);
+    const verb = AC.createConvolver(); { const n = AC.sampleRate * 3.2, ir = AC.createBuffer(2, n, AC.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < n; i++) { lp += (Math.random() * 2 - 1 - lp) * 0.15; d[i] = lp * Math.pow(1 - i / n, 3); } } verb.buffer = ir; }
+    const verbG = AC.createGain(); verbG.gain.value = 0.7; verb.connect(verbG); verbG.connect(out);
+    const loop = (buf, type, f, q, dest = sat) => { const s2 = AC.createBufferSource(); s2.buffer = buf; s2.loop = true; s2.loopStart = Math.random(); const fl = AC.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = AC.createGain(); g.gain.value = 0; s2.connect(fl); fl.connect(g); g.connect(dest); s2.start(); return { g, fl }; };
+    A = { AC, out, white, brown, pink, sat, verb,
+      burnLow: loop(brown, 'lowpass', 140, 0.6), burnMid: loop(pink, 'bandpass', 600, 0.6), burnHi: loop(white, 'highpass', 2500, 0.5),
+      flutter: loop(pink, 'bandpass', 300, 1.4), hum: loop(brown, 'lowpass', 90, 0.5),
+      engLow: loop(brown, 'lowpass', 220, 0.7), engMid: loop(pink, 'bandpass', 850, 0.5), engHi: loop(white, 'highpass', 3500, 0.4),
+      rotor: loop(white, 'bandpass', 160, 5) };
+    const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = 38; const og = AC.createGain(); og.gain.value = 0; o.connect(og); og.connect(out); o.start(); A.sub = og;
   }
-  const bang = (at, v, dur, f0) => { // a pyrotechnic thump: a noise burst through a falling lowpass, plus a low sine drop
-    const { AC, out, nb } = A; const s = AC.createBufferSource(); s.buffer = nb; const fl = AC.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.setValueAtTime(f0, at); fl.frequency.exponentialRampToValueAtTime(80, at + dur);
-    const g = AC.createGain(); g.gain.setValueAtTime(v, at); g.gain.exponentialRampToValueAtTime(0.0001, at + dur); s.connect(fl); fl.connect(g); g.connect(out); s.start(at); s.stop(at + dur + 0.05);
-    const o = AC.createOscillator(); o.frequency.setValueAtTime(90, at); o.frequency.exponentialRampToValueAtTime(30, at + dur * 0.8); const og = AC.createGain(); og.gain.setValueAtTime(v * 0.8, at); og.gain.exponentialRampToValueAtTime(0.0001, at + dur); o.connect(og); og.connect(out); o.start(at); o.stop(at + dur + 0.05);
+  // a hard pyrotechnic event: crack, blast body, sub drop, debris tail; size 0..1; far: dull and late
+  const boom = (at, size, far = 0) => {
+    const { AC, white, brown, sat, verb } = A, v = size;
+    const play = (buf, type, f0, f1, g0, dur, q = 0.7, dest = sat) => { const s2 = AC.createBufferSource(); s2.buffer = buf; s2.loopStart = Math.random(); const fl = AC.createBiquadFilter(); fl.type = type; fl.Q.value = q;
+      fl.frequency.setValueAtTime(f0, at); fl.frequency.exponentialRampToValueAtTime(f1, at + dur * 0.8);
+      const g = AC.createGain(); g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(g0, at + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      s2.connect(fl); fl.connect(g); g.connect(dest); g.connect(verb); s2.start(at, Math.random()); s2.stop(at + dur + 0.05); };
+    if (!far) play(white, 'highpass', 2500, 1200, v * 0.9, 0.05);                       // the crack
+    play(white, 'lowpass', far ? 700 : 5000, 140, v * (far ? 0.5 : 1.1), 0.5 + v * 0.7);  // the blast, closing down
+    play(brown, 'lowpass', 400, 60, v * 1.4, 1.6 + v * 2.2);                              // the rumble and debris after
+    const o = AC.createOscillator(); o.frequency.setValueAtTime(far ? 50 : 75, at); o.frequency.exponentialRampToValueAtTime(26, at + 0.9);
+    const og = AC.createGain(); og.gain.setValueAtTime(0.0001, at); og.gain.exponentialRampToValueAtTime(v * 1.1, at + 0.01); og.gain.exponentialRampToValueAtTime(0.0001, at + 1.4 + v); o.connect(og); og.connect(sat); o.start(at); o.stop(at + 2.6 + v);
   };
-  const tone = (at, f, d, v) => { const { AC, out } = A; const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = f; const g = AC.createGain(); g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(v, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + d); o.connect(g); g.connect(out); o.start(at); o.stop(at + d + 0.05); };
+  // crackle: sparse tiny bursts, the plasma and the engine flames tearing
+  const crackle = (at, dt, density, v, f = 2500) => {
+    const { AC, white, sat } = A; const n = Math.floor(density * dt + Math.random());
+    for (let k = 0; k < n; k++) { const t2 = at + Math.random() * dt, s2 = AC.createBufferSource(); s2.buffer = white; const hp = AC.createBiquadFilter(); hp.type = 'bandpass'; hp.frequency.value = f * (0.6 + Math.random()); hp.Q.value = 1.5;
+      const g = AC.createGain(), a = v * (0.3 + Math.random()); g.gain.setValueAtTime(a, t2); g.gain.exponentialRampToValueAtTime(0.0001, t2 + 0.004 + Math.random() * 0.012); s2.connect(hp); hp.connect(g); g.connect(sat); s2.start(t2, Math.random() * 2); s2.stop(t2 + 0.03); }
+  };
   const afired = new Set(), aonce = (k, f) => { if (!afired.has(k)) { afired.add(k); f(); } };
+  let lastAu = -1;
   function audio(u, at) {
     if (!A) return;
-    const on = u < EDL_P, tc = 0.15;
-    const ht = heat.value;
-    A.rumble.g.gain.setTargetAtTime(on ? ht * 0.9 + (u > 27 && u < 46 ? 0.12 : 0) : 0, at, 0.3);
-    A.rumble.fl.frequency.setTargetAtTime(120 + ht * 500, at, 0.3);
-    A.hum.g.gain.setTargetAtTime(on && u < 8 ? 0.05 : 0, at, 0.5);
-    A.flutter.g.gain.setTargetAtTime(on && u > 27.4 && u < 45.6 ? 0.18 : 0, at, 0.3);
-    A.flutter.fl.frequency.setTargetAtTime(280 + 60 * Math.sin(u * 7), at, 0.05);
+    const on = u < EDL_P, dt = lastAu < 0 ? 1 / 30 : clamp(u - lastAu, 0, 0.1); lastAu = u;
+    const ht = on ? heat.value : 0, turb = 0.75 + 0.5 * Math.random();                  // turbulence: the roar never holds still
+    A.burnLow.g.gain.setTargetAtTime(ht * 0.9 * turb, at, 0.08); A.burnLow.fl.frequency.setTargetAtTime(110 + ht * 260, at, 0.2);
+    A.burnMid.g.gain.setTargetAtTime(ht * 0.32 * turb, at, 0.06); A.burnMid.fl.frequency.setTargetAtTime(380 + ht * 700 * (0.8 + 0.4 * Math.random()), at, 0.05);
+    A.burnHi.g.gain.setTargetAtTime(ht * ht * 0.05, at, 0.1);
+    if (ht > 0.05) crackle(at, dt, 40 * ht * ht, 0.18 * ht);
+    A.hum.g.gain.setTargetAtTime(on && u < 8 ? 0.02 : 0, at, 0.5);
+    // the parachute: fabric thrashing in the supersonic flow, quieter as it slows
+    const ch = on && u > 27.4 && u < 45.6 ? 1 - 0.5 * sstep(30, 40, u) : 0;
+    A.flutter.g.gain.setTargetAtTime(ch * 0.22 * (0.6 + 0.8 * Math.random()), at, 0.03); A.flutter.fl.frequency.setTargetAtTime(240 + 160 * Math.random(), at, 0.03);
+    A.burnLow.g.gain.setTargetAtTime(Math.max(ht * 0.9 * turb, ch * 0.18), at, 0.1);
     // engines: from the backshell separation, loud under the crane, fading as it flies off
-    const eng = u > 46.6 && u < 63.4 ? (u < 51 ? 0.35 : u < 60.6 ? 0.55 : 0.55 * (1 - sstep(60.6, 63.2, u))) : 0;
-    A.roar.g.gain.setTargetAtTime(on ? eng : 0, at, 0.12); A.roar.fl.frequency.setTargetAtTime(500 + eng * 900, at, 0.2);
-    A.sub.gain.setTargetAtTime(on ? (ht * 0.25 + eng * 0.3) : 0, at, 0.2);
+    const eng = on && u > 46.6 && u < 63.4 ? (u < 51 ? 0.6 : u < 60.6 ? 0.85 : 0.85 * (1 - sstep(60.6, 63.2, u))) : 0, et = 0.85 + 0.3 * Math.random();
+    A.engLow.g.gain.setTargetAtTime(eng * 0.8 * et, at, 0.06); A.engMid.g.gain.setTargetAtTime(eng * 0.3 * et, at, 0.05); A.engMid.fl.frequency.setTargetAtTime(700 + 400 * Math.random(), at, 0.04);
+    A.engHi.g.gain.setTargetAtTime(eng * 0.05, at, 0.1);
+    if (eng > 0.05) crackle(at, dt, 25 * eng, 0.1 * eng, 1800);
+    A.sub.gain.setTargetAtTime(on ? (ht * 0.3 + eng * 0.25) : 0, at, 0.15);
+    // the scout's rotors once they spin up: a thrum at the blade rate
     const rpm = on ? sstep(54.5, 55.3, u) * (u < 63 ? 1 : 1 - sstep(64, 66, u)) : 0;
-    A.rot.forEach(({ r, g }, k) => { r.frequency.setTargetAtTime(40 + rpm * 120 + k * 3, at, 0.2); g.gain.setTargetAtTime(rpm * 0.05, at, 0.2); });
-    if (u > 0.5 && u < 8) aonce('tone' + Math.floor(u / 1.6), () => tone(at, 1210, 0.16, 0.05)); // carrier tones from the cruise phase
-    if (u > 8.7) aonce('entry', () => { tone(at, 880, 0.25, 0.06); tone(at + 0.3, 880, 0.25, 0.06); });
-    if (u > 15.1) aonce('rcs1', () => bang(at, 0.08, 0.15, 3000));
-    if (u > 18.3) aonce('rcs2', () => bang(at, 0.08, 0.15, 3000));
-    if (u > 23) aonce('masses', () => bang(at, 0.12, 0.3, 2400));
-    if (u > 27) aonce('mortar', () => { bang(at, 0.6, 0.7, 2500); bang(at + 0.58, 0.8, 1.2, 1400); });
-    if (u > 34) aonce('hs', () => bang(at, 0.5, 0.9, 2200));
-    if (u > 45.6) aonce('bs', () => bang(at, 0.55, 0.9, 2200));
-    if (u > 54) aonce('release', () => { bang(at, 0.3, 0.25, 4000); tone(at + 0.2, 1320, 0.1, 0.05); });
-    if (u > 63.7) aonce('crash', () => bang(at + 0.6, 0.35, 2.2, 600)); // far off: the sound arrives late and dull
+    A.rotor.g.gain.setTargetAtTime(rpm * 0.12, at, 0.2); A.rotor.fl.frequency.setTargetAtTime(90 + rpm * 70, at, 0.2);
+    if (u > 15.1) aonce('rcs1', () => boom(at, 0.12));
+    if (u > 18.3) aonce('rcs2', () => boom(at, 0.12));
+    if (u > 23) aonce('masses', () => { boom(at, 0.22); boom(at + 0.09, 0.16); });
+    if (u > 27) aonce('mortar', () => { boom(at, 0.75); boom(at + 0.58, 0.55); });   // the mortar, then the canopy's snatch
+    if (u > 34) aonce('hs', () => boom(at, 0.6));
+    if (u > 45.6) aonce('bs', () => boom(at, 0.7));
+    if (u > 54) aonce('release', () => boom(at, 0.18));
+    if (u > 63.7) aonce('crash', () => boom(at + 0.6, 0.8, 1)); // far off: the sound arrives late and dull
   }
-
   // ================================================================ per-frame entry point
   function frame(u, dt, hud) {
     const rtH = sizeRT(hud.W(), hud.H(), hud.adaptive);
@@ -1589,5 +1623,5 @@ export function createEDL(ctx) {
     drawHud(hud.ctx, hud.W(), hud.H(), hud.DPR(), u);
   }
   function hideMain() { craneRig.visible = false; }
-  return { frame, audio, initAudio, reset: () => { reset(); afired.clear(); }, hideMain, P: EDL_P, planet, _dbg: { rtE, dyn } };
+  return { frame, audio, initAudio, reset: () => { reset(); afired.clear(); lastAu = -1; }, hideMain, P: EDL_P, planet, _dbg: { rtE, dyn } };
 }
