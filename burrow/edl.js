@@ -73,7 +73,7 @@ export function createEDL(ctx) {
   const plasmaLight = new THREE.PointLight(0xff8a40, 0, 30, 1.5);
   const pyroLight = new THREE.PointLight(0xfff0dd, 0, 12, 2);
   // in space there is no sky: one hard sun, black all round, and the planet's warm bounce from below
-  const marsFill = new THREE.DirectionalLight(0xff9a5c, 0); marsFill.position.set(0.25, -1, 0.15).multiplyScalar(100);
+  const marsFill = new THREE.DirectionalLight(0xe9b48e, 0); marsFill.position.set(0.25, -1, 0.15).multiplyScalar(100);
   add(fg, fgSun, fgHemi, marsFill, plasmaLight, pyroLight);
   const env = (() => { // a simple environment so metals and foil have something to reflect
     // Mars by day: a pale butterscotch-grey dome, brightest in a hazy band at the horizon, the ground below a darker red-brown
@@ -379,7 +379,7 @@ export function createEDL(ctx) {
       }
       // the pod's label, and its cable raceway up to the shoulder, clamped down every few centimetres
       { const l = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.03), labels[k % labels.length]); l.position.set(0, -0.135, 0.004); f.add(l); }
-      const tray = onCone('c1', k * Math.PI / 2 + 0.12, 1.08, 0.006); tray.add(mesh(new THREE.BoxGeometry(0.045, 0.22, 0.014), A.mach));
+      const tray = onCone('c1', k * Math.PI / 2 + 0.12, 1.08, 0.006); tray.add(mesh(new THREE.BoxGeometry(0.045, 0.22, 0.014), A.abl)); // the run is covered and coated like the shell: only its clamps show metal
       for (let i = -2; i <= 2; i++) tray.add(mesh(new THREE.BoxGeometry(0.052, 0.008, 0.017), A.steel, 0, i * 0.045, 0.004));
       g.add(tray, f);
     }
@@ -434,7 +434,7 @@ export function createEDL(ctx) {
     }
     g.add(mesh(new THREE.TorusGeometry(0.92, 0.04, 8, 48), M.alu, 0, 2.0, 0).rotateX(Math.PI / 2));
     for (let k = 0; k < 3; k++) { const a = 0.4 + k * 2.1, d = V3(Math.cos(a), 0, Math.sin(a));
-      g.add(tube([d.clone().multiplyScalar(2.08).setY(0.2), d.clone().multiplyScalar(1.8).setY(0.7), d.clone().multiplyScalar(1.4).setY(1.35), d.clone().multiplyScalar(0.95).setY(1.95)], 0.02, harness)); }
+      g.add(tube([d.clone().multiplyScalar(1.96).setY(0.2), d.clone().multiplyScalar(1.66).setY(0.7), d.clone().multiplyScalar(1.28).setY(1.35), d.clone().multiplyScalar(0.86).setY(1.95)], 0.02, harness)); } // well inside the skin (the curve bulged out through it)
     bake(g, o => o === shield || ebms.includes(o));
     regMats();
     return { g, shield, back, ebms, jets };
@@ -445,7 +445,8 @@ export function createEDL(ctx) {
   // faint broad cone of warm haze around it. A gentle shimmer flows down it. Purely emissive, added over the scene.
   const PL = { R: 1.0, Y: 3.5 };
   const plumeMat = () => new THREE.ShaderMaterial({
-    uniforms: { time: U.time, thr: { value: 0 }, seed: { value: Math.random() * 50 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
+    uniforms: { time: U.time, thr: { value: 0 }, seed: { value: Math.random() * 50 } }, transparent: true, depthWrite: false, side: THREE.BackSide,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
     vertexShader: `varying vec3 vP, vO; void main(){ vP = position; vO = (inverse(modelMatrix) * vec4(cameraPosition, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
     fragmentShader: `uniform float time, thr, seed; varying vec3 vP, vO; ${NOISE}
       float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
@@ -459,21 +460,30 @@ export function createEDL(ctx) {
         if (a > 1e-6 && disc > 0.) t0 = max(t0, (-b - sqrt(disc)) / (2. * a));
         if (abs(rd.y) > 1e-5) { float ya = (YT - ro.y) / rd.y, yb = (-YT - ro.y) / rd.y; t0 = max(t0, min(ya, yb)); }
         if (t1 <= t0) discard;
-        const int N = 12; float dt = (t1 - t0) / float(N), j = ign(gl_FragCoord.xy);
-        vec3 L = vec3(0.);
+        // integrated front to back: light emitted, and (in the tail) a little dark smoke that dims what is behind it
+        const int N = 16; float dt = (t1 - t0) / float(N), j = ign(gl_FragCoord.xy);
+        vec3 L = vec3(0.); float T = 1.;
         for (int i = 0; i < N; i++) {
           vec3 p = ro + rd * (t0 + (float(i) + j) * dt);
           float z = YT - p.y, r = length(p.xz);               // z: metres below the exit
           if (z < 0.) continue;
           float fade = 1. - smoothstep(.7, 1., z / (2. * YT));
           float n = vn3(vec3(p.x * 2.6, z * 1.1 - time * 8., p.z * 2.6) + seed) * .65 + vn3(vec3(p.x * 6., z * 2.4 - time * 15., p.z * 6.) + seed) * .35;
-          float rj = .12 + .085 * z, rh = .3 + .16 * z;
-          float core = exp(-pow(r / (.085 + .02 * z), 2.)) * exp(-z * 1.8);
-          float jet = exp(-pow(r / rj, 2.) * 1.6) * exp(-z * .32) * (.85 + .3 * n) * fade;
-          float haze = exp(-pow(r / rh, 2.)) * exp(-z * .16) * (.8 + .4 * n) * fade;
-          L += (vec3(1., .98, .95) * core * 3.2 + vec3(1., .93, .82) * jet * .32 + vec3(.95, .8, .64) * haze * .03) * dt;
+          float wob = (n - .5) * min(z, 3.) * .06;           // the column frays as it goes
+          float rc = .085 + .03 * z + wob * .5, rj = .12 + .05 * z + wob, rh = .3 + .12 * z;
+          // at the exit: white-hot with a faint violet cast; down the column it yellows to cream and clears
+          float exitG = exp(-pow(r / .2, 2.)) * exp(-z * 6.);
+          float core = exp(-pow(r / rc, 2.)) * exp(-z * 1.35);
+          float jet = exp(-pow(r / rj, 2.) * 1.4) * exp(-z * .62) * (.8 + .4 * n) * fade;
+          float haze = exp(-pow(r / rh, 2.)) * exp(-z * .18) * (.8 + .4 * n) * fade;
+          vec3 cCore = mix(vec3(1., .97, 1.), vec3(1., .85, .55), smoothstep(.2, 1.6, z));
+          vec3 e = vec3(1., .88, 1.) * exitG * 12. + cCore * core * 8. + vec3(1., .86, .6) * jet * .26 + vec3(.95, .8, .62) * haze * .006;
+          // the smoke: thin, grey-brown, only where the jet has cooled, broken into wisps
+          float sm = smoothstep(2., 4.5, z) * exp(-pow(r / (.16 + .09 * z), 2.)) * smoothstep(.42, .78, n) * fade * .4;
+          L += T * (e + vec3(.03, .027, .024) * sm) * dt;
+          T *= exp(-sm * dt);
         }
-        gl_FragColor = vec4(L * thr * .55, 1.);
+        gl_FragColor = vec4(L * thr * .55, (1. - T) * thr);
       }`,
   });
   // heat haze: a widening cone down each engine's axis, drawn (on its own layer) into a half-resolution buffer of screen
@@ -1180,7 +1190,7 @@ export function createEDL(ctx) {
   const copyScene = new THREE.Scene(); copyScene.add(new THREE.Mesh(quadGeo, new THREE.ShaderMaterial({ uniforms: { src: { value: rtEOut.texture } }, depthTest: false, depthWrite: false,
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
     fragmentShader: `uniform sampler2D src; varying vec2 vUv; void main(){ gl_FragColor = texture2D(src, vUv); }` })));
-  const DISSOLVES = [45, 51, 53.6, 57.4], DISSOLVE_LEN = 0.7;
+  const DISSOLVES = [18.2, 22.3, 45, 51, 53.6, 57.4], DISSOLVE_LEN = 0.7;
   let prevU = null, holdT = -1;
   // the planet is smooth, distant and costly to shade: it renders coarser and is laid under the full-resolution vehicles
   const rtBg = new THREE.WebGLRenderTarget(16, 9, { samples: 4, type: HDR_T, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
@@ -1228,7 +1238,7 @@ export function createEDL(ctx) {
         if (hzK > 0.) { // heat haze: look up the frame through the offsets; never pull in something nearer than this pixel
           vec3 o = texture2D(hz, uv).xyz * hzK; vec2 su = uv + o.xy;
           if (texture2D(sDepth, su).x < texture2D(sDepth, uv).x - 1e-4) su = uv;
-          hdr = texture2D(src, su).rgb * (1. + o.z * 6.);
+          hdr = texture2D(src, su).rgb * (1. + o.z * 2.);
         } else hdr = texture2D(src, uv).rgb;
         // entry: the frame smeared along the flow (speed, heat shimmer), and the glare of the stagnation point
         if (dot(blurD, blurD) > 1e-8) {
@@ -1244,7 +1254,8 @@ export function createEDL(ctx) {
           float streak = exp(-abs(d.y) * 380.) * exp(-abs(d.x) * 7.) * .25;
           hdr += vec3(1., .86, .68) * flareI * (halo * 2.5 + rays + streak);
         }
-        vec3 col = aces(hdr * exposure + flash);
+        if (any(isnan(hdr)) || any(isinf(hdr))) hdr = vec3(30., 28., 25.); // an overflowed pixel is white-hot, never a black hole
+        vec3 col = aces(min(hdr, vec3(200.)) * exposure + flash);
         col *= mix(.72, 1., smoothstep(1.15, .3, length(c * vec2(1.5, 1.))));
         col = pow(col, vec3(1. / 2.2));
         col += (h(uv * 1280. + fract(time * 13.7) * 300.) - .5) * .022;
@@ -1289,6 +1300,61 @@ export function createEDL(ctx) {
   const look = (cam, pos, target, roll = 0) => { cam.position.copy(pos); cam.up.set(0, 1, 0); cam.lookAt(target); if (roll) cam.rotateZ(roll); cam.updateMatrixWorld(); };
   const CR = startPose.clone().add(V3(9, 0, 18)); CR.y = hgt(CR.x, CR.z) + 21; // sky-crane hover point
   const fpvDir = startPose.userDir.clone();
+  // ================================================================ seen from the ground: the entry as a streak across the sky
+  // A cut down to the floor of the wash in the middle of the entry: the vehicle twenty kilometres up and far off, a white-hot
+  // point dragging a long pale trail that widens and fades behind it, across a hazy sky over the hills
+  const GROUND = [18.2, 22.3], inGround = u => u >= GROUND[0] && u < GROUND[1];
+  const gCam = (() => { const p = startPose.clone().addScaledVector(fpvDir, -10).add(V3(3, 0, 0)); p.y = hgt(p.x, p.z) + 1.5; return p; })();
+  const streak = (() => {
+    const N = 120, pos = new Float32Array((N + 1) * 6), age = new Float32Array((N + 1) * 2), side = new Float32Array((N + 1) * 2);
+    for (let i = 0; i <= N; i++) { side[i * 2] = -1; side[i * 2 + 1] = 1; age[i * 2] = age[i * 2 + 1] = i / N; }
+    const idx = []; for (let i = 0; i < N; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('age', new THREE.BufferAttribute(age, 1)); g.setAttribute('side', new THREE.BufferAttribute(side, 1)); g.setIndex(idx);
+    const k = { value: 1 };
+    const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide, uniforms: { k, time: U.time },
+      vertexShader: `attribute float age, side; varying float vA, vS; void main(){ vA = age; vS = side; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      fragmentShader: `uniform float k, time; varying float vA, vS;
+        float h(float x){ return fract(sin(x * 91.7) * 43758.5); }
+        void main(){
+          float a = vA; // 0 at the head, 1 at the end of the trail
+          float core = exp(-vS * vS * mix(9., 2.2, sqrt(a)));
+          float hot = exp(-a * 30.), glow = exp(-a * 2.2);
+          float puff = .8 + .4 * h(floor(a * 60.)) * smoothstep(.05, .4, a);   // the trail breaks up into a beaded wake
+          vec3 col = mix(vec3(1., .96, .86), vec3(.86, .74, .58), smoothstep(.0, .3, a));
+          float I = core * (hot * 5. + 1.3 * glow * puff) * (1. - smoothstep(.75, 1., a)) * k;
+          gl_FragColor = vec4(min(col * I, vec3(12.)), 1.); }` });
+    const ribbon = new THREE.Mesh(g, m); ribbon.frustumCulled = false; ribbon.renderOrder = 10;
+    // the head: a small hot glare
+    const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,252,240,1)'); gr.addColorStop(0.12, 'rgba(255,240,205,.85)'); gr.addColorStop(0.4, 'rgba(255,215,160,.18)'); gr.addColorStop(1, 'rgba(255,200,140,0)'); x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false, transparent: true }));
+    head.renderOrder = 11; head.frustumCulled = false;
+    const grp = new THREE.Group(); grp.add(ribbon, head); grp.visible = false;
+    // the path, fixed in the sky as seen from the ground camera: azimuth and elevation relative to its view, at 20 km
+    const D = 20000, yaw0 = Math.atan2(-fpvDir.x, -fpvDir.z);
+    const at = s2 => { const az = yaw0 + 0.62 - 1.05 * s2, el = 0.5 - 0.2 * s2 - 0.05 * s2 * s2;
+      return gCam.clone().add(V3(-Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(D)); };
+    const _t = V3(), _c = V3(), _sd = V3();
+    function update(u, cam) {
+      const s0 = (u - GROUND[0]) / (GROUND[1] - GROUND[0]) * 0.9 + 0.12, L = 0.95;
+      for (let i = 0; i <= N; i++) { const a2 = i / N, s2 = s0 - L * a2, p = at(s2), q = at(s2 + 0.002);
+        _t.subVectors(q, p).normalize(); _c.subVectors(cam.position, p).normalize(); _sd.crossVectors(_t, _c).normalize();
+        const w = 60 + 420 * Math.pow(a2, 1.2);
+        pos.set([p.x - _sd.x * w, p.y - _sd.y * w, p.z - _sd.z * w, p.x + _sd.x * w, p.y + _sd.y * w, p.z + _sd.z * w], i * 6); }
+      g.attributes.position.needsUpdate = true;
+      head.position.copy(at(s0)); head.scale.setScalar(1300 * (0.9 + 0.2 * Math.sin(u * 37) * Math.sin(u * 23)));
+      k.value = 1 - sstep(21.6, 22.3, u) * 0.3;
+    }
+    return { grp, update };
+  })();
+  mainScene.add(streak.grp);
+  function shotGround(u) {
+    craneRig.visible = false; streak.grp.visible = true;
+    const k = sstep(GROUND[0], GROUND[1], u), yaw = Math.atan2(-fpvDir.x, -fpvDir.z) + 0.25 - 0.32 * k, pitch = 0.2 + 0.05 * k; // a slow pan following it
+    const f = V3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    look(camera, gCam, gCam.clone().add(f)); streak.update(u, camera);
+    return { exp: 0.36, fov: 52 };
+  }
 
   let lastU = -1, state = {};
   function reset() { puffList.length = 0; lastU = -1; fired.clear(); }
@@ -1624,11 +1690,12 @@ export function createEDL(ctx) {
   function audio(u, at) {
     if (!A) return;
     const on = u < EDL_P, dt = lastAu < 0 ? 1 / 30 : clamp(u - lastAu, 0, 0.1); lastAu = u;
-    const ht = on ? heat.value : 0, turb = 0.75 + 0.5 * Math.random();                  // turbulence: the roar never holds still
+    const far = inGround(u) ? 1 : 0, ht = (on ? heat.value : 0) * (far ? 0.35 : 1), turb = 0.75 + 0.5 * Math.random();                  // turbulence: the roar never holds still
     A.burnLow.g.gain.setTargetAtTime(ht * 0.9 * turb, at, 0.08); A.burnLow.fl.frequency.setTargetAtTime(110 + ht * 260, at, 0.2);
     A.burnMid.g.gain.setTargetAtTime(ht * 0.32 * turb, at, 0.06); A.burnMid.fl.frequency.setTargetAtTime(380 + ht * 700 * (0.8 + 0.4 * Math.random()), at, 0.05);
     A.burnHi.g.gain.setTargetAtTime(ht * ht * 0.05, at, 0.1);
-    if (ht > 0.05) crackle(at, dt, 40 * ht * ht, 0.18 * ht);
+    if (ht > 0.05 && !far) crackle(at, dt, 40 * ht * ht, 0.18 * ht);
+    A.burnMid.fl.frequency.setTargetAtTime(far ? 160 : A.burnMid.fl.frequency.value, at, 0.05);
     A.hum.g.gain.setTargetAtTime(on && u < 8 ? 0.02 : 0, at, 0.5);
     // the parachute: fabric thrashing in the supersonic flow, quieter as it slows
     const ch = on && u > 27.4 && u < 45.6 ? 1 - 0.5 * sstep(30, 40, u) : 0;
@@ -1656,10 +1723,11 @@ export function createEDL(ctx) {
   function frame(u, dt, hud) {
     const rtH = sizeRT(hud.W(), hud.H(), hud.adaptive);
     const S = updateFg(u, dt);
-    const useMain = u >= 51;
+    const ground = inGround(u), useMain = u >= 51 || ground;
     U.time.value = u;
-    let shot;
-    if (useMain) shot = shotMain(u, dt);
+    let shot; streak.grp.visible = false;
+    if (ground) shot = shotGround(u);
+    else if (useMain) shot = shotMain(u, dt);
     else { craneRig.visible = false; shot = shotFg(u, S); }
     // background camera: the vehicle's position over Mars (km) plus the foreground camera's offset
     const m = missionAt(u), altKm = u < 8 ? 620 - u * 6 : altAt(m), drKm = u < 8 ? 760 : downAt(m);
@@ -1677,7 +1745,7 @@ export function createEDL(ctx) {
     fgHemi.intensity = lerp(0.35, 1.1, sstep(20, 30, u)); fgHemi.color.setRGB(0.9, 0.75, 0.6).lerp(new THREE.Color(0.4, 0.4, 0.5), 1 - sstep(20, 30, u));
     { // out of the atmosphere: no ambient at all, a hard sun, the planet's warm bounce from below, black space in every reflection
       const sp = 1 - sstep(9, 13, u);
-      fgHemi.intensity *= 1 - sp; marsFill.intensity = 0.38 * sp; fgSun.intensity = lerp(3.2, 4.6, sp);
+      fgHemi.intensity *= 1 - sp; marsFill.intensity = 0.32 * sp; fgSun.intensity = lerp(3.2, 4.6, sp);
       const want = sp > 0.5 ? envSpace : env; if (shellMats[0] && shellMats[0].envMap !== want) for (const m of shellMats) m.envMap = want;
     }
     cineMat.uniforms.exposure.value = shot.exp; cineMat.uniforms.time.value = u;
@@ -1702,8 +1770,8 @@ export function createEDL(ctx) {
     renderer.setRenderTarget(rtE);
     if (useMain) {
       camera.fov = shot.fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-      hud.prepMain();
-      if (hud.wash) hud.wash(Math.min(dt, 0.05), state.washPow || 0, droneMain.position);
+      hud.prepMain(ground ? 2.4 : 1); // the ground shot: the dust of the afternoon thick over the hills
+      if (hud.wash && !ground) hud.wash(Math.min(dt, 0.05), state.washPow || 0, droneMain.position);
       renderer.render(mainScene, camera);
       cineMat.uniforms.hzK.value = hazePass(mainScene, camera, crane) ? 1 : 0;
     } else if (u >= 45) { // from the cut into the powered-descent shot, so the switch of landscape is never seen mid-shot
@@ -1728,6 +1796,6 @@ export function createEDL(ctx) {
     hud.blit(rtEOut.texture);
     drawHud(hud.ctx, hud.W(), hud.H(), hud.DPR(), u);
   }
-  function hideMain() { craneRig.visible = false; }
+  function hideMain() { craneRig.visible = false; streak.grp.visible = false; }
   return { frame, audio, initAudio, reset: () => { reset(); afired.clear(); lastAu = -1; }, hideMain, P: EDL_P, planet, _dbg: { rtE, dyn } };
 }

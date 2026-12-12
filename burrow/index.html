@@ -47,7 +47,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createEDL } from './edl.js?v=78';
+import { createEDL } from './edl.js?v=88';
 import { createScore } from './score.js?v=5';
 import { loadMarsData } from './planet.js?v=5';
 import { createHall } from './hall.js?v=43';
@@ -1047,6 +1047,16 @@ const washMat = new THREE.ShaderMaterial({
       gl_FragColor = vec4(mix(vec3(.64, .5, .38) * shade, fogC, vF * .5), vA * a); }`,
 });
 const wash = new THREE.Points(washGeo, washMat); wash.frustumCulled = false; scene.add(wash);
+// in the scout's own feed the same dust is drawn after the scene as soft particles: each puff thins out as it nears the rock or
+// ground behind it (read from the scene's depth), so none is ever cut off by a wall of the burrow or the floor
+const washSoftMat = washMat.clone();
+washSoftMat.uniforms = { ...washMat.uniforms, tDepth: { value: null }, res: { value: new THREE.Vector2(1, 1) }, cNear: { value: 0.03 }, cFar: { value: 30000 } };
+washSoftMat.vertexShader = washMat.vertexShader.replace('varying float vSd;', 'varying float vSd; varying float vZ; varying float vR;').replace('vSd = seed;', 'vSd = seed; vZ = -mv.z; vR = size;');
+washSoftMat.fragmentShader = '#include <packing>\nuniform sampler2D tDepth; uniform vec2 res; uniform float cNear, cFar; varying float vZ; varying float vR;\n' + washMat.fragmentShader
+  .replace('gl_FragColor = vec4(', 'float sceneZ = -perspectiveDepthToViewZ(texture2D(tDepth, gl_FragCoord.xy / res).x, cNear, cFar);\n      float soft = clamp((sceneZ - vZ) / max(.35 * vR, .15), 0., 1.); if (soft <= 0.) discard;\n      gl_FragColor = vec4(').replace('vA * a); }', 'vA * a * soft * soft); }');
+washSoftMat.depthTest = false;
+const washSoft = new THREE.Points(washGeo, washSoftMat); washSoft.frustumCulled = false;
+const washScene = new THREE.Scene(); washScene.add(washSoft);
 let washNext = 0, washAcc = 0;
 function updateWash(dt, power, src = camera.position, ahead = null) {
   // spawn: a ring under the drone, blown outward along the ground, a little up; more the lower and harder it flies.
@@ -1056,7 +1066,9 @@ function updateWash(dt, power, src = camera.position, ahead = null) {
     for (let k = 0; k < 120; k++) updateWash(1 / 30, power, src, ahead); params.set('freeze', ''); return;
   }
   washAcc += power * dt * 900;
-  const lead = ahead ? 2 + Math.random() * 4.5 : 0; // licence: seeded where the camera can see it
+  let lead = ahead ? 2 + Math.random() * 4.5 : 0; // licence: seeded where the camera can see it
+  // never into the burrow's mouth (or the hill over it): near the opening the dust is raised only from the ground right under the drone
+  if (lead && Math.hypot(src.x + ahead.x * lead - MOUTH.x, src.z + ahead.z * lead - MOUTH.z) < 6) lead = 0;
   const gx = src.x + (ahead ? ahead.x * lead : 0), gz = src.z + (ahead ? ahead.z * lead : 0), gy = hgt(gx, gz);
   while (washAcc >= 1) {
     washAcc -= 1; const i = washNext; washNext = (washNext + 1) % WASH;
@@ -1929,7 +1941,9 @@ function renderFrameInner(t) {
   feedMat.uniforms.time.value = t; feedMat.uniforms.frame.value = frameNo++;
   if (exteriorOn) { updateRocks(); updateTerrainLOD(); }
   if (HALL.group.visible && gateShadow === 0) { gateCast(true); HALL.vol.gate.shadow.needsUpdate = true; gateShadow = 1; }
-  renderer.setRenderTarget(rtScene); renderer.render(scene, camera);
+  wash.visible = false; renderer.setRenderTarget(rtScene); renderer.render(scene, camera); wash.visible = true;
+  { const u = washSoftMat.uniforms; u.tDepth.value = rtScene.depthTexture; u.res.value.set(SCENE_W, SCENE_H); u.cNear.value = camera.near; u.cFar.value = camera.far; u.fogC.value.copy(washMat.uniforms.fogC.value);
+    renderer.autoClear = false; renderer.render(washScene, camera); renderer.autoClear = true; }
   if (gateShadow === 1) { gateCast(false); gateShadow = 2; }
   if (HALL.group.visible) {
     HALL.vol.sync(camera, rtScene.depthTexture);
