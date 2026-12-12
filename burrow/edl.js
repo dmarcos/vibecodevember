@@ -1563,7 +1563,7 @@ export function createEDL(ctx) {
     else {
       const g = 3.71, tc = 1.4, vc = g * tc, brake = 1.1; // free fall until tc, then decelerate to rest over 'brake' seconds
       const fall = rel < tc ? 0.5 * g * rel * rel : 0.5 * g * tc * tc + vc * Math.min(rel - tc, brake) - 0.5 * (vc / brake) * Math.min(rel - tc, brake) ** 2;
-      const caught = CR.clone().add(V3(0.6, -0.32, 0.4)); caught.y -= fall;
+      const caught = CR.clone().add(V3(0, -0.32, 0)); caught.y -= fall; // from exactly where it hung, under the middle of the crane
       caught.x += rel * 0.25; // drifts a little in the crane's downwash
       const k = sstep(tc + brake, 6.2, rel);
       dp = caught.lerp(startPose, k); dp.y += Math.sin(k * Math.PI) * 1.5;
