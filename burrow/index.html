@@ -47,13 +47,13 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createEDL } from './edl.js?v=73';
-import { createScore } from './score.js?v=2';
+import { createEDL } from './edl.js?v=78';
+import { createScore } from './score.js?v=5';
 import { loadMarsData } from './planet.js?v=5';
 import { createHall } from './hall.js?v=43';
 
 const params = new URLSearchParams(location.search);
-const CAPTURE = params.has('capture');
+const CAPTURE = params.has('capture'), NOSCORE = params.has('noscore'); // ?noscore: the film's sound without the music (for edits, where the music runs as its own stem)
 // phones and tablets get a lighter film: a thinner crowd, fewer stones, smaller shadow maps, coarser light beams (?mobile forces it,
 // ?desktop forbids it). iPadOS reports itself as a Mac, so touch on a "Mac" counts too
 const MOBILE = !params.has('desktop') && (params.has('mobile') || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
@@ -1629,7 +1629,7 @@ const feedMat = new THREE.ShaderMaterial({
       vec2 c = uv - .5; float r2 = dot(c * vec2(1.78, 1.), c * vec2(1.78, 1.));
       vec2 d = .5 + c * (1. - .085 * r2 - .02 * r2 * r2);
       // analog sync: every line wobbles a little, much more as the link weakens; bands tear sideways in glitches
-      d.x += (h(vec2(line, fr)) - .5) * (.0006 + .007 * weak * weak);
+      d.x += (h(vec2(line, fr)) - .5) * .007 * weak * weak; // (no line jitter on a good link: progressive, not interlaced)
       d.x += .0012 * sin(uv.y * 9. + time * 2.3) * weak;
       float tb = floor(uv.y * 14. + time * 4.);
       d.x += glitch * step(.55, h(vec2(tb, floor(time * 18.)))) * (h(vec2(tb, 3.)) - .5) * .09;
@@ -1654,8 +1654,7 @@ const feedMat = new THREE.ShaderMaterial({
       col = mix(col, vec3(h(uv * res + fr + 5.)), step(1. - weak * weak * .1, snow) * .6);
       float drop = step(1. - weak * weak * .012, h(vec2(line, fr * .5)));
       col = mix(col, vec3(.85) * h(vec2(floor(uv.x * 30.), line + fr)), drop * .45);
-      // field lines and a slow hum bar rolling up the picture
-      col *= .955 + .045 * sin(uv.y * lines * 3.14159);
+      // a slow hum bar rolling up the picture
       col *= 1. - (.025 + .06 * weak) * smoothstep(.6, 1., sin(uv.y * 2.6 - time * 1.3));
       col *= mix(.7, 1., smoothstep(1.2, .35, length(c * vec2(1.4, 1.))));
       col = pow(clamp(col, 0., 1.), vec3(1. / 2.2));
@@ -1763,11 +1762,11 @@ function drawHUD(t) {
 // ============================================================================ audio
 let AC = null, master, motorG, motorF, bladeF, windG, roomG, sfx, NB, WB, score = null, soundOn = true;
 // a long dark reverb, built from decaying filtered noise with a few early reflections: the cave and the hall, and the score's space
-function makeIR(sec, dark) {
-  const n = Math.round(AC.sampleRate * sec), ir = AC.createBuffer(2, n, AC.sampleRate);
+function makeIR(sec, dark, ctx = AC) {
+  const n = Math.round(ctx.sampleRate * sec), ir = ctx.createBuffer(2, n, ctx.sampleRate);
   for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0;
-    for (let i = 0; i < n; i++) { const x = i / n; lp += (Math.random() * 2 - 1 - lp) * (dark + (1 - dark) * (1 - x)); d[i] = lp * Math.pow(1 - x, 2.6) * (i < AC.sampleRate * 0.012 ? i / (AC.sampleRate * 0.012) : 1); }
-    for (const [tm, a] of [[0.017, 0.5], [0.029, 0.35], [0.043, 0.3], [0.061, 0.22]]) { const k = Math.round((tm + c * 0.003) * AC.sampleRate); if (k < n) d[k] += a; } }
+    for (let i = 0; i < n; i++) { const x = i / n; lp += (Math.random() * 2 - 1 - lp) * (dark + (1 - dark) * (1 - x)); d[i] = lp * Math.pow(1 - x, 2.6) * (i < ctx.sampleRate * 0.012 ? i / (ctx.sampleRate * 0.012) : 1); }
+    for (const [tm, a] of [[0.017, 0.5], [0.029, 0.35], [0.043, 0.3], [0.061, 0.22]]) { const k = Math.round((tm + c * 0.003) * ctx.sampleRate); if (k < n) d[k] += a; } }
   return ir;
 }
 function initAudio(ctx) {
@@ -1775,7 +1774,8 @@ function initAudio(ctx) {
   master = AC.createGain(); master.gain.value = soundOn ? 0.9 : 0;
   // clean the bottom: nothing below the audible floor, a little less of the low rumble so the mix is weighty, not muddy
   const hpM = AC.createBiquadFilter(); hpM.type = 'highpass'; hpM.frequency.value = 32; hpM.Q.value = 0.7; const shelf = AC.createBiquadFilter(); shelf.type = 'lowshelf'; shelf.frequency.value = 90; shelf.gain.value = -5;
-  master.connect(hpM); hpM.connect(shelf); shelf.connect(AC.destination);
+  const lim = AC.createDynamicsCompressor(); lim.threshold.value = -4; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12; // a limiter last: the blasts hit hard but never clip
+  master.connect(hpM); hpM.connect(shelf); shelf.connect(lim); lim.connect(AC.destination);
   const comp = AC.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.4; comp.connect(master);
   NB = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate); { const d = NB.getChannelData(0); let l = 0; for (let i = 0; i < d.length; i++) { l = (l + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = l * 3.5; } }
   WB = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate); { const d = WB.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
@@ -1972,14 +1972,14 @@ function stepFilm(t, dt, at, audioOnly) {
   if (t < P) {
     flightFov = false;
     if (!audioOnly) edl.frame(t, dt, edlHud);
-    if (AC) { edl.audio(t, at ?? AC.currentTime); score.update(t, at ?? AC.currentTime, TL, P); }
+    if (AC) { edl.audio(t, at ?? AC.currentTime); if (!NOSCORE) score.update(t, at ?? AC.currentTime, TL, P); }
     return;
   }
   const tf = t - P;
   if (!flightFov) { flightFov = true; camera.fov = 78; camera.updateProjectionMatrix(); edl.hideMain(); prevYaw = null; }
   setScene(tf, dt);
   if (!audioOnly) renderFrame(tf);
-  if (AC) { updateAudio(tf, at); edl.audio(t, at ?? AC.currentTime); score.update(t, at ?? AC.currentTime, TL, P); }
+  if (AC) { updateAudio(tf, at); edl.audio(t, at ?? AC.currentTime); if (!NOSCORE) score.update(t, at ?? AC.currentTime, TL, P); }
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -2027,6 +2027,22 @@ if (CAPTURE) {
     for (let k = 0; k < n; k++) for (let c = 0; c < 2; c++) out.setInt16(44 + k * 4 + c * 2, Math.max(-1, Math.min(1, ch[c][k])) * 32767, true);
     const bytes = new Uint8Array(out.buffer); let bin = ''; for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
     window.__w = btoa(bin); return window.__w.length;
+  };
+  // the music alone along an edit: map is [editSec, filmSec] per frame; the score hears the film's clock but plays on the
+  // edit's, continuously, so cuts in the picture do not cut the music
+  window.__scoreWav = async map => {
+    const ctx = new OfflineAudioContext(2, SR * (map[map.length - 1][0] + 9), SR);
+    const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -4; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12; lim.connect(ctx.destination);
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3; comp.connect(lim);
+    const sv = ctx.createConvolver(); sv.buffer = makeIR(5.5, 0.08, ctx); const svG = ctx.createGain(); svG.gain.value = 0.8; sv.connect(svG); svG.connect(comp);
+    const sc = createScore({ AC: ctx, out: comp, wet: sv });
+    for (const [m, f] of map) sc.update(f, m, TL, P);
+    const buf = await ctx.startRendering(), n = buf.length, ch = [buf.getChannelData(0), buf.getChannelData(1)];
+    const out = new DataView(new ArrayBuffer(44 + n * 4)); const str = (o, s2) => { for (let k = 0; k < s2.length; k++) out.setUint8(o + k, s2.charCodeAt(k)); };
+    str(0, 'RIFF'); out.setUint32(4, 36 + n * 4, true); str(8, 'WAVEfmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 2, true); out.setUint32(24, SR, true); out.setUint32(28, SR * 4, true); out.setUint16(32, 4, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, n * 4, true);
+    for (let k = 0; k < n; k++) for (let c = 0; c < 2; c++) out.setInt16(44 + k * 4 + c * 2, Math.max(-1, Math.min(1, ch[c][k])) * 32767, true);
+    const bytes = new Uint8Array(out.buffer); let bin = ''; for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
+    window.__sw = btoa(bin); return window.__sw.length;
   };
   window.__ready = true;
 }
