@@ -87,6 +87,27 @@ function valleyX(z) {
   for (let i = 0; i < PATH_XZ.length - 1; i++) { const [x0, z0] = PATH_XZ[i], [x1, z1] = PATH_XZ[i + 1]; if (z <= z0 && z >= z1) return lerp(x0, x1, sstep(0, 1, (z0 - z) / (z0 - z1))); }
   return 0;
 }
+// The ground's character changes along the flight, as it does on the floor of Jezero: zones in sequence down the wash
+// (by z), their edges wandering, fading out to the sides; patches of each scattered elsewhere so nothing is uniform.
+//   sand: smooth drifts and rippled sand · boulder: a field of dark basalt boulders half sunk in rusty sand ·
+//   plain: open ground with pale bedrock pavement and wind-carved rocks · outcrop: eroded layered sandstone broken into stacks
+// whatever is left is regolith: dust over a lag of pebbles, pale plates of bedrock showing through
+function zoneAt(x, z) {
+  const zz = z + noise3(x * 0.025, 3.3, z * 0.025) * 16, lat = Math.abs(x - valleyX(z)), near = 1 - sstep(45, 95, lat);
+  const w = (z0, z1, e = 10) => sstep(z0 - e, z0 + e, zz) * (1 - sstep(z1 - e, z1 + e, zz));
+  const bg = noise3(x * 0.011, 7.7, z * 0.011), bg2 = noise3(x * 0.017, 2.1, z * 0.017);
+  const sand = Math.max(w(249, 288) * near, sstep(0.28, 0.45, bg) * 0.8);
+  const boulder = Math.max(w(288, 355) * near * (0.75 + 0.25 * sstep(-0.3, 0.3, bg2)), sstep(0.32, 0.48, -bg) * 0.7);
+  const plain = Math.max(w(128, 185) * near, w(355, 425) * near * 0.55, w(40, 125) * near * 0.4, sstep(0.3, 0.45, bg2) * 0.5);
+  const outcrop = Math.max(w(185, 249) * near, sstep(0.36, 0.5, -bg2) * 0.6);
+  return { sand, boulder, plain, outcrop };
+}
+// a low ridge across the wash, which the drone rises over to see the delta front ahead
+function ridgeAt(x, z) {
+  const lat = Math.abs(x - valleyX(z)); if (lat > 110) return 0;
+  const z0 = 106 + noise3(x * 0.03, 1.7, 2.2) * 5, u = (z - z0) / (z > z0 ? 16 : 12);
+  return (3.2 + noise3(x * 0.08, 4.4, z * 0.08) * 0.6) * Math.exp(-u * u) * (1 - sstep(60, 110, lat));
+}
 const CRATERS = [[-60, 150, 9, 1.6], [70, 250, 14, 2.2], [120, 60, 6, 0.8], [35, 175, 3.5, 0.45], [-48, 92, 2.4, 0.35], [160, 300, 30, 3.5]];
 const SCARP_Z = -30;
 function scarpEdge(x) { return SCARP_Z - 3 * sstep(6, 40, Math.abs(x)) * (fbm2(x * 0.02, 5.5, 3) * 2) + fbm2(x * 0.06, 9.1, 2) * 3 * sstep(5, 25, Math.abs(x)); }
@@ -136,7 +157,7 @@ const MOUTH = new THREE.Vector3();
 }
 // a fan of dug-out spoil spilling from the cave mouth down to the floor of the wash
 function hgt(x, z) {
-  const hb = hBase(x, z), dx = x - MOUTH.x, out = z - MOUTH.z, adx = Math.abs(dx), nz = noise3(x * 0.8, z * 0.8, 2.2);
+  const hb = hBase(x, z) + ridgeAt(x, z), dx = x - MOUTH.x, out = z - MOUTH.z, adx = Math.abs(dx), nz = noise3(x * 0.8, z * 0.8, 2.2);
   let h = hb;
   // sand banked up against the outcrop, burying its flanks and back; the opening itself stays clear
   const bank = sstep(7, 3.5, adx + nz * 1.2) * sstep(-8, -4, out) * sstep(3.5, 1, out) * (1 - sstep(2.1, 1.3, adx) * sstep(-1.2, -0.2, out));
@@ -161,7 +182,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   float fogFactor = min(1.0 - exp(-fogDensity * vFogDepth), .985);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
 #endif`;
-const FOG_OUT = new THREE.Color(0.88, 0.62, 0.46), FOG_IN = new THREE.Color(0, 0, 0), FOG_D_OUT = 0.00042, FOG_D_IN = 0.02;
+const FOG_OUT = new THREE.Color(0.88, 0.62, 0.46), FOG_IN = new THREE.Color(0, 0, 0), FOG_D_OUT = 0.00055, FOG_D_IN = 0.02;
 scene.fog = new THREE.FogExp2(FOG_OUT.clone(), FOG_D_OUT);
 const camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.03, 30000);
 
@@ -222,12 +243,12 @@ sky.frustumCulled = false;
 scene.add(sky);
 
 // ============================================================================ lights
-const sun = new THREE.DirectionalLight(0xfff0e2, 3.3);
+const sun = new THREE.DirectionalLight(0xfff0e2, 3.8);
 sun.castShadow = true; sun.shadow.mapSize.set(MOBILE ? 1024 : 2048, MOBILE ? 1024 : 2048);
-Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 500 });
-sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 500 }); // tight round the camera: crisp near shadows
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.015; sun.shadow.radius = 2; // crisp, attached rock shadows
 scene.add(sun, sun.target);
-const hemi = new THREE.HemisphereLight(0xe6c2aa, 0x9a5c3e, 1.05); // the sky's light is dusty peach; the ground bounces red
+const hemi = new THREE.HemisphereLight(0xcdbcae, 0x96573a, 1.0); // the sky's light: a dusty, faintly cool butterscotch; the ground bounces red
 scene.add(hemi);
 // the drone's lights: two spots beside the camera
 const spotA = new THREE.SpotLight(0xfff2e0, 0, 60, 1.05, 0.75, 1.4);
@@ -244,7 +265,17 @@ const tunCurve = new THREE.CatmullRomCurve3(TUN_PTS, false, 'centripetal');
 const TUN_LEN = tunCurve.getLength();
 
 // ============================================================================ terrain meshes
+// the zones baked to a small map over the near terrain (2 m a texel), read by the ground shader: r sand, g boulder field,
+// b open plain / pavement, a outcrops. The rock scatter reads zoneAt itself, so ground and stones agree
+const ZONE_BOX = [-170, -130, 340, 690];
+const zoneTex = (() => {
+  const W2 = 170, H2 = 345, d = new Uint8Array(W2 * H2 * 4);
+  for (let j = 0; j < H2; j++) for (let i = 0; i < W2; i++) { const zn = zoneAt(ZONE_BOX[0] + (i + 0.5) * 2, ZONE_BOX[1] + (j + 0.5) * 2), k = (j * W2 + i) * 4;
+    d[k] = zn.sand * 255; d[k + 1] = zn.boulder * 255; d[k + 2] = zn.plain * 255; d[k + 3] = zn.outcrop * 255; }
+  const t = new THREE.DataTexture(d, W2, H2, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+})();
 const terrainUniforms = {
+  tZone: { value: zoneTex }, zoneBox: { value: new THREE.Vector4(...ZONE_BOX) },
   tSand: { value: T.coast_sand_01.d }, tSandN: { value: T.coast_sand_01.n },
   tPlate: { value: T.gray_rocks.d }, tPlateN: { value: T.gray_rocks.n },
   tFine: { value: T.rocky_trail.d }, tFineN: { value: T.rocky_trail.n },
@@ -266,7 +297,7 @@ function terrainMaterial() {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vWP; varying vec3 vWN; varying vec4 vMask; varying vec3 vMN;
       uniform sampler2D tSand, tSandN, tPlate, tPlateN, tFine, tFineN, tLayer, tLayerN, tWall, tWallN;
-      uniform vec3 mouth, mouthDir, sunDirW; uniform float mouthR;
+      uniform vec3 mouth, mouthDir, sunDirW; uniform float mouthR; uniform sampler2D tZone; uniform vec4 zoneBox;
       ${GLSL_NOISE}
       vec3 gN; float gRough, gSunOcc = 1.;
       vec3 unpackN(vec4 t){ return t.xyz * 2. - 1.; }
@@ -289,6 +320,10 @@ function terrainMaterial() {
         float gravel = smoothstep(.28, .5, vMask.x + (nz - .5) * .25); // most of the floor is a lag of gravel and pebbles
         wRock = smoothstep(.6, .8, vMask.z + (nz - .5) * .3) * .9;
         float drift = smoothstep(.62, .76, vMask.w + (vn3(vec3(p.xz * .08, 2.)) - .5) * .25) * flat_;
+        // the zone: sand stretches go smooth and rippled; around outcrops sand banks up; boulder fields and plains keep their gravel
+        vec4 zn = texture2D(tZone, (p.xz - zoneBox.xy) / zoneBox.zw);
+        drift = max(drift, (zn.r * smoothstep(.12, .45, vn3(vec3(p.xz * .045, 3.)) + .2) + zn.a * .35 * smoothstep(.4, .7, vn3(vec3(p.xz * .12, 5.)))) * flat_);
+        gravel *= 1. - zn.r * .85;
         // sand: the scanned grit, plus wind ripples on the drifts
         vec2 su = ROT2 * p.xz * SS; vec4 sd = texture2D(tSand, su); vec3 sn = unpackN(texture2D(tSandN, su)); sn.xy = sn.xy * ROT2;
         vec3 sandC = sd.rgb;
@@ -366,7 +401,7 @@ function terrainMaterial() {
         }
         gN = nw;
         vec3 m = marsCol(c);
-        m *= cav * (.9 + .2 * vMask.z);
+        m *= cav * (.9 + .2 * vMask.z) * .9;
         // a film of fine reddish dust over everything that isn't a cliff: softens the grit, fills the gaps, darker clods and paler wind-scoured patches
         float dn = vn3(vec3(p.xz * 1.3, 4.)) * .6 + vn3(vec3(p.xz * 5.2, 2.)) * .4, dpatch = vn3(vec3(p.xz * .18, 11.));
         vec3 dust = vec3(.58, .29, .17) * (.82 + .36 * dn) * mix(.88, 1.1, dpatch);
@@ -376,7 +411,7 @@ function terrainMaterial() {
         m = mix(m, m * vec3(.62, .64, .7), coarse * .75); // dark grey basalt pebbles
         // pale bedrock breaking through the dust: flat plates of fine sandstone, fractured into polygons, dust packed into
         // the cracks and drifted over their edges; each plate its own tone, smooth and a little brighter than the dust
-        float pave = smoothstep(.64, .76, fbm3(vec3(p.xz * .03, 31.)) + (vn3(vec3(p.xz * .35, 5.)) - .5) * .3) * flat_ * (1. - drift) * (1. - steep);
+        float pave = smoothstep(.64, .76, fbm3(vec3(p.xz * .03, 31.)) + (vn3(vec3(p.xz * .35, 5.)) - .5) * .3 + zn.b * .22) * flat_ * (1. - drift) * (1. - steep);
         if (pave > .001) {
           vec2 g = p.xz * .85 + vec2(vn3(vec3(p.xz * .7, 1.)), vn3(vec3(p.xz * .7, 9.))) * .6, ig = floor(g), fg = fract(g); float d1 = 9., d2 = 9.; vec2 id1 = ig;
           for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = vec2(i, j), r = o + vec2(h13(vec3(ig + o, 1.)), h13(vec3(ig + o, 2.))) * .85 - fg; float dd = dot(r, r);
@@ -390,6 +425,11 @@ function terrainMaterial() {
           m = mix(m, slab, k * .85); m = mix(m, vec3(.34, .17, .1), pave * bury * crack * .45);
           gN = normalize(mix(gN, n, pave * bury * .7));
         }
+        // the boulder fields: rustier sand, strewn with small pale pebbles (faded out before they would shimmer)
+        { float fwq = length(fwidth(p.xz)) * 9., pq = vn3(vec3(p.xz * 9., 4.)), peb = smoothstep(.86, .9, pq) * (1. - smoothstep(.3, .9, fwq));
+          m = mix(m, m * vec3(1.1, .84, .7), zn.g * .45); m = mix(m, vec3(.74, .6, .5), peb * zn.g * .7 * (1. - steep)); }
+        // round the outcrops the drifted sand is paler, the tan of the sandstone it weathers from
+        m = mix(m, vec3(.62, .44, .3), zn.a * drift * .35);
         // ripple crests armoured with dark granules
         float crest = smoothstep(.6, .95, sin(dot(p.xz, normalize(vec2(.83, .55))) * 6.283 / .38 + vn3(vec3(p.xz * .6, 7.)) * 7.) * .5 + .5) * drift;
         m = mix(m, m * vec3(.66, .6, .57), crest * .3 * smoothstep(.4, .7, vn3(vec3(p.xz * .25, 13.))) * smoothstep(30., 4., d));
@@ -474,10 +514,12 @@ const outCurve = new THREE.CatmullRomCurve3(OUT_PTS, false, 'centripetal');
 const outLen = outCurve.getLength();
 
 // ============================================================================ rocks: Poly Haven scans, recoloured as dusty Martian basalt
-const pathSamples = outCurve.getSpacedPoints(400);
+const pathSamples = outCurve.getSpacedPoints(400).map(p => (p.y += ridgeAt(p.x, p.z), p));
 function pathClearance(x, z) { let best = 1e9, by = 0; for (const p of pathSamples) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < best) { best = d; by = p.y; } } return [Math.sqrt(best), by]; }
-function rockMaterial(src, darken) {
-  const m = new THREE.MeshStandardMaterial({ map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, roughness: 1, metalness: 0 });
+// tone: 0 mixed (basalt or tan by the rock), 1 dark blue-grey basalt, 2 pale tan sandstone, 3 white speckled
+function rockMaterial(src, darken, tone = 0) {
+  const m = new THREE.MeshStandardMaterial({ map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, roughness: tone === 1 ? 0.68 : 1, metalness: 0 }); // basalt keeps a soft sheen
+  m.customProgramCacheKey = () => 'rock' + tone;
   m.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWN2; varying vec3 vWP2; varying float vSeed;')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
@@ -492,13 +534,14 @@ function rockMaterial(src, darken) {
         float l = dot(diffuseColor.rgb, vec3(.3, .55, .15));
         float tone = vn3(vWP2 * .9);
         // each rock its own stone: dark grey basalt, brown, or rusty, from the scan's own light and dark
-        vec3 stone = mix(vec3(.5, .52, .57), vec3(.86, .6, .44), smoothstep(.45, .85, vSeed)) * mix(.75, 1.05, fract(vSeed * 7.3)); // grey-blue basalt, or tan layered sandstone
-        vec3 base = pow(l, 1.15) * stone * ${darken.toFixed(2)} * (.7 + .4 * tone) * (.75 + .35 * vn3(vWP2 * 1.7));
+        vec3 stone = ${['mix(vec3(.5, .52, .57), vec3(.86, .6, .44), smoothstep(.45, .85, vSeed)) * mix(.75, 1.05, fract(vSeed * 7.3))', 'vec3(.34, .36, .42) * mix(.8, 1.12, fract(vSeed * 7.3))', 'vec3(.92, .72, .55) * mix(.86, 1.08, fract(vSeed * 7.3))', 'vec3(.74, .71, .67)'][tone]}; // the stone of this kind
+        vec3 base = ${tone === 3 ? '(.62 + .5 * l)' : 'pow(l, 1.15)'} * stone * ${darken.toFixed(2)} * (.7 + .4 * tone) * (.75 + .35 * vn3(vWP2 * 1.7));
         float ny = normalize(vWN2).y;
         // orange dust settled on every upward face and in the hollows; the fresh grey-blue stone shows on the sides
-        float top = smoothstep(.05, .8, ny) * smoothstep(.25, .6, vn3(vWP2 * 6.) * .6 + vn3(vWP2 * 25.) * .4);
+        float top = smoothstep(.05, .8, ny) * smoothstep(.25, .6, vn3(vWP2 * 6.) * .6 + vn3(vWP2 * 25.) * .4) * ${['1.', '.22', '.75', '.5'][tone]};
+        ${tone === 3 ? 'base *= (1. - .7 * smoothstep(.74, .82, vn3(vWP2 * 38.)) * (1. - smoothstep(.2, .8, length(fwidth(vWP2)) * 38.))) * (1. - .35 * smoothstep(.6, .8, vn3(vWP2 * 9.))) * (.85 + .2 * vn3(vWP2 * 2.5));' : ''}
         vec3 dustR = vec3(.6, .32, .2) * (.8 + .4 * vn3(vWP2 * 20.));
-        diffuseColor.rgb = mix(base * mix(.7, 1., smoothstep(-.6, .2, ny)), dustR, clamp(top * .9 + .15, 0., 1.));   // undersides darker, dust only where it settles`);
+        diffuseColor.rgb = mix(base * mix(.7, 1., smoothstep(-.6, .2, ny)), dustR, clamp(top * .9 + ${['.15', '.04', '.1', '.03'][tone]}, 0., 1.));   // undersides darker, dust only where it settles`);
   };
   return m;
 }
@@ -529,7 +572,7 @@ rocks.forEach((g, k) => {
   const c = new THREE.Vector3(); bb.getCenter(c);
   geo.translate(-c.x, -bb.min.y, -c.z);
   const s = 1 / Math.max(size.x, size.y, size.z); geo.scale(s, s, s);
-  rockSets.push({ geo, lods: rockLods(geo), mat: rockMaterial(mesh.material, k === 3 ? 1.2 : 1.15) });
+  rockSets.push({ hn: size.y * s, geo, lods: rockLods(geo), mats: [0, 1, 2, 3].map(tn => rockMaterial(mesh.material, k === 3 ? 1.2 : 1.15, tn)) });
 });
 // seat each rock so no edge of its base hangs above the ground. The ground is the lowest of the exact height and the three
 // terrain levels of detail (a coarse mesh cuts the tops off bumps, which left stones floating in the distance)
@@ -561,9 +604,12 @@ function seat(m, set) {
   if (lift > -0.01) m.elements[13] -= lift + 0.01;
   return m;
 }
+const LANDMARKS = [], contactSpots = []; // [x, z, radius] under every rock big enough to shade the ground round its foot
 {
-  const placements = rockSets.map(() => []);
-  const tryRock = (x, z, size, set) => {
+  const placements = [], PL = (set, tone) => (placements[set * 4 + tone] ||= []);
+  const toneAt = (x, z) => { const zn = zoneAt(x, z); return zn.boulder > 0.45 ? 1 : (zn.outcrop > 0.45 || zn.plain > 0.55) ? 2 : 0; };
+  const tryRock = (x, z, size, set, tone = toneAt(x, z), sink = 0.32) => {
+    if (size < 0.5 && zoneAt(x, z).sand > rnd() * 1.15) return; // the sand stretches are nearly bare
     if (Math.abs(hgt(x + 0.6, z) - hgt(x - 0.6, z)) + Math.abs(hgt(x, z + 0.6) - hgt(x, z - 0.6)) > 1.3) return; // nothing balanced on a cliff
     if (x < NEAR[0] + 2 || x > NEAR[2] - 2 || z < NEAR[1] + 2 || z > NEAR[3] - 2) return;
     if (Math.hypot(x - MOUTH.x, (z - MOUTH.z) * 1.2) < 2.6 + size) return;
@@ -571,8 +617,11 @@ function seat(m, set) {
     if (dp < size * 0.8 + 1.0 && y + size * 0.6 > py - 0.6) return;
     if (Math.abs(x - MOUTH.x) < 2.5 + size && z > MOUTH.z && z < HOVER.z + 4) return; // keep the final approach clear
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.5, rnd() * 6.28, (rnd() - 0.5) * 0.5));
-    const plate = size < 0.6 && rnd() < 0.3, sc = new THREE.Vector3(size * (0.8 + rnd() * 0.6), size * (plate ? 0.18 + rnd() * 0.22 : 0.5 + rnd() * 0.45), size * (0.8 + rnd() * 0.6));
-    placements[set].push(seat(new THREE.Matrix4().compose(new THREE.Vector3(x, y - sc.y * 0.32, z), q, sc), set));
+    const plate = tone !== 1 && size < 0.6 && rnd() < 0.3;
+    const sc = tone === 1 ? new THREE.Vector3(size * (0.88 + rnd() * 0.24), size * (0.72 + rnd() * 0.28) * Math.min(2.2, 0.6 / rockSets[set].hn), size * (0.85 + rnd() * 0.25)) // basalt: fat, rounded (whatever the scan's own flatness)
+      : new THREE.Vector3(size * (0.8 + rnd() * 0.6), size * (plate ? 0.18 + rnd() * 0.22 : 0.5 + rnd() * 0.45), size * (0.8 + rnd() * 0.6));
+    PL(set, tone).push(seat(new THREE.Matrix4().compose(new THREE.Vector3(x, y - sc.y * rockSets[set].hn * sink, z), q, sc), set)); // sunk by a share of its real height
+    if (size > 0.3 && !plate) contactSpots.push([x, z, Math.min(sc.x, sc.z) * 0.42]);
   };
   const around = () => { const s = rnd(); const p = outCurve.getPointAt(s); const t = outCurve.getTangentAt(s); const lat = (rnd() - 0.5) * 2, off = lat * 70 * Math.pow(Math.abs(lat), 0.6); return [p.x + t.z * off + (rnd() - 0.5) * 8, p.z - t.x * off + (rnd() - 0.5) * 8]; };
   for (let i = 0; i < (MOBILE ? 22000 : 60000); i++) { const [x, z] = around(); tryRock(x, z, 0.04 + Math.pow(rnd(), 3) * 0.26, (rnd() * 3) | 0); }
@@ -581,30 +630,47 @@ function seat(m, set) {
   for (let i = 0; i < 420; i++) { const x = (rnd() - 0.5) * 320, z = NEAR[1] + rnd() * (NEAR[3] - NEAR[1]); tryRock(x, z, 0.6 + Math.pow(rnd(), 2) * 2.2, (rnd() * 3) | 0); }
   // outcrops of layered sedimentary rock: platy beds stacked and stepped back, dipping a little, each bed broken into
   // blocks, half buried in the dust (scanned stones flattened into slabs)
-  const outcrop = (x, z, S) => {
+  const outcrop = (x, z, S, tone = toneAt(x, z) === 1 ? 0 : 2) => {
     const [dp, py] = pathClearance(x, z), y0 = hgt(x, z);
     if (dp < S * 1.4 + 1.5 && y0 + S > py - 0.8) return;
     if (Math.hypot(x - MOUTH.x, (z - MOUTH.z) * 1.2) < 4 + S * 1.5 || (Math.abs(x - MOUTH.x) < 3 + S && z > MOUTH.z && z < HOVER.z + 4)) return;
     if (Math.abs(hgt(x + 1, z) - hgt(x - 1, z)) + Math.abs(hgt(x, z + 1) - hgt(x, z - 1)) > 1.2) return;
-    const dip = rnd() * 6.28, dx = Math.cos(dip), dz = Math.sin(dip), beds = 2 + ((rnd() * 4) | 0), set = (rnd() * 3) | 0;
-    for (let b = 0; b < beds; b++) {
-      const w = S * (1 - b * 0.16), th = S * (0.12 + rnd() * 0.1), back = b * S * 0.2;
-      const pieces = 2 + ((rnd() * 3) | 0);
-      for (let k = 0; k < pieces; k++) {
-        const a = (k / pieces - 0.5) * w * 1.1, px = x - dx * back - dz * a + (rnd() - 0.5) * 0.2 * S, pz = z - dz * back + dx * a + (rnd() - 0.5) * 0.2 * S;
-        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.18, dip + (rnd() - 0.5) * 0.4, 0.12 + (rnd() - 0.5) * 0.12));
-        // the beds further back stand taller, so the outcrop steps up without any slab resting on air
-        const hb = th + b * S * 0.14, sc = new THREE.Vector3(w * (0.55 + rnd() * 0.3), hb, w * (0.5 + rnd() * 0.35));
-        placements[set].push(seat(new THREE.Matrix4().compose(new THREE.Vector3(px, hgt(px, pz) - th * 0.35, pz), q, sc), set));
-      }
-    }
+    const dip = rnd() * 6.28, dx = Math.cos(dip), dz = Math.sin(dip), set = rnd() < 0.5 ? 3 : (rnd() * 3) | 0;
+    // a low irregular heap of thick sandstone blocks broken along joints: a few big ones (1.5 to 2.5 m on the larger heaps)
+    // along a short ledge, many smaller ones round them, all tilted a little and partly buried, sand banked between
+    contactSpots.push([x, z, S * 0.75]);
+    const blk = (px, pz, sz, sink) => {
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.45, rnd() * 6.28, (rnd() - 0.5) * 0.45));
+      const sc = new THREE.Vector3(sz * (0.85 + rnd() * 0.3), sz * (0.62 + rnd() * 0.28) * Math.min(2.6, 0.85 / rockSets[set].hn), sz * (0.8 + rnd() * 0.3)); // thick blocks, as deep as wide
+      PL(set, tone).push(seat(new THREE.Matrix4().compose(new THREE.Vector3(px, groundH(px, pz) - sc.y * rockSets[set].hn * sink, pz), q, sc), set));
+      contactSpots.push([px, pz, Math.max(sc.x, sc.z) * 0.5]);
+    };
+    const nBig = S > 1.8 ? 1 + ((rnd() * 3) | 0) : 0, nSmall = 3 + ((rnd() * (3 + S * 4)) | 0), bigS = Math.min(2.5, 1.2 + S * 0.35);
+    for (let k = 0; k < nBig; k++) { const t2 = (k - (nBig - 1) / 2) * bigS * 0.85; blk(x + dx * t2 + (rnd() - 0.5) * 0.4, z + dz * t2 + (rnd() - 0.5) * 0.4, bigS * (0.65 + rnd() * 0.4), 0.28 + rnd() * 0.15); }
+    for (let k = 0; k < nSmall; k++) { const a2 = rnd() * 6.28, r2 = S * (0.3 + Math.pow(rnd(), 0.8) * 1.1); blk(x + Math.cos(a2) * r2, z + Math.sin(a2) * r2, 0.22 + Math.pow(rnd(), 1.6) * Math.min(1.1, S * 0.45), 0.3 + rnd() * 0.15); }
   };
   for (let i = 0; i < 320; i++) { const [x, z] = around(); outcrop(x, z, 0.8 + Math.pow(rnd(), 2) * 2.6); }
+  // --- the features along the way, in the order the drone meets them
+  // a dark basalt boulder field, boulders of every size half sunk in the sand; one big white speckled one by the path
+  for (let i = 0; i < (MOBILE ? 1600 : 3600); i++) { const z = 284 + rnd() * 78, l = (rnd() - 0.5) * 2, x = valleyX(z) + l * Math.abs(l) * 62;
+    if (rnd() > zoneAt(x, z).boulder) continue; tryRock(x, z, 0.12 + Math.pow(rnd(), 1.7) * 1.45, rnd() < 0.25 ? 3 : (rnd() * 3) | 0, 1, 0.3); } // the rounder scans most of the time
+  // landmarks, placed outright beside the line (not left to the scatter's checks): the white boulder, then later the lone pale one
+  const landmark = (z, side, sx, sy, sz, set, tone) => { const x = valleyX(z) + side, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08, rnd() * 6.28, -0.06));
+    const yy = sy / rockSets[set].hn, m = new THREE.Matrix4().compose(new THREE.Vector3(x, groundH(x, z) - yy * 0.1, z), q, new THREE.Vector3(sx, yy, sz)); /* sy: the height it stands */ PL(set, tone).push(seat(m, set)); contactSpots.push([x, z, Math.max(sx, sz) * 0.55]); LANDMARKS.push([x, z]); };
+  landmark(319, 4.2, 2.0, 1.4, 1.8, 0, 3);
+  tryRock(valleyX(331) - 9, 331, 0.7, 1, 3, 0.3); tryRock(valleyX(304) + 14, 304, 0.5, 3, 3, 0.3);
+  // eroded sandstone stacks either side of the drone's line, close enough to thread between; smaller ones round about
+  for (let i = 0; i < 34; i++) { const z = 188 + rnd() * 60, side = i % 2 ? 1 : -1, x = valleyX(z) + side * (5.5 + rnd() * 10); outcrop(x, z, 2 + rnd() * 2.2, 2); }
+  for (let i = 0; i < 160; i++) { const z = 182 + rnd() * 72, l = (rnd() - 0.5) * 2, x = valleyX(z) + l * 55; if (rnd() > zoneAt(x, z).outcrop) continue; outcrop(x, z, 0.7 + Math.pow(rnd(), 1.5) * 1.8, 2); }
+  // the open plain: pale wind-carved rocks scattered over pavement and sand
+  for (let i = 0; i < (MOBILE ? 500 : 1100); i++) { const z = 124 + rnd() * 66, l = (rnd() - 0.5) * 2, x = valleyX(z) + l * 70; if (rnd() > zoneAt(x, z).plain) continue; tryRock(x, z, 0.22 + Math.pow(rnd(), 2) * 1.2, (rnd() * 4) | 0, 2, 0.3); }
+  // past the ridge, one big lone pale boulder
+  landmark(57, -4.6, 2.8, 1.9, 2.5, 0, 2);
   // blocks weathering out of the hillside at the head of the wash
   for (let i = 0; i < 1400; i++) { const x = (rnd() - 0.5) * 170, z = scarpEdge(x) + 6 - rnd() * 26; tryRock(x, z, 0.12 + Math.pow(rnd(), 2.2) * 1.4, (rnd() * 4) | 0); }
   // the cave mouth: an overhanging slab, blocks heaped against both sides, rubble spilling down the slope (the middle stays open)
   {
-    const put = (set, x, y, z, sx, sy, sz, rx, ry, rz) => placements[set].push(seat(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)), set));
+    const put = (set, x, y, z, sx, sy, sz, rx, ry, rz) => PL(set, 0).push(seat(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)), set));
     const M = MOUTH;
     for (let i = 0; i < 70; i++) {
       const lat = (rnd() < 0.5 ? -1 : 1) * (0.7 + Math.pow(rnd(), 1.4) * 5), fz = M.z + 1.6 + rnd() * 7, sz = 0.15 + Math.pow(rnd(), 2) * 0.8;
@@ -612,13 +678,26 @@ function seat(m, set) {
     }
   }
   // each set gets three LOD meshes whose instance lists are rebuilt every frame by projected size
-  rockSets.forEach((rs, k) => {
-    const list = placements[k], n = list.length; if (!n) return;
+  placements.forEach((list, idx) => {
+    const rs = rockSets[idx >> 2], tone = idx & 3, n = list ? list.length : 0; if (!n) return;
     const mats = new Float32Array(n * 16), sph = new Float32Array(n * 4), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
     list.forEach((m, i) => { m.toArray(mats, i * 16); m.decompose(_p, _q, _s); const r = Math.max(_s.x, _s.y, _s.z) * 0.75; sph.set([_p.x, _p.y + _s.y * 0.4, _p.z, r], i * 4); });
-    const lods = rs.lods.map((g, l) => { const im = new THREE.InstancedMesh(g, rs.mat, n); im.count = 0; im.frustumCulled = false; im.castShadow = l < 2; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(im); return im; });
+    const lods = rs.lods.map((g, l) => { const im = new THREE.InstancedMesh(g, rs.mats[tone], n); im.count = 0; im.frustumCulled = false; im.castShadow = l < 2; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(im); return im; });
     rockLOD.push({ n, mats, sph, lods });
   });
+}
+// contact shadows: a soft dark pool on the ground round the foot of every sizeable rock, where the sky's light cannot reach
+// (the sun's shadow map is too coarse for the tight dark crescent real rocks sit in)
+{
+  const n = contactSpots.length, im = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendEquation: THREE.AddEquation,
+    vertexShader: `varying vec2 vU; varying float vD; void main(){ vU = position.xz; vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.); vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `varying vec2 vU; varying float vD; void main(){ float r = length(vU); float a = exp(-r * r * 4.5) * (1. - smoothstep(25., 70., vD)); // a soft falloff hugging the foot, gone before the rocks get small
+      gl_FragColor = vec4(mix(vec3(1.), vec3(.6, .56, .54), a), 1.); }` }), n);
+  const _m = new THREE.Matrix4();
+  contactSpots.forEach(([x, z, r], i) => { _m.makeScale(r * 1.05, 1, r * 1.05).setPosition(x, groundH(x, z) + 0.035, z); im.setMatrixAt(i, _m); });
+  im.renderOrder = 1; im.frustumCulled = false; scene.add(im);
 }
 function updateRocks() {
   camera.updateMatrixWorld(); _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -764,7 +843,7 @@ const HALL = (() => {
     const p = f.c.clone().addScaledVector(f.up, tunnelFloor(s) + sz * 0.2).addScaledVector(f.side, lat);
     list.push(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd() * 3, rnd() * 6, rnd() * 3)), new THREE.Vector3(sz, sz * 0.7, sz)));
   }
-  const im = new THREE.InstancedMesh(rockSets[1].lods[1], rockSets[1].mat, list.length); list.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  const im = new THREE.InstancedMesh(rockSets[1].lods[1], rockSets[1].mats[0], list.length); list.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; scene.add(im);
 }
 
 // ============================================================================ the cave mouth: a sculpted outcrop of layered rock (tools/sculpt-cave.mjs)
@@ -1117,7 +1196,7 @@ function poseAt(t) {
   const inTunnel = t >= TL.enter;
   if (!inTunnel) {
     const s = sAt(outTbl, Math.min(t, TL.hoverEnd)), u = clamp(s / outLen, 0, 1);
-    p = outCurve.getPointAt(u);
+    p = outCurve.getPointAt(u); p.y += ridgeAt(p.x, p.z); // the path's control points miss the ridge: follow it up and over
     const ua = clamp((s + 5 + 6 * Math.min(1, outV(t) / 10)) / outLen, 0, 1);
     fwd = ua - u > 1e-4 ? _v.copy(outCurve.getPointAt(ua)).sub(p).normalize() : _v.copy(MOUTH).sub(p).normalize();
     if (u > 0.985) fwd.lerp(_v2.copy(MOUTH).sub(p).normalize(), sstep(0.985, 1, u)).normalize();
@@ -1854,7 +1933,7 @@ function setScene(t, dt) {
   // rotor wash: only outside, low, and stronger the faster it goes
   updateWash(Math.min(dt, 0.05), (1 - cam.inside) * sstep(3.6, 1.0, cam.agl) * (0.35 + 0.65 * Math.min(1, cam.speed / 12)), camera.position, _v.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0).normalize());
   const inside = cam.inside;
-  sun.intensity = 3.3 * (1 - inside); hemi.intensity = 1.05 * (1 - inside);
+  sun.intensity = 3.8 * (1 - inside); hemi.intensity = 0.82 * (1 - inside);
   sky.material.uniforms.inside.value = inside;
   scene.fog.color.copy(FOG_OUT).lerp(FOG_IN, inside); scene.fog.density = lerp(FOG_D_OUT, FOG_D_IN, inside) * (1 - 0.75 * sstep(TL.tunEnd, TL.tunEnd + 3, t)); // the hall's air is clear
   // deep in the burrow with the mouth out of view: skip the surface and the sun's shadow pass entirely
@@ -1863,7 +1942,7 @@ function setScene(t, dt) {
   HALL.group.visible = inside > 0.99 && cam.dist > TUN_LEN * 0.4; // underground only: its vault would show through the plateau
   if (showOut !== exteriorOn) { exteriorOn = showOut; [nearT, farT, horizonT, sky, caveMesh, ...rockLOD.flatMap(r => r.lods)].forEach(o => o.visible = showOut); }
   sun.shadow.autoUpdate = inside < 1; spotA.shadow.autoUpdate = spotA.intensity > 0;
-  sun.position.copy(camera.position).addScaledVector(SUN_DIR, 150); sun.target.position.copy(camera.position).add(_v.set(0, 0, -15).applyQuaternion(camera.quaternion).setY(0));
+  sun.position.copy(camera.position).addScaledVector(SUN_DIR, 150); sun.target.position.copy(camera.position).add(_v.set(0, 0, -22).applyQuaternion(camera.quaternion).setY(0));
   // drone lights
   cam.lights = t < TL.lightsOn ? 0 : sstep(TL.lightsOn, TL.lightsOn + 0.25, t) * (0.97 + 0.03 * noise3(t * 12, 0, 0));
   const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), u = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
@@ -2021,7 +2100,7 @@ if (!params.has('nowarm')) {
 }
 window.__loadMs = performance.now();
 loadingEl.classList.add('done');
-window.__burrow = { CROWD, GUN, AJ, HANDK, gateCasters, HALL, alienRigs, edl, P, hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
+window.__burrow = { LANDMARKS, CROWD, GUN, AJ, HANDK, gateCasters, HALL, alienRigs, edl, P, hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
 const startEl = document.getElementById('start');
 if (params.has('t') || params.has('skip') || VIEW) { startEl.classList.add('gone'); requestAnimationFrame(frame); }
 else if (!CAPTURE) startEl.addEventListener('click', () => { startEl.classList.add('gone'); initAudio(); requestAnimationFrame(frame); }, { once: true });
