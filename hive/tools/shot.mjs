@@ -4,10 +4,11 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const [outDir, W = 900, H = 900, frames = '0', query = ''] = process.argv.slice(2);
 fs.mkdirSync(outDir, { recursive: true });
+// let Chrome pick a free port and read it back from its own profile, so we never attach to another session's browser
+const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-shot-'));
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${prof}`, `--window-size=${W},${H}`, '--use-angle=metal', '--enable-gpu', 'about:blank'], { stdio: 'ignore' });
 let PORT = 0;
-for (let tries = 0; tries < 50 && !PORT; tries++) { const p = 9300 + Math.floor(Math.random() * 600); try { await fetch(`http://127.0.0.1:${p}/json`); } catch { PORT = p; } }
-const prof = path.join(os.tmpdir(), 'hive-shot-' + PORT);
-const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`, `--window-size=${W},${H}`, '--use-angle=metal', '--enable-gpu', 'about:blank'], { stdio: 'ignore' });
+for (let i = 0; i < 100 && !PORT; i++) { try { PORT = +fs.readFileSync(path.join(prof, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch {} if (!PORT) await new Promise((r) => setTimeout(r, 100)); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws, id = 0; const pend = new Map(); const logs = [];
 for (let i = 0; i < 60; i++) { try { const j = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); const pg = j.find((x) => x.type === 'page'); if (pg) { ws = new WebSocket(pg.webSocketDebuggerUrl); break; } } catch {} await sleep(200); }

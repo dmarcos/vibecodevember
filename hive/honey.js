@@ -1,7 +1,7 @@
 // Honey: viscous particles in flight (CPU), a thin-film flow on the canvas after impact (GPU).
 // Canvas-local millimetres and seconds.
 import * as THREE from 'three';
-import { NOISE } from './glsl.js?v=13';
+import { NOISE } from './glsl.js?v=42';
 
 // ---------------------------------------------------------------- physical constants
 export const RHO_G = 13.93;        // ρg of honey in Pa/mm (ρ = 1420 kg/m³)
@@ -20,6 +20,7 @@ const MAXP = 6000;
 export class HoneyParticles {
   constructor(gLocal) {
     this.g = gLocal.clone();      // mm/s² in canvas frame
+    this.depR = D0 * .62;         // footprint of a landing parcel (paraboloid radius = 4.5×)
     this.n = 0;
     this.x = new Float32Array(MAXP * 3); this.v = new Float32Array(MAXP * 3); this.xp = new Float32Array(MAXP * 3);
     this.vol = new Float32Array(MAXP); this.stuck = new Uint8Array(MAXP);
@@ -35,6 +36,15 @@ export class HoneyParticles {
     this.visc = Math.min(.45, NU * PDT / (D0 * D0) * 4.0) * (globalThis.__VISC ?? 1);
   }
   get flying() { let c = 0; for (let i = 0; i < this.n; i++) if (!this.stuck[i]) c++; return c; }
+
+  // one parcel of a squeezed jet, leaving the nozzle at P with velocity V (mm, mm/s)
+  emit(P, V, vol = 1) {
+    if (this.n >= MAXP) return;
+    const i = this.n++, j = () => (Math.random() - .5) * .05;
+    this.x[i * 3] = P.x + j(); this.x[i * 3 + 1] = P.y + j(); this.x[i * 3 + 2] = P.z + j();
+    this.v[i * 3] = V.x; this.v[i * 3 + 1] = V.y; this.v[i * 3 + 2] = V.z;
+    this.vol[i] = vol; this.stuck[i] = 0;
+  }
 
   // A flick from a spoon: honey leaves the bowl along the swing arc, so the rope flies sideways (transverse to its
   // motion), stretches, and sweeps a streak across the canvas. Each part is aimed at its own landing point along
@@ -126,12 +136,13 @@ export class HoneyParticles {
     }
     const dt2 = dt * dt;
     for (let i = 0; i < n; i++) {
-      const P = this.k * (rho[i] - this.rho0), Pn = this.kn * rhoN[i];
+      // no tensile pull in flight: a viscous jet this short does not neck into beads (Rayleigh–Plateau is far too slow)
+      const P = Math.max(0, this.k * (rho[i] - this.rho0)), Pn = this.kn * rhoN[i];
       for (let c = 0; c < nbc[i]; c++) {
         const j = nb[i * 64 + c];
         let dx = x[j * 3] - x[i * 3], dy = x[j * 3 + 1] - x[i * 3 + 1], dz = x[j * 3 + 2] - x[i * 3 + 2];
         const r = Math.hypot(dx, dy, dz); if (r >= HK || r < 1e-6) continue;
-        const q = 1 - r / HK, Pj = this.k * (rho[j] - this.rho0);
+        const q = 1 - r / HK, Pj = Math.max(0, this.k * (rho[j] - this.rho0));
         const D = dt2 * (.5 * (P + Pj) * q + Pn * q * q) * .5 / r;
         dx *= D; dy *= D; dz *= D;
         const si = stuck[i] ? .15 : 1, sj = stuck[j] ? .15 : 1;
@@ -153,9 +164,9 @@ export class HoneyParticles {
         vx *= sl; vy *= sl; vz = 0;
         const dVol = vol[i] * (1 - Math.exp(-dt / .012));
         vol[i] -= dVol;
-        deposits.push(px, py, dVol * D0 * D0 * D0, D0 * .62);
+        deposits.push(px, py, dVol * D0 * D0 * D0, this.depR);
         x[i * 3 + 2] = Math.min(pz, D0 * .55 * Math.cbrt(vol[i]));
-        if (!onCanvas || vol[i] < .04) { if (onCanvas) deposits.push(px, py, vol[i] * D0 ** 3, D0 * .62); continue; }
+        if (!onCanvas || vol[i] < .04) { if (onCanvas) deposits.push(px, py, vol[i] * D0 ** 3, this.depR); continue; }
       } else if (pz < -400 || Math.abs(px) > 900 || py < -900) continue;
       v[i * 3] = vx; v[i * 3 + 1] = vy; v[i * 3 + 2] = vz;
       if (w !== i) {
@@ -217,7 +228,7 @@ export class HoneyFilm {
         float hu = drive > 0. ? hA : hB, hd = drive > 0. ? hB : hA;
         float M = pow(min(hu, 6.) + .004, 3.) / (3. * uMu);
         // a dry front only advances if the liquid behind it is thick enough to overcome contact-angle hysteresis
-        float pin = uPinGain * (.8 + .9 * vnoise(face * .22) + .45 * vnoise(face * .7));
+        float pin = uPinGain * (.8 + .9 * vnoise(face * .085) + .45 * vnoise(face * .3));
         if (hd < .05) M *= smoothstep(pin, pin + .45, hu);
         // surface tension below the grid's resolvable scale: beads and seams merge (wet-to-wet only, mass-conserving)
         float wetAB = smoothstep(.05, .3, min(hA, hB));
@@ -308,10 +319,11 @@ export class HoneyFilm {
     this.fresh = Math.max(0, (this.fresh || 0) - dt); fm.uRelax.value = 45 * Math.min(1, this.fresh / .1);
     // substep from the thickest honey present (read back from the coarse max map now and then): explicit
     // diffusion and advection limits, never longer than 4 ms
-    if (this.fresh > 0) this.hmax = 6;
-    else if (++this.sinceRead > 20) { this.sinceRead = 0; 
+    // a squeezed jet lays honey gradually, so even while it is landing the measured peak (with a margin for what
+    // arrives before the next read) is a safe bound; read more often then
+    if (++this.sinceRead > (this.fresh > 0 ? 4 : 20)) { this.sinceRead = 0;
       try { this.r.readRenderTargetPixels(this.max, 0, 0, 64, 64, this.maxBuf);
-        let m = 0; for (let i = 0; i < this.maxBuf.length; i += 4) m = Math.max(m, THREE.DataUtils.fromHalfFloat(this.maxBuf[i])); this.hmax = m + .25;
+        let m = 0; for (let i = 0; i < this.maxBuf.length; i += 4) m = Math.max(m, THREE.DataUtils.fromHalfFloat(this.maxBuf[i])); this.hmax = m + (this.fresh > 0 ? .8 : .25);
       } catch (e) { this.hmax = 6; } }
     // measured: the explicit scheme holds at 1.1 ms for 6 mm of honey and the limit scales with 1/h³ (mobility)
     const hc = Math.min(this.hmax * 1.3 + .3, 6);
@@ -389,7 +401,7 @@ export function makeParticleMeshes() {
   for (const m of [mDepth, mThick, mShadow]) m.frustumCulled = false;
   return {
     mDepth, mThick, mShadow, shadowMat: shadow,
-    fill(P) {
+    fill(P, caps = []) {
       const a = attr.array, va = vel.array; let k = 0;
       for (let i = 0; i < P.n; i++) {
         const sx = P.v[i * 3], sy = P.v[i * 3 + 1], sz = P.v[i * 3 + 2], sp = Math.hypot(sx, sy, sz);
@@ -399,8 +411,13 @@ export function makeParticleMeshes() {
         const r = P.stuck[i] ? 0 : D0 * .95 * Math.cbrt(P.vol[i]);     // landed honey is drawn by the film
         a[k++] = P.x[i * 3]; a[k++] = P.x[i * 3 + 1]; a[k++] = P.x[i * 3 + 2]; a[k++] = r;
       }
+      // extra capsules (the extruded rope): [ax, ay, az, bx, by, bz, r] in mm
+      let n = P.n;
+      for (const c of caps) { if (n >= MAXP) break;
+        a[k++] = (c[0] + c[3]) / 2; a[k++] = (c[1] + c[4]) / 2; a[k++] = (c[2] + c[5]) / 2; a[k++] = c[6];
+        va[n * 3] = (c[3] - c[0]) / 2; va[n * 3 + 1] = (c[4] - c[1]) / 2; va[n * 3 + 2] = (c[5] - c[2]) / 2; n++; }
       attr.needsUpdate = true; attr.clearUpdateRanges(); attr.addUpdateRange(0, k);
-      vel.needsUpdate = true; vel.clearUpdateRanges(); vel.addUpdateRange(0, P.n * 3); g.instanceCount = P.n;
+      vel.needsUpdate = true; vel.clearUpdateRanges(); vel.addUpdateRange(0, n * 3); g.instanceCount = n;
     },
   };
 }

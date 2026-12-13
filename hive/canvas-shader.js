@@ -1,6 +1,6 @@
 // The canvas face: primed linen, wet oil paint, and honey on top (ray-marched height field, refraction,
 // Beer–Lambert absorption, amber light transmission and caustic focusing onto the ground beneath).
-import { NOISE, WEAVE, ENV, HONEY } from './glsl.js?v=13';
+import { NOISE, WEAVE, ENV, HONEY } from './glsl.js?v=42';
 
 export const CANVAS_VS = /* glsl */`
 varying vec3 vP;
@@ -41,9 +41,14 @@ vec3 keyVis(vec2 p, float hm){
   float hb = bs.r > .002 ? max(bs.r / max(bs.b, 1e-4) - .5, 0.) : 0.;
   // the window is a big source: the penumbra grows ~0.14 mm per mm of height above the canvas
   float pen = max(hb * .14, .4);
-  float lod = clamp(log2(pen / TEX), 0., 7.);
-  vec2 o = vec2(.5, .25) * pen / (2. * uShExt);
-  float occ = .25 * (textureLod(tShadow, su + o, lod).r + textureLod(tShadow, su - o, lod).r + textureLod(tShadow, su + vec2(-o.y, o.x), lod).r + textureLod(tShadow, su - vec2(-o.y, o.x), lod).r);
+  // eight taps on a ring one mip finer than the penumbra (four taps at the coarse mip showed its texels as steps)
+  float lod = clamp(log2(pen / TEX) - 1., 0., 6.);
+  float occ = 0.;
+  for (int k = 0; k < 8; k++) {
+    float a = float(k) * .785398 + .39, rr = k % 2 == 0 ? .55 : .3;
+    occ += textureLod(tShadow, su + vec2(cos(a), sin(a)) * rr * pen / (2. * uShExt), lod).r;
+  }
+  occ *= .125;
   float hth = textureLod(tShadow, su, 2.6).g;          // flying honey: a soft amber shadow
   vec3 T = vec3(1. - min(occ, 1.) * .97) * exp(-SIGMA_A * hth * .5);
   if (hm > .02) {
@@ -93,12 +98,12 @@ vec3 shadeCanvas(vec2 p, vec3 V, float fwmm, float hm, float under, vec3 ambAtt)
   vec3 col = alb * E / 3.14159;
   if (under < .5) {
     float wet = smoothstep(.01, .09, t);
-    float rough = mix(.62, .13, wet);
+    float rough = mix(.62, .24, wet);
     vec3 R = reflect(V, n);
-    col += uFill * ggxSpec(n, -V, uFillL, mix(.55, .3, wet)) * wet * .45;
+    col += uFill * ggxSpec(n, -V, uFillL, mix(.55, .35, wet)) * wet * .15;
     float F = fresnel(dot(n, -V), .04) * mix(.6, 1., wet);
     float occl = mix(.7, 1., dot(vis, vec3(.33)));
-    col += F * envLod(uToWorld * R, roughLod(rough)) * occl * mix(1., 2., wet);
+    col += F * envLod(uToWorld * R, roughLod(rough)) * occl * .8;
   }
   return col;
 }
@@ -121,7 +126,7 @@ vec3 shadeHoney(vec3 X, vec3 V, float fwmm, float hm, vec4 hd){
   // a big white bounce card above the camera: broad sheen that shows the shape of every dome
   float fill = ggxSpec(n, -V, uFillL, .22);
   float edge = smoothstep(.02, .25, h);
-  return F * refl * 2.4 + (uKey * spec + uFill * fill) * edge + (1. - F) * (Tv * base * .97 + glow);
+  return F * refl * 1.3 + (uKey * spec * .55 + uFill * fill * .45) * edge + (1. - F) * (Tv * base * .97 + glow);
 }
 
 void main(){

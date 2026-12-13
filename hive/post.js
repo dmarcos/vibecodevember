@@ -1,6 +1,6 @@
 // Screen-space honey (flying gobs), depth of field, bloom, tone mapping, grain.
 import * as THREE from 'three';
-import { ENV, HONEY } from './glsl.js?v=13';
+import { ENV, HONEY } from './glsl.js?v=42';
 
 const VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 
@@ -59,7 +59,7 @@ export class Post {
         // light scattered inside the gob, strongest when the window is behind it
         float back = pow(max(dot(-V, uKeyV), 0.), 4.);
         vec3 glow = (1. - T) * vec3(.62, .33, .06) * (shIrr(uViewToWorld * n) * .05 + uKey * (.02 + .12 * back));
-        vec3 col = F * refl * 2.4 + uKey * ggxSpec(n, V, uKeyV, .085) + uFill * ggxSpec(n, V, uFillV, .22) + (1. - F) * (bg * T + glow);
+        vec3 col = F * refl * 1.3 + uKey * ggxSpec(n, V, uKeyV, .085) * .55 + uFill * ggxSpec(n, V, uFillV, .22) * .45 + (1. - F) * (bg * T + glow);
         float a = smoothstep(0., .9, th);
         gl_FragColor = vec4(mix(sc, col, a), mix(sd, fd, step(.5, a)));
       }`, { ...env.uniforms, tScene: { value: null }, tDepth: { value: null }, tF: { value: null }, uPx: { value: new THREE.Vector2() },

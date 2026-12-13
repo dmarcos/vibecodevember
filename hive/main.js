@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { NOISE, WEAVE, ENV } from './glsl.js?v=13';
-import { loadEnv } from './env.js?v=13';
-import { BrushSim, makeStampMesh, makeBrushMeshes, BC, BR, BN, LB, SUB_DT } from './brush.js?v=13';
-import { HoneyParticles, HoneyFilm, makeParticleMeshes, PDT } from './honey.js?v=13';
-import { CANVAS_VS, CANVAS_FS, SIDE_FS } from './canvas-shader.js?v=13';
-import { Post } from './post.js?v=13';
+import { NOISE, WEAVE, ENV } from './glsl.js?v=42';
+import { loadEnv } from './env.js?v=42';
+import { BrushSim, makeStampMesh, makeBrushMeshes, BC, BR, BN, LB, SUB_DT } from './brush.js?v=42';
+import { HoneyParticles, HoneyFilm, makeParticleMeshes, PDT, D0 } from './honey.js?v=42';
+import { makeBottle } from './bottle.js?v=42';
+import { CANVAS_VS, CANVAS_FS, SIDE_FS } from './canvas-shader.js?v=42';
+import { Post } from './post.js?v=42';
 
 const params = new URLSearchParams(location.search);
 const CAPTURE = params.has('capture');
@@ -230,9 +231,35 @@ B.shadowUniforms.uLs.value.copy(keyL); B.shadowUniforms.uExt.value = SH_EXT;
 pMesh.shadowMat.uniforms.uLs.value.copy(keyL); pMesh.shadowMat.uniforms.uExt.value = SH_EXT;
 const shadowCam = new THREE.Camera(); shadowCam.layers.set(1);
 
+// the honey squeeze bottle (+ its key-light shadow)
+const BOT = makeBottle(env.pmrem, env.rot);
+mm.add(BOT.group); BOT.group.visible = false;
+// the honey inside goes through the same screen-space honey renderer as the rope and the film: its front depth and
+// its chord through the bottle, so it refracts the room behind it and absorbs like the rest of the honey
+BOT.honey.layers.set(2);
+const botFluid = (() => {
+  const vs = 'varying float vZ; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vZ = -mv.z; gl_Position = projectionMatrix * mv; }';
+  const dm = new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: 'varying float vZ; void main(){ gl_FragColor = vec4(vZ, 0., 0., 1.); }' });
+  // signed depths of front and back faces sum to the chord length (mm); scaled for a lighter clover honey
+  const tm = new THREE.ShaderMaterial({ vertexShader: vs, side: THREE.DoubleSide,
+    fragmentShader: 'varying float vZ; void main(){ gl_FragColor = vec4((gl_FrontFacing ? -1. : 1.) * vZ * 1000. * .55, 0., 0., 1.); }',
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthTest: false, depthWrite: false });
+  const d = new THREE.Mesh(BOT.honey.geometry, dm), t = new THREE.Mesh(BOT.honey.geometry, tm);
+  for (const m of [d, t]) { m.matrixAutoUpdate = false; m.frustumCulled = false; }
+  // the label and cap sit in front of the honey: in the depth pass they win and write "no honey here"
+  const om = new THREE.ShaderMaterial({ vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: 'void main(){ gl_FragColor = vec4(1e4, 0., 0., 1.); }' });
+  const occ = BOT.occluders.map((o) => { const m = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, om, o.count) : new THREE.Mesh(o.geometry, om);
+    if (o.isInstancedMesh) m.instanceMatrix = o.instanceMatrix; m.matrixAutoUpdate = false; m.frustumCulled = false; return [o, m]; });
+  return { d, t, dm, tm, occ: occ.map((x) => x[1]), sync(vis) { d.visible = t.visible = vis; d.matrix.copy(BOT.honey.matrixWorld); t.matrix.copy(BOT.honey.matrixWorld);
+    for (const [o, m] of occ) { m.visible = vis; m.matrix.copy(o.matrixWorld); } } };
+})();
+if ('transmissionResolutionScale' in renderer) renderer.transmissionResolutionScale = .5;
+
 // particles for the screen-space fluid
 const fluidDepthScene = new THREE.Scene(), fluidThickScene = new THREE.Scene();
 for (const [s, m] of [[fluidDepthScene, pMesh.mDepth], [fluidThickScene, pMesh.mThick]]) { m.matrixAutoUpdate = false; m.matrix.copy(mm.matrixWorld); s.add(m); }
+fluidDepthScene.add(botFluid.d, ...botFluid.occ); fluidThickScene.add(botFluid.t);
 
 // ---------------------------------------------------------------- choreography
 // Pointy-top honeycomb, 72 mm sides, full bleed; painted top to bottom with zigzags + vertical joins.
@@ -303,20 +330,106 @@ SEGS.push({ type: 'move', t0: T, t1: T + .9, a: prevEnd, b: { c: [420, -330], ho
 const PAINT_END = T;
 SEGS.push({ type: 'park', t0: T, t1: 1e9, at: { c: [420, -330], hover: 380, d: [1, 0] } });
 
-// honey: four gobs flung from a spoon, a beat apart (action seconds)
-const H0 = PAINT_END + .9;
-const THROWS = [
-  // a long flick from the lower right: a streak swept up and across the upper left
-  { t: H0, from: [330, -230, 380], to: [-60, 115, 0], dir: [-.75, .66], L: 230, len: 70, rad: 7.5, tof: .18, sweep: .3, seed: 3 },
-  // from the left, a flatter sweep through the middle
-  { t: H0 + .45, from: [-380, 0, 380], to: [95, 40, 0], dir: [.95, -.3], L: 200, len: 60, rad: 7, tof: .19, sweep: -.25, seed: 11 },
-  // a heavy gob, almost head-on: a thick splat that will run
-  { t: H0 + .9, from: [100, -120, 520], to: [-105, -45, 0], dir: [.3, .95], L: 35, len: 30, rad: 13, tof: .15, sweep: .05, bend: .1, seed: 23 },
-  // a thin whip from above right
-  { t: H0 + 1.25, from: [330, 360, 360], to: [150, 165, 0], dir: [.25, -.97], L: 170, len: 60, rad: 5, tof: .17, sweep: .35, seed: 31 },
-  // and a last one low across the bottom half
-  { t: H0 + 1.6, from: [-330, -320, 380], to: [40, -140, 0], dir: [.9, .42], L: 210, len: 65, rad: 6.5, tof: .18, sweep: .25, seed: 47 },
-];
+// honey: piped from a squeeze bottle held upside down just off the upright canvas. Honey is ~4000× as viscous as
+// water: over a gap shorter than its viscous length (ν²/g)^⅓ ≈ 12 mm it does not fall or spray, it extrudes as one
+// slow continuous rope held up by its own viscous tension, which touches down a little behind the moving spout and
+// is laid onto the canvas as a bead.
+const H0 = PAINT_END + 2.2;                                   // squeezing starts (action s)
+const JET = {
+  n: new THREE.Vector3(-.42, -.5, -.76).normalize(),          // spout direction (bottle axis reversed)
+  Q: 560,                                                     // flow rate, mm³/s (a firm, steady squeeze)
+  r0: 1.5, lip: 2.05,                                         // bore radius → exit speed Q/πr² ≈ 80 mm/s; outer lip radius
+  gap: 4.5, sag: 2.2,                                         // spout height off the canvas, thread sag
+  path: 120,                                                  // hand speed along the path, mm/s → a fine bead of ≈ 4.7 mm² section
+  footprint: .5,
+};
+const DROP_VOL = 60;                                         // mm³ in the hanging drop before it touches down
+const PARK_B = new THREE.Vector3(420, 250, 300);
+// one continuous, elegant serpentine over the whole canvas: gentle waves across, soft turns at the ends, row by row down
+const DRIZZLE_PTS = (() => {
+  const pts = [], rows = 6, top = 196, bot = -196, W = 196;
+  for (let r = 0; r < rows; r++) {
+    const y = top + (bot - top) * r / (rows - 1), dir = r % 2 ? -1 : 1;
+    for (let k = 0; k <= 8; k++) {
+      const u = k / 8, x = dir * (-W + 2 * W * u);
+      // a gentle wave along the row, its phase drifting from row to row, and the row sloping a touch
+      pts.push([x, y + 17 * Math.sin(u * Math.PI * 3 + r * 1.1) - dir * 8 * (u - .5)]);
+    }
+    if (r < rows - 1) { const yn = top + (bot - top) * (r + 1) / (rows - 1);   // a round turn into the next row
+      pts.push([dir * (W + 26), (y + yn) / 2 + 4]); }
+  }
+  return pts;
+})();
+function splinePath(pts, step = 2) {
+  const out = []; const P = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+  for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < 16; k++) {
+    const t = k / 16, p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2), t2 = t * t, t3 = t2 * t;
+    out.push([0, 1].map((j) => .5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3)));
+  }
+  out.push(pts[pts.length - 1]);
+  const cum = [0]; for (let i = 1; i < out.length; i++) cum.push(cum[i - 1] + Math.hypot(out[i][0] - out[i - 1][0], out[i][1] - out[i - 1][1]));
+  return { pts: out, cum, len: cum[cum.length - 1] };
+}
+// hand timing along a path: slower through tight turns, with a slow irregular drift in pace (a person, not a plotter)
+function timePath(path) {
+  const P = path.pts, T = [0];
+  for (let i = 1; i < P.length; i++) {
+    const a = P[Math.max(0, i - 2)], b = P[i - 1], c = P[i];
+    const t1 = Math.atan2(b[1] - a[1], b[0] - a[0]), t2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+    let dth = Math.abs(t2 - t1); if (dth > Math.PI) dth = 2 * Math.PI - dth;
+    const ds = path.cum[i] - path.cum[i - 1], curv = dth / Math.max(ds, 1e-3), sc = path.cum[i];
+    const pace = .75 + .25 * Math.sin(sc * .021 + 1.3) + .15 * Math.sin(sc * .057 + .4);
+    T.push(T[i - 1] + ds / (JET.path * pace / (1 + 6 * curv)));
+  }
+  path.tcum = T; path.dur = T[T.length - 1];
+}
+function sAtTime(path, t) {
+  const T = path.tcum; t = Math.max(0, Math.min(path.dur, t)); let i = 1; while (i < T.length - 1 && T[i] < t) i++;
+  const f = (t - T[i - 1]) / (T[i] - T[i - 1] || 1); return path.cum[i - 1] + (path.cum[i] - path.cum[i - 1]) * f;
+}
+function pathAt(path, s) {
+  s = Math.max(0, Math.min(path.len, s)); let i = 1; while (i < path.cum.length - 1 && path.cum[i] < s) i++;
+  const f = (s - path.cum[i - 1]) / (path.cum[i] - path.cum[i - 1] || 1), a = path.pts[i - 1], b = path.pts[i];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+}
+// the spout rides a little ahead of where the thread touches down (the rope trails), just off the canvas
+function nozzleAt(path, sp, lead = 2) { const xy = pathAt(path, sp + lead); return new THREE.Vector3(xy[0], xy[1] + JET.sag, JET.gap); }
+const nozzleFor = (xy) => new THREE.Vector3(xy[0], xy[1] + JET.sag, JET.gap);
+// the bottle's program: approach, pour along a path, leave. Clicks append short pours.
+const BOTTLE = [], DROP = .6, TAIL = .7;
+function addPour(t0, pts, approach = 1.1) {
+  const path = splinePath(pts); timePath(path); const dur = path.dur, last = BOTTLE.length ? BOTTLE[BOTTLE.length - 1] : null;
+  const from = last ? (last.type === 'pour' ? nozzleAt(last.path, last.path.len) : last.b.clone()) : PARK_B.clone();
+  if (last && last.type === 'move' && last.exit) { BOTTLE.pop(); }      // cancel a pending exit and go straight on
+  const start = Math.max(t0, last ? (last.exit ? last.t0 : last.t1) + approach : t0);
+  BOTTLE.push({ type: 'move', t0: start - approach, t1: start, a: from, b: nozzleAt(path, 0) });
+  // squeeze profile: a drop swells at the tip and touches down (DROP s) before the hand starts moving; at the end
+  // the squeeze is released, the thread thins and breaks, and the hand lifts away
+  BOTTLE.push({ type: 'pour', t0: start, t1: start + dur + DROP + TAIL, path, dur });
+  BOTTLE.push({ type: 'move', t0: start + dur + DROP + TAIL, t1: start + dur + DROP + TAIL + 1.3, a: nozzleAt(path, path.len), b: PARK_B.clone(), exit: true });
+}
+addPour(H0, DRIZZLE_PTS, 1.2);
+const POUR_END = BOTTLE[1].t1;
+function bottleAt(t) {
+  const seg = BOTTLE.find((q) => t >= q.t0 && t < q.t1);
+  if (!seg) return { P: PARK_B, flow: 0, vis: false, land: null };
+  const u = (t - seg.t0) / (seg.t1 - seg.t0);
+  if (seg.type === 'move') {
+    const k = smooth(u), P = seg.a.clone().lerp(seg.b, k);
+    P.z += Math.sin(Math.PI * u) * 25;                          // a small arc toward the camera while travelling
+    return { P, flow: 0, vis: true, land: null };
+  }
+  const te = t - seg.t0, sp = sAtTime(seg.path, te - DROP);
+  // hand pressure: ramps up, small pulses of the grip, released at the end
+  const flow = smooth(Math.min(1, te / .35)) * (1 - smooth(Math.min(1, Math.max(0, (te - DROP - seg.dur) / .35))))
+    * (1 + .12 * Math.sin(te * 5.3) + .06 * Math.sin(te * 11.7 + 1));
+  const v = (sAtTime(seg.path, te - DROP + .05) - sAtTime(seg.path, te - DROP - .05)) / .1;
+  const P = nozzleAt(seg.path, sp, 1.5 + v * .05);             // the thread trails ~50 ms of hand travel
+  // after release the hand eases back off the canvas, stretching the thread until it breaks
+  const lift = smooth(Math.min(1, Math.max(0, (te - DROP - seg.dur - .15) / (TAIL - .15))));
+  P.z += lift * 14; P.y += lift * 4;
+  return { P, flow, vis: true, land: pathAt(seg.path, sp), te, seg, lift, v };
+}
 
 const smooth = (x) => x * x * (3 - 2 * x);
 function along(seg, s) {
@@ -361,6 +474,102 @@ function strokeCentre(t) {
   let i = SEGS.findIndex((q) => t >= q.t0 && t < q.t1); if (i < 0) return [0, 0];
   for (; i < SEGS.length; i++) if (SEGS[i].type === 'stroke') { const P = SEGS[i].pts; let x = 0, y = 0; for (const p of P) { x += p[0]; y += p[1]; } return [x / P.length, y / P.length]; }
   return [0, 0];
+}
+// the thread: one closed tube from inside the bore to the canvas. Honey wets the end face of the spout out to the
+// lip and necks into the rope (a concave meniscus); the rope's radius follows continuity r = √(Q/πu) as it speeds up a
+// little, the grip's pulses travel down it at the flow speed, and it flares into a fillet where it joins the bead.
+const ROPE_NL = 44, ROPE_NR = 18;
+const ropeGeo = (() => {
+  const g = new THREE.BufferGeometry(), pos = new Float32Array((ROPE_NL * ROPE_NR + 2) * 3), idx = [];
+  for (let i = 0; i < ROPE_NL - 1; i++) for (let j = 0; j < ROPE_NR; j++) {
+    const a = i * ROPE_NR + j, b = i * ROPE_NR + (j + 1) % ROPE_NR, c = a + ROPE_NR, d = b + ROPE_NR; idx.push(a, b, c, b, d, c);
+  }
+  const s0 = ROPE_NL * ROPE_NR, s1 = s0 + 1, L = (ROPE_NL - 1) * ROPE_NR;
+  for (let j = 0; j < ROPE_NR; j++) { idx.push(s0, (j + 1) % ROPE_NR, j); idx.push(s1, L + j, L + (j + 1) % ROPE_NR); }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); return g;
+})();
+const _c = [], _T = new THREE.Vector3(), _N = new THREE.Vector3(), _Bn = new THREE.Vector3(), _rq = new THREE.Vector3(), _r1 = new THREE.Vector3(), _r2 = new THREE.Vector3(), _r3 = new THREE.Vector3();
+for (let i = 0; i < ROPE_NL; i++) _c.push(new THREE.Vector3());
+function updateRope(t) {
+  const b = bottleAt(t);
+  if (!b.land || b.lift >= 1) return false;
+  const tip = b.P, fl = b.flow, u0 = JET.Q / (Math.PI * JET.r0 * JET.r0);
+  const dropping = b.te < DROP + .2 && threadVol < DROP_VOL;
+  const land = _r3.set(b.land[0], b.land[1], 0), gapL = tip.distanceTo(land);
+  // centreline: 2 rings inside the bore, then a cubic leaving along the spout axis and settling onto the canvas
+  const nIn = 3, rad = new Float32Array(ROPE_NL), arc = new Float32Array(ROPE_NL);
+  let dropR = 0, dropC = null;
+  if (dropping) { dropR = Math.cbrt(3 * Math.max(threadVol, 2) / (4 * Math.PI)); }
+  for (let i = 0; i < ROPE_NL; i++) {
+    if (i < nIn) { _c[i].copy(tip).addScaledVector(JET.n, -1.6 * (1 - i / nIn)); continue; }
+    const u = (i - nIn) / (ROPE_NL - 1 - nIn), v = 1 - u;
+    if (dropping) {        // a drop swelling on the end face, sagging under its own weight
+      const L = dropR * 2.1;
+      _c[i].copy(tip).addScaledVector(JET.n, L * u); _c[i].y -= dropR * .45 * u * u;
+      continue;
+    }
+    // leaves along the spout axis, then lies down onto the canvas coming from the spout's side (tangential touchdown)
+    _r1.copy(tip).addScaledVector(JET.n, Math.min(gapL * .3, 2.5));
+    _r2.copy(tip).sub(land).setZ(0).multiplyScalar(.45).add(land); _r2.z = 1.2;
+    _c[i].copy(tip).multiplyScalar(v * v * v).addScaledVector(_r1, 3 * v * v * u).addScaledVector(_r2, 3 * v * u * u).addScaledVector(land, u * u * u);
+  }
+  arc[nIn] = 0; for (let i = nIn + 1; i < ROPE_NL; i++) arc[i] = arc[i - 1] + _c[i].distanceTo(_c[i - 1]);
+  const total = arc[ROPE_NL - 1] || 1, rEnd = 2.3 + .4 * fl;
+  for (let i = 0; i < ROPE_NL; i++) {
+    if (i < nIn) { rad[i] = JET.r0 * .97; continue; }
+    const d = arc[i], um = d / total;
+    if (dropping) {        // sphere of the drop, joined to the lip by the meniscus
+      const x = um * 2.1 * dropR, sph = Math.sqrt(Math.max(0, dropR * dropR - (x - dropR * 1.05) ** 2));
+      rad[i] = Math.max(sph, JET.lip * Math.exp(-x / .7), JET.r0 * .9 * (x < dropR ? 1 : 0));
+      if (i === ROPE_NL - 1) rad[i] = 0;
+      continue;
+    }
+    const age = d / u0, flowAt = Math.max(0, bottleAt(t - age).flow) * (b.lift > 0 ? (1 - b.lift) ** 1.5 : 1);
+    let r = Math.sqrt(JET.Q * flowAt / (Math.PI * u0 * (1 + .6 * um)));
+    if (b.lift > 0) r *= 1 - .8 * Math.sin(Math.PI * Math.min(1, um * 1.4)) * b.lift;       // necking before it snaps
+    // meniscus on the end face: from the lip down to the rope over about a millimetre
+    r = r + (JET.lip - r) * Math.exp(-d / .55) * (fl > .05 || b.lift > 0 ? 1 : 0);
+    r += (rEnd - r) * smooth(Math.max(0, (um - .7) / .3)) * (1 - b.lift);            // the fillet into the bead
+    rad[i] = Math.max(r, .05);
+  }
+  for (let i = nIn; i < ROPE_NL; i++) {
+    const flat = dropping ? 1 : 1 - .6 * smooth(Math.max(0, (arc[i] / total - .6) / .4));
+    _c[i].z = Math.max(_c[i].z, rad[i] * flat * .82);
+  }
+  // rings, with a rotation-minimising frame
+  const pos = ropeGeo.attributes.position.array;
+  _T.copy(_c[1]).sub(_c[0]).normalize(); _N.set(0, 0, 1).cross(_T); if (_N.lengthSq() < 1e-6) _N.set(1, 0, 0).cross(_T); _N.normalize();
+  for (let i = 0; i < ROPE_NL; i++) {
+    const Tn = _rq.copy(_c[Math.min(ROPE_NL - 1, i + 1)]).sub(_c[Math.max(0, i - 1)]).normalize();
+    _N.addScaledVector(Tn, -_N.dot(Tn)).normalize(); _Bn.crossVectors(Tn, _N);
+    // where it settles onto the canvas the section flattens into the low bead
+    const flat = dropping ? 1 : 1 - .6 * smooth(Math.max(0, (arc[i] / total - .6) / .4));
+    for (let j = 0; j < ROPE_NR; j++) {
+      const a = j / ROPE_NR * Math.PI * 2, ca = Math.cos(a) * rad[i], sa = Math.sin(a) * rad[i], o = (i * ROPE_NR + j) * 3;
+      pos[o] = _c[i].x + _N.x * ca + _Bn.x * sa; pos[o + 1] = _c[i].y + _N.y * ca + _Bn.y * sa;
+      pos[o + 2] = Math.max(-.3, _c[i].z + (_N.z * ca + _Bn.z * sa) * flat);
+    }
+  }
+  const s0 = ROPE_NL * ROPE_NR * 3, e = _c[ROPE_NL - 1];
+  pos[s0] = _c[0].x; pos[s0 + 1] = _c[0].y; pos[s0 + 2] = _c[0].z; pos[s0 + 3] = e.x; pos[s0 + 4] = e.y; pos[s0 + 5] = Math.max(-.3, e.z);
+  ropeGeo.attributes.position.needsUpdate = true;
+  return true;
+}
+
+// the rope uses the honey materials too, but at full honey thickness (the bottle's honey is scaled for a lighter grade)
+const ropeTm = botFluid.tm.clone(); ropeTm.fragmentShader = ropeTm.fragmentShader.replace('* .55,', '* 1.,');
+const ropeD = new THREE.Mesh(ropeGeo, botFluid.dm), ropeT = new THREE.Mesh(ropeGeo, ropeTm);
+for (const m of [ropeD, ropeT]) { m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false; }
+fluidDepthScene.add(ropeD); fluidThickScene.add(ropeT);
+
+// what the camera drifts toward: the stroke being painted, then wherever the honey is landing (or about to)
+function followPoint(t) {
+  if (t < PAINT_END) return strokeCentre(t);
+  const seg = BOTTLE.find((q) => q.type === 'pour' && t < q.t1);
+  if (!seg) return [0, 0];
+  const xy = t < seg.t0 ? seg.path.pts[0] : pathAt(seg.path, sAtTime(seg.path, t - seg.t0 - DROP));
+  const nar = innerWidth / innerHeight < 1.3;                   // square / portrait frames: keep the bottle in shot
+  return [xy[0] * (nar ? .9 : .45) + (nar ? 60 : 20), xy[1] + 40];                       // frame the stream and the bottle above it; sway gently
 }
 // where the operator wants the lens: the bristles while painting, the next stroke while the brush travels
 function focusAt(t) {
@@ -446,7 +655,7 @@ window.__brushCheck = () => { let worst = 1e9, at = 0; const ln = new THREE.Vect
 // "follow" slides the whole rig (no panning) toward the brush, so the composition stays the same while it tracks.
 let CAMK;
 function buildCam() {
-  const P = PAINT_END, Hh = H0;
+  const P = PAINT_END, Hh = H0, PE = POUR_END;
   const V = (x, y, z) => new THREE.Vector3(x, y, z).normalize().toArray();
   const front = V(-.34, .06, 1), low = V(-.3, -.12, 1);
   const k = (t, tgt, pos, fov, ap, w = 0) => {               // from a lens position
@@ -463,12 +672,17 @@ function buildCam() {
     [P - 6, [0, 10, 0], low, 1060, 30, 1.25, .1],
     [P - 1, [0, 15, 0], front, 1180, 30, 1.2, 0],             // the whole hive
     k(P + .3, [10, 15, 0], [-360, -20, 1080], 31, 1.2),
-    k(Hh + .3, [10, 15, 0], [-360, 0, 1100], 31, 1.2),
-    k(Hh + 2.4, [0, 15, 0], [-340, 20, 1040], 31, 1.3),
-    k(Hh + 9, [-20, 30, 0], [-250, 80, 640], 31, 2.5),
-    k(Hh + 20, [-55, 60, 0], [-250, 100, 400], 30, 5),
-    k(Hh + 34, [-55, 30, 0], [-240, 60, 390], 30, 5),
-    k(Hh + 60, [-50, -10, 0], [-230, 20, 400], 30, 5),
+    [Hh - 1.3, [0, 0, 0], front, 860, 31, 1.6, .45],          // the bottle comes in
+    [Hh + .6, [0, 0, 0], front, 470, 31, 2.8, .85],            // close on the spout as the honey starts
+    [Hh + 5, [0, 0, 0], front, 640, 31, 2.2, .85],             // then ride along with the drizzle
+    [PE - .4, [0, 0, 0], low, 700, 31, 2.0, .85],
+    [PE + 2.6, [0, 10, 0], front, 1060, 31, 1.3, .05],        // the whole hive, honey starting to run
+    // then in close: a slow drift along the honey as it runs over the paint
+    [PE + 8, [-40, 60, 0], V(-.3, .1, 1), 380, 30, 3.6, 0],
+    [PE + 14, [-80, 22, 0], V(-.38, .06, 1), 235, 30, 5, 0],
+    [PE + 22, [15, 12, 0], V(-.42, .02, 1), 195, 30, 5.6, 0],
+    [PE + 34, [110, 40, 0], V(-.46, -.02, 1), 185, 30, 5.6, 0],
+    [PE + 60, [160, 32, 0], V(-.5, -.05, 1), 185, 30, 5.6, 0],
   ];
 }
 buildCam();
@@ -498,7 +712,7 @@ post.compMat.uniforms.uKey.value.copy(keyCol);
 // ---------------------------------------------------------------- state & loop
 let tA = 0;                     // action time
 let tD = 0;                     // display time
-let thrown = 0, slow = 1, paintDirty = false, depTotal = 0;
+let threadVol = 0, bottleSq = 0, slow = 1, paintDirty = false, depTotal = 0;
 const stamps = [], deposits = [];
 let simAccB = 0, simAccP = 0;
 let userCam = { x: 0, y: 0, tx: 0, ty: 0 };
@@ -506,7 +720,7 @@ const camFollow = { x: 0, y: 90, vx: 0, vy: 0, w: .8 }; let dtFrame = 1 / 60;
 let resScale = 1, perfT = 0, perfN = 0;
 
 function reset() {
-  tA = 0; tD = 0; thrown = 0; slow = 1; particles.n = 0; resetPaint(); film.clearAll(); canvasU.uHoneyOn.value = 0;
+  tA = 0; tD = 0; threadVol = 0; slow = 1; particles.n = 0; BOTTLE.length = 3; resetPaint(); film.clearAll(); canvasU.uHoneyOn.value = 0;
   const P = brushPoseSafe(0); const [F, a, w] = poseToFrame(P, 1); sim.setFrame(F, a, w); sim.snap(); sim.reload(1);
   lean.set(0, 0); { const c0 = strokeCentre(0); camFollow.x = c0[0]; camFollow.y = c0[1]; } camFollow.vx = 0; camFollow.vy = 0; camFollow.w = .8;
 }
@@ -520,7 +734,7 @@ function speedAt(t) {
 function step(dtD) {
   tD += dtD; dtFrame = dtD;
   const flying = particles.flying;
-  const target = flying > 0 || (thrown < THROWS.length && tA > THROWS[thrown].t - .25) ? .13 : 1;
+  const target = 1;
   slow += (target - slow) * (1 - Math.exp(-dtD / (target < slow ? .12 : .5)));
   const dtA = dtD * speedAt(tA) * slow;
   const t0 = tA; tA += dtA;
@@ -541,38 +755,39 @@ function step(dtD) {
   if (applyStamps(stamps)) paintDirty = true;
   if (paintDirty && (tA > PAINT_END || stamps.length === 0)) { film.updateSubstrate(); paintDirty = false; }
 
-  // throws
-  while (thrown < THROWS.length && tA >= THROWS[thrown].t) {
-    const th = THROWS[thrown++];
-    particles.throwFlick({ ...th, from: new THREE.Vector3(...th.from), to: new THREE.Vector3(...th.to) });
-  }
-  for (const th of userThrows.splice(0)) particles.throwFlick(th);
+  // the extruded rope: volume leaves the spout at Q·flow and is laid down where the thread touches the canvas
   deposits.length = 0;
-  if (particles.n) {
-    simAccP += dtA;
-    const np = Math.floor(simAccP / PDT); simAccP -= np * PDT;
-    for (let i = 0; i < Math.min(np, 24); i++) particles.step(deposits);
+  {
+    const n = Math.max(1, Math.ceil(dtA / .004));
+    for (let i = 0; i < n; i++) {
+      const tt = t0 + (i + .5) / n * dtA, Bt = bottleAt(tt);
+      if (!Bt.land) { threadVol = 0; continue; }
+      const dV = JET.Q * Bt.flow * dtA / n;
+      // the first honey swells a drop at the tip until it touches the canvas
+      if (threadVol < DROP_VOL && Bt.te < DROP + .2) { threadVol += dV; continue; }
+      if (Bt.lift >= 1) { if (threadVol > 0) { deposits.push(Bt.land[0], Bt.land[1], threadVol * .7, JET.footprint); threadVol = 0; } continue; }
+      if (threadVol > DROP_VOL * .3) { const r = Math.min(threadVol - DROP_VOL * .3, dV * 3); threadVol -= r; deposits.push(Bt.land[0], Bt.land[1], r, JET.footprint); }
+      if (Bt.lift > 0) { threadVol = Math.max(0, threadVol - dV); continue; }
+      deposits.push(Bt.land[0], Bt.land[1], dV, JET.footprint);
+    }
   }
   if (deposits.length) { film.addDeposits(deposits); canvasU.uHoneyOn.value = 1; for (let i = 2; i < deposits.length; i += 4) depTotal += deposits[i]; }
   film.step(dtA, Math.cos(TILT), Math.sin(TILT));
 }
 
-// pointer: throw honey where you click (after the painting), and a little parallax
-const userThrows = [];
+// pointer: after the painting, click to have the bottle squeeze a little swirl there (and a touch of parallax)
 const ray = new THREE.Raycaster();
 canvasEl.addEventListener('pointermove', (e) => { userCam.tx = (e.clientX / innerWidth - .5); userCam.ty = (e.clientY / innerHeight - .5); });
 canvasEl.addEventListener('pointerdown', (e) => {
-  if (tA < PAINT_END) return;
+  if (tA < POUR_END) return;
   ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
   const o = mm.worldToLocal(ray.ray.origin.clone()), d = mm.worldToLocal(ray.ray.origin.clone().add(ray.ray.direction)).sub(o).normalize();
   if (d.z >= 0) return;
   const hit = o.addScaledVector(d, -o.z / d.z);
-  if (Math.abs(hit.x) > 240 || Math.abs(hit.y) > 240) return;
-  const side = Math.random() < .5 ? -1 : 1;
-  const an = Math.random() * Math.PI * 2;
-  userThrows.push({ from: new THREE.Vector3(side * (260 + Math.random() * 120), -200 + Math.random() * 450, 380), to: hit, tof: .17 + Math.random() * .03,
-    dir: [Math.cos(an), Math.sin(an)], L: 60 + Math.random() * 180, len: 40 + Math.random() * 40, rad: 5.5 + Math.random() * 2.5,
-    sweep: (Math.random() - .5) * .6, seed: (Math.random() * 1e9) | 0 });
+  if (Math.abs(hit.x) > 225 || Math.abs(hit.y) > 225) return;
+  const r = 18 + Math.random() * 14, ph = Math.random() * 6.28, pts = [];
+  for (let k = 0; k <= 10; k++) { const a = ph + k / 10 * 7.5; pts.push([hit.x - 45 + k * 9 + Math.cos(a) * r * .5, hit.y + Math.sin(a) * r * .4]); }
+  addPour(tA + .9, pts.map(([x, y]) => [Math.max(-232, Math.min(232, x)), Math.max(-232, Math.min(232, y))]), .9);
 });
 document.getElementById('replayBtn').addEventListener('click', () => reset());
 
@@ -590,13 +805,13 @@ function render() {
   {
     // the aim drifts toward the middle of the stroke being painted (or the next one), through a critically damped
     // spring: no velocity jumps when the brush finishes a stroke or goes off to reload
-    const want = strokeCentre(tA), w0 = 1.8, dt = Math.min(dtFrame, .05);
+    const want = followPoint(tA), w0 = 1.8, dt = Math.min(dtFrame, .05);
     for (const k of ['x', 'y']) {
       const tgtK = want[k === 'x' ? 0 : 1];
       camFollow['v' + k] += (w0 * w0 * (tgtK - camFollow[k]) - 2 * w0 * camFollow['v' + k]) * dt;
       camFollow[k] += camFollow['v' + k] * dt;
     }
-    const w = tA < PAINT_END + 1 ? C.w : 0;
+    const w = C.w;
     C.tgt = [C.tgt[0] + camFollow.x * w, C.tgt[1] + camFollow.y * w, C.tgt[2]];
     C.pos = [0, 1, 2].map((j) => C.tgt[j] + C.dir.getComponent(j) * C.dist);
   }
@@ -625,6 +840,15 @@ function render() {
   const { F, a, w, t } = sim;
   // once the brush has been set down after the last stroke, take it (and its shadow) out of the scene
   B.rig.visible = B.strands.visible = shS.visible = tA < PAINT_END + 1.5;
+  {
+    const b = bottleAt(tA);
+    BOT.group.visible = b.vis;
+    if (b.vis) {
+      BOT.pose(b.P, JET.n.clone().negate(), mm.worldToLocal(camera.position.clone()).sub(b.P).normalize());
+      bottleSq += ((b.flow > 0 ? .5 + .5 * b.flow : 0) - bottleSq) * (1 - Math.exp(-dtFrame / .12));
+      BOT.squeeze(bottleSq);
+    }
+  }
   _m.makeBasis(w, a, t); B.rig.matrix.copy(_m).setPosition(F); B.rig.matrixAutoUpdate = false; B.rig.matrixWorldNeedsUpdate = true;
   for (let i = 0; i < BC * BR * BN; i++) B.nodes[i].set(sim.x[i * 3], sim.x[i * 3 + 1], sim.x[i * 3 + 2]);
   B.strandMat.uniforms.uCamL.value.copy(camL);
@@ -633,6 +857,7 @@ function render() {
   B.shadowUniforms.uToLocal.value.copy(mm.matrixWorld).invert();
 
   // key-light map: brush (max) + flying honey (additive thickness)
+  const ropeOn = updateRope(tA); ropeD.visible = ropeT.visible = ropeOn; ropeD.matrix.copy(mm.matrixWorld); ropeT.matrix.copy(mm.matrixWorld);
   pMesh.fill(particles);
   renderer.setRenderTarget(shadowRT); renderer.setClearColor(0, 0); renderer.clear();
   renderer.render(scene, shadowCam);
@@ -642,13 +867,14 @@ function render() {
   renderer.render(scene, camera);
 
   // flying honey (screen-space fluid)
-  const hasP = particles.n > 0;
+  botFluid.sync(BOT.group.visible);
+  const hasP = particles.n > 0 || ropeOn || BOT.group.visible;
   if (hasP) {
     pMesh.mDepth.matrix.copy(mm.matrixWorld); pMesh.mThick.matrix.copy(mm.matrixWorld);
     renderer.setRenderTarget(post.fd); renderer.setClearColor(new THREE.Color(1e4, 0, 0), 1); renderer.clear(); renderer.render(fluidDepthScene, camera);
     renderer.setRenderTarget(post.ft); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(fluidThickScene, camera);
     const bm = post.blurMat.uniforms; bm.uPx.value.set(1 / W, 1 / H);
-    bm.uScale.value = .005 * H / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    bm.uScale.value = .0007 * H / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     bm.tA.value = post.fd.texture; bm.tT.value = post.ft.texture; bm.uFirst.value = 1; bm.uDir.value.set(1, 0); post.pass(post.blurMat, post.b1);
     bm.tA.value = post.b1.texture; bm.uFirst.value = 0; bm.uDir.value.set(0, 1); post.pass(post.blurMat, post.b2);
     bm.tA.value = post.b2.texture; bm.uDir.value.set(1, 0); post.pass(post.blurMat, post.b1);
@@ -719,4 +945,4 @@ window.__filmStats = () => { const N = HN, b = new Float32Array(N * N * 4); rend
   let sum = 0, mx = 0, area = 0; for (let i = 0; i < b.length; i += 4) { sum += b[i]; mx = Math.max(mx, b[i]); if (b[i] > .05) area++; }
   const dA = (500 / N) ** 2; return { vol: +(sum * dA).toFixed(0), max: +mx.toFixed(2), area: +(area * dA).toFixed(0), dep: +depTotal.toFixed(0), n: particles.n }; };
 window.__cam = () => camera.position.toArray();
-window.__dbg = { get tA() { return tA; }, set tA(v) { tA = v; }, step, render, sim, particles, film, PAINT_END, H0 };
+window.__dbg = { get tA() { return tA; }, set tA(v) { tA = v; }, step, render, sim, particles, film, PAINT_END, H0, bottleAt, BOTTLE };
