@@ -366,7 +366,9 @@ export function createHall({ THREE, noise3, GLSL_NOISE, T, origin, dir, floorY, 
   PILLARS.forEach(([x, z], i) => { const th = LIT[i][0], ca = Math.cos(th), sa = Math.sin(th), cy = ceilY(x, z);
     const top = new THREE.Vector3(x + ca * (CR + 0.75), cy + 3, z + sa * (CR + 0.75)), bot = new THREE.Vector3(x + ca * (CR + 0.15), 0, z + sa * (CR + 0.15));
     beam(new THREE.Vector3(top.x, cy, top.z), bot, 0.55, 0.95, new THREE.Color(1, 0.64, 0.34), { value: 1 });
-    if (z < 86) { const sp = new THREE.SpotLight(0xffa458, 0, 80, 0.12, 0.8, 1.1); sp.position.copy(top); sp.target.position.copy(bot); group.add(sp, sp.target); bayL.push(sp); } });
+    // (no real light here: twelve spotlights cost every lit surface in the hall, the crowd above all, ~200 ms a frame; the slivers
+    // on the columns, the pools at their feet and the glow round the holes are painted by the stone shaders instead)
+  });
   const gateP = new THREE.Vector3(0, 24, L + 22), gateT = new THREE.Vector3(0, 0, AZ - 12);
   const gate = new THREE.SpotLight(0xff9a4a, 0, 190, 0.5, 0.55, 1.0); gate.position.copy(gateP); gate.target.position.copy(gateT);
   gate.castShadow = true; gate.shadow.mapSize.set(2048, 2048); gate.shadow.bias = -0.0004; gate.shadow.normalBias = 0.04; gate.shadow.camera.near = 8; gate.shadow.camera.far = 180; gate.shadow.autoUpdate = false;

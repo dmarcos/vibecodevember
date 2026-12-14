@@ -47,10 +47,10 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createEDL } from './edl.js?v=89';
+import { createEDL } from './edl.js?v=94';
 import { createScore } from './score.js?v=5';
 import { loadMarsData } from './planet.js?v=5';
-import { createHall } from './hall.js?v=43';
+import { createHall } from './hall.js?v=44';
 
 const params = new URLSearchParams(location.search);
 const CAPTURE = params.has('capture'), NOSCORE = params.has('noscore'); // ?noscore: the film's sound without the music (for edits, where the music runs as its own stem)
@@ -81,6 +81,10 @@ let seed = 12345; const rnd = () => { seed = (seed * 16807) % 2147483647; return
 
 // ============================================================================ terrain: a dry wash on the floor of Jezero, ending at the eroded delta front
 // the flight line; the wash follows it, with a talus hill of platy scree on one side and caprock mesas on the other
+// the flight is shorter: the drone now starts at z = 240 on the same wash, at the same speed, so the valley and the path
+// keep their shape exactly; the features met along the way (zones, landmarks: laid out originally from z = 425 down) are
+// gathered into the shorter stretch: Zc maps the original layout's z onto it (z <= 8, the burrow end, unchanged)
+const ZK = (240 - 8) / (425 - 8), Zc = z => z <= 8 ? z : 8 + (z - 8) * ZK;
 const PATH_XZ = [[48, 405], [30, 360], [6, 300], [-26, 240], [-14, 185], [20, 130], [28, 80], [10, 38], [0, 8], [0, -30]];
 function valleyX(z) {
   if (z >= PATH_XZ[0][1]) return PATH_XZ[0][0] + (z - PATH_XZ[0][1]) * 0.4;
@@ -93,8 +97,8 @@ function valleyX(z) {
 //   plain: open ground with pale bedrock pavement and wind-carved rocks · outcrop: eroded layered sandstone broken into stacks
 // whatever is left is regolith: dust over a lag of pebbles, pale plates of bedrock showing through
 function zoneAt(x, z) {
-  const zz = z + noise3(x * 0.025, 3.3, z * 0.025) * 16, lat = Math.abs(x - valleyX(z)), near = 1 - sstep(45, 95, lat);
-  const w = (z0, z1, e = 10) => sstep(z0 - e, z0 + e, zz) * (1 - sstep(z1 - e, z1 + e, zz));
+  const zz = z + noise3(x * 0.025, 3.3, z * 0.025) * 16 * ZK, lat = Math.abs(x - valleyX(z)), near = 1 - sstep(45, 95, lat);
+  const w = (z0, z1, e = 10) => { z0 = Zc(z0); z1 = Zc(z1); e *= ZK; return sstep(z0 - e, z0 + e, zz) * (1 - sstep(z1 - e, z1 + e, zz)); }; // ranges in the original layout's z
   const bg = noise3(x * 0.011, 7.7, z * 0.011), bg2 = noise3(x * 0.017, 2.1, z * 0.017);
   const sand = Math.max(w(249, 288) * near, sstep(0.28, 0.45, bg) * 0.8);
   const boulder = Math.max(w(288, 355) * near * (0.75 + 0.25 * sstep(-0.3, 0.3, bg2)), sstep(0.32, 0.48, -bg) * 0.7);
@@ -105,10 +109,10 @@ function zoneAt(x, z) {
 // a low ridge across the wash, which the drone rises over to see the delta front ahead
 function ridgeAt(x, z) {
   const lat = Math.abs(x - valleyX(z)); if (lat > 110) return 0;
-  const z0 = 106 + noise3(x * 0.03, 1.7, 2.2) * 5, u = (z - z0) / (z > z0 ? 16 : 12);
+  const z0 = Zc(106) + noise3(x * 0.03, 1.7, 2.2) * 3, u = (z - z0) / (z > z0 ? 11 : 9);
   return (3.2 + noise3(x * 0.08, 4.4, z * 0.08) * 0.6) * Math.exp(-u * u) * (1 - sstep(60, 110, lat));
 }
-const CRATERS = [[-60, 150, 9, 1.6], [70, 250, 14, 2.2], [120, 60, 6, 0.8], [35, 175, 3.5, 0.45], [-48, 92, 2.4, 0.35], [160, 300, 30, 3.5]];
+const CRATERS = [[-60, 150, 9, 1.6], [70, 250, 14, 2.2], [120, 60, 6, 0.8], [35, 175, 3.5, 0.45], [-48, 92, 2.4, 0.35], [160, 300, 30, 3.5]].map(([x, z, r, d]) => [x, Zc(z), r, d]);
 const SCARP_Z = -30;
 function scarpEdge(x) { return SCARP_Z - 3 * sstep(6, 40, Math.abs(x)) * (fbm2(x * 0.02, 5.5, 3) * 2) + fbm2(x * 0.06, 9.1, 2) * 3 * sstep(5, 25, Math.abs(x)); }
 const ridged = (x, z) => { let s = 0, a = 0.5, n = 0; for (let k = 0; k < 6; k++) { const r = 1 - Math.abs(noise3(x, 3.7 * k + 1.3, z)); s += r * r * a; n += a; x *= 2.07; z *= 2.07; a *= 0.48; } return s / n; };
@@ -160,7 +164,7 @@ function hgt(x, z) {
   const hb = hBase(x, z) + ridgeAt(x, z), dx = x - MOUTH.x, out = z - MOUTH.z, adx = Math.abs(dx), nz = noise3(x * 0.8, z * 0.8, 2.2);
   let h = hb;
   // sand banked up against the outcrop, burying its flanks and back; the opening itself stays clear
-  const bank = sstep(7, 3.5, adx + nz * 1.2) * sstep(-8, -4, out) * sstep(3.5, 1, out) * (1 - sstep(2.1, 1.3, adx) * sstep(-1.2, -0.2, out));
+  const bank = sstep(7, 3.5, adx + nz * 1.2) * sstep(-8, -4, out) * sstep(3.5, 1, out) * (1 - sstep(2.6, 1.5, adx) * sstep(-9, -6, out)); // no bank over the bore's line for the first metres in (it poked into the tunnel)
   if (bank > 0) h = Math.max(h, lerp(hb, MOUTH.y + 0.7 - out * 0.5 + nz * 0.35 - Math.max(0, adx - 3.5) * 0.3, bank));
   const win = sstep(5.5, 2.4, adx + noise3(z * 0.7, 3.1, x * 0.2) * 0.8) * sstep(-1, 1.2, out) * sstep(11, 5, out);
   if (win > 0) h = lerp(h, Math.min(h, MOUTH.y - 0.8 - (out - 1.2) * 0.4 - dx * dx * 0.05 + nz * 0.15) * (adx < 2.2 ? 1 : 1) , win * sstep(3.2, 1.8, adx));
@@ -193,7 +197,7 @@ const gltfLoader = new GLTFLoader();
 const loadGLTF = url => new Promise((res, rej) => gltfLoader.load(url, res, undefined, () => rej(new Error('could not load ' + url))));
 const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('could not load ' + url)); im.src = url; });
 const T = {};
-const ASSET_V = '23'; // bump when a baked asset changes, so browsers do not keep a stale copy
+const ASSET_V = '25'; // bump when a baked asset changes, so browsers do not keep a stale copy
 const texList = [];
 // ground layers: diffuse with the scan's height in alpha, plus a normal map
 const groundList = ['coast_sand_01', 'gray_rocks', 'rocky_trail', 'stacked_stone_wall', 'rock_wall_10', 'large_sandstone_blocks_01']; // the last: the hall's ashlar (Poly Haven, CC0)
@@ -259,7 +263,8 @@ scene.add(spotA, spotA.target, spotB, spotB.target);
 // ============================================================================ the burrow's path (needed by the terrain to cut the mouth)
 const yb = MOUTH.y;
 const TUN_PTS = [
-  [0, 0.02, 0.4], [0, -0.03, -1.5], [0.4, -0.5, -6], [2.4, -1.5, -13], [4.1, -2.6, -20], [3.3, -3.4, -26.5], [0.2, -4.0, -32], [-3.6, -4.5, -37.5], [-5.2, -4.9, -43.5], [-3.6, -5.2, -50], [-0.6, -5.4, -55], [0.6, -5.4, -59], [1.0, -5.4, -63.2],
+  // the burrow, about 40% shorter than it was: the same gentle bends and descent, its long middle S taken out
+  [0, 0.02, 0.4], [0, -0.03, -1.5], [0.4, -0.5, -6], [2.4, -1.5, -13], [3.6, -2.6, -19.5], [2.6, -3.6, -25.5], [0.4, -4.5, -31], [-0.4, -5.1, -35.5], [0.4, -5.4, -39.5], [1.0, -5.4, -43.5],
 ].map(([x, y, z]) => new THREE.Vector3(MOUTH.x + x, yb + y, MOUTH.z + z));
 const tunCurve = new THREE.CatmullRomCurve3(TUN_PTS, false, 'centripetal');
 const TUN_LEN = tunCurve.getLength();
@@ -438,7 +443,7 @@ function terrainMaterial() {
       .replace('void main() {', `void main() {
         vec3 rel = vWP - mouth; float along = dot(rel, mouthDir); vec3 perp = rel - mouthDir * along;
         float ang = atan(perp.y, dot(perp, normalize(cross(mouthDir, vec3(0., 1., 0.)))));
-        float rr = mouthR * (.83 + .07 * sin(ang * 3. + 1.3) + .04 * sin(ang * 7. + 4.));
+        float rr = mouthR * (1.2 + .05 * sin(ang * 3. + 1.3) + .03 * sin(ang * 7. + 4.)); // as wide as the flared throat: no ground left showing inside it
         if (along > -1.6 && along < 6. && length(perp) < rr && perp.y > -.76) discard;`)
       .replace('#include <map_fragment>', 'diffuseColor.rgb = terrainAlbedo();')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
@@ -509,7 +514,7 @@ scene.add(nearT, farT, horizonT);
 // ============================================================================ the flight: low over the crater floor to the scarp
 const AGL = (x, z, a) => new THREE.Vector3(x, hgt(x, z) + a, z);
 const HOVER = new THREE.Vector3(0, MOUTH.y + 0.9, MOUTH.z + 12);
-const OUT_PTS = [AGL(48, 405, 3.2), AGL(30, 360, 2.0), AGL(6, 300, 1.5), AGL(-26, 240, 1.25), AGL(-14, 185, 1.6), AGL(20, 130, 1.3), AGL(28, 80, 1.6), AGL(10, 38, 1.9), AGL(0, 8, 2.3), HOVER];
+const OUT_PTS = [AGL(-14, 262, 3.2), AGL(-26, 240, 1.6), AGL(-14, 185, 1.6), AGL(20, 130, 1.3), AGL(28, 80, 1.6), AGL(10, 38, 1.9), AGL(0, 8, 2.3), HOVER];
 const outCurve = new THREE.CatmullRomCurve3(OUT_PTS, false, 'centripetal');
 const outLen = outCurve.getLength();
 
@@ -624,9 +629,9 @@ const LANDMARKS = [], contactSpots = []; // [x, z, radius] under every rock big 
     if (size > 0.3 && !plate) contactSpots.push([x, z, Math.min(sc.x, sc.z) * 0.42]);
   };
   const around = () => { const s = rnd(); const p = outCurve.getPointAt(s); const t = outCurve.getTangentAt(s); const lat = (rnd() - 0.5) * 2, off = lat * 70 * Math.pow(Math.abs(lat), 0.6); return [p.x + t.z * off + (rnd() - 0.5) * 8, p.z - t.x * off + (rnd() - 0.5) * 8]; };
-  for (let i = 0; i < (MOBILE ? 22000 : 60000); i++) { const [x, z] = around(); tryRock(x, z, 0.04 + Math.pow(rnd(), 3) * 0.26, (rnd() * 3) | 0); }
-  for (let i = 0; i < (MOBILE ? 8000 : 16000); i++) { const z = -20 + rnd() * 440, er = mesaEdge(z, mesaRight(z)), x = valleyX(z) + er - Math.pow(rnd(), 0.7) * 19; tryRock(x, z, 0.08 + Math.pow(rnd(), 2.5) * 0.7, (rnd() * 3) | 0); }
-  for (let i = 0; i < 4200; i++) { const [x, z] = around(); tryRock(x, z, 0.18 + Math.pow(rnd(), 2) * 0.6, (rnd() * 3) | 0); }
+  for (let i = 0; i < (MOBILE ? 12000 : 32000); i++) { const [x, z] = around(); tryRock(x, z, 0.04 + Math.pow(rnd(), 3) * 0.26, (rnd() * 3) | 0); }
+  for (let i = 0; i < (MOBILE ? 5000 : 10000); i++) { const z = -20 + rnd() * 260, er = mesaEdge(z, mesaRight(z)), x = valleyX(z) + er - Math.pow(rnd(), 0.7) * 19; tryRock(x, z, 0.08 + Math.pow(rnd(), 2.5) * 0.7, (rnd() * 3) | 0); }
+  for (let i = 0; i < 2400; i++) { const [x, z] = around(); tryRock(x, z, 0.18 + Math.pow(rnd(), 2) * 0.6, (rnd() * 3) | 0); }
   for (let i = 0; i < 420; i++) { const x = (rnd() - 0.5) * 320, z = NEAR[1] + rnd() * (NEAR[3] - NEAR[1]); tryRock(x, z, 0.6 + Math.pow(rnd(), 2) * 2.2, (rnd() * 3) | 0); }
   // outcrops of layered sedimentary rock: platy beds stacked and stepped back, dipping a little, each bed broken into
   // blocks, half buried in the dust (scanned stones flattened into slabs)
@@ -649,23 +654,23 @@ const LANDMARKS = [], contactSpots = []; // [x, z, radius] under every rock big 
     for (let k = 0; k < nBig; k++) { const t2 = (k - (nBig - 1) / 2) * bigS * 0.85; blk(x + dx * t2 + (rnd() - 0.5) * 0.4, z + dz * t2 + (rnd() - 0.5) * 0.4, bigS * (0.65 + rnd() * 0.4), 0.28 + rnd() * 0.15); }
     for (let k = 0; k < nSmall; k++) { const a2 = rnd() * 6.28, r2 = S * (0.3 + Math.pow(rnd(), 0.8) * 1.1); blk(x + Math.cos(a2) * r2, z + Math.sin(a2) * r2, 0.22 + Math.pow(rnd(), 1.6) * Math.min(1.1, S * 0.45), 0.3 + rnd() * 0.15); }
   };
-  for (let i = 0; i < 320; i++) { const [x, z] = around(); outcrop(x, z, 0.8 + Math.pow(rnd(), 2) * 2.6); }
+  for (let i = 0; i < 190; i++) { const [x, z] = around(); outcrop(x, z, 0.8 + Math.pow(rnd(), 2) * 2.6); }
   // --- the features along the way, in the order the drone meets them
   // a dark basalt boulder field, boulders of every size half sunk in the sand; one big white speckled one by the path
-  for (let i = 0; i < (MOBILE ? 1600 : 3600); i++) { const z = 284 + rnd() * 78, l = (rnd() - 0.5) * 2, x = valleyX(z) + l * Math.abs(l) * 62;
+  for (let i = 0; i < (MOBILE ? 1600 : 3600); i++) { const z = Zc(284 + rnd() * 78), l = (rnd() - 0.5) * 2, x = valleyX(z) + l * Math.abs(l) * 62;
     if (rnd() > zoneAt(x, z).boulder) continue; tryRock(x, z, 0.12 + Math.pow(rnd(), 1.7) * 1.45, rnd() < 0.25 ? 3 : (rnd() * 3) | 0, 1, 0.3); } // the rounder scans most of the time
   // landmarks, placed outright beside the line (not left to the scatter's checks): the white boulder, then later the lone pale one
   const landmark = (z, side, sx, sy, sz, set, tone) => { const x = valleyX(z) + side, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08, rnd() * 6.28, -0.06));
     const yy = sy / rockSets[set].hn, m = new THREE.Matrix4().compose(new THREE.Vector3(x, groundH(x, z) - yy * 0.1, z), q, new THREE.Vector3(sx, yy, sz)); /* sy: the height it stands */ PL(set, tone).push(seat(m, set)); contactSpots.push([x, z, Math.max(sx, sz) * 0.55]); LANDMARKS.push([x, z]); };
-  landmark(319, 4.2, 2.0, 1.4, 1.8, 0, 3);
-  tryRock(valleyX(331) - 9, 331, 0.7, 1, 3, 0.3); tryRock(valleyX(304) + 14, 304, 0.5, 3, 3, 0.3);
+  landmark(Zc(319), 4.2, 2.0, 1.4, 1.8, 0, 3);
+  tryRock(valleyX(Zc(331)) - 9, Zc(331), 0.7, 1, 3, 0.3); tryRock(valleyX(Zc(304)) + 14, Zc(304), 0.5, 3, 3, 0.3);
   // eroded sandstone stacks either side of the drone's line, close enough to thread between; smaller ones round about
-  for (let i = 0; i < 34; i++) { const z = 188 + rnd() * 60, side = i % 2 ? 1 : -1, x = valleyX(z) + side * (5.5 + rnd() * 10); outcrop(x, z, 2 + rnd() * 2.2, 2); }
-  for (let i = 0; i < 160; i++) { const z = 182 + rnd() * 72, l = (rnd() - 0.5) * 2, x = valleyX(z) + l * 55; if (rnd() > zoneAt(x, z).outcrop) continue; outcrop(x, z, 0.7 + Math.pow(rnd(), 1.5) * 1.8, 2); }
+  for (let i = 0; i < 22; i++) { const z = Zc(188 + rnd() * 60), side = i % 2 ? 1 : -1, x = valleyX(z) + side * (5.5 + rnd() * 10); outcrop(x, z, 2 + rnd() * 2.2, 2); }
+  for (let i = 0; i < 110; i++) { const z = Zc(182 + rnd() * 72), l = (rnd() - 0.5) * 2, x = valleyX(z) + l * 55; if (rnd() > zoneAt(x, z).outcrop) continue; outcrop(x, z, 0.7 + Math.pow(rnd(), 1.5) * 1.8, 2); }
   // the open plain: pale wind-carved rocks scattered over pavement and sand
-  for (let i = 0; i < (MOBILE ? 500 : 1100); i++) { const z = 124 + rnd() * 66, l = (rnd() - 0.5) * 2, x = valleyX(z) + l * 70; if (rnd() > zoneAt(x, z).plain) continue; tryRock(x, z, 0.22 + Math.pow(rnd(), 2) * 1.2, (rnd() * 4) | 0, 2, 0.3); }
+  for (let i = 0; i < (MOBILE ? 500 : 1100); i++) { const z = Zc(124 + rnd() * 66), l = (rnd() - 0.5) * 2, x = valleyX(z) + l * 70; if (rnd() > zoneAt(x, z).plain) continue; tryRock(x, z, 0.22 + Math.pow(rnd(), 2) * 1.2, (rnd() * 4) | 0, 2, 0.3); }
   // past the ridge, one big lone pale boulder
-  landmark(57, -4.6, 2.8, 1.9, 2.5, 0, 2);
+  landmark(Zc(57), -4.6, 2.8, 1.9, 2.5, 0, 2);
   // blocks weathering out of the hillside at the head of the wash
   for (let i = 0; i < 1400; i++) { const x = (rnd() - 0.5) * 170, z = scarpEdge(x) + 6 - rnd() * 26; tryRock(x, z, 0.12 + Math.pow(rnd(), 2.2) * 1.4, (rnd() * 4) | 0); }
   // the cave mouth: an overhanging slab, blocks heaped against both sides, rubble spilling down the slope (the middle stays open)
@@ -673,7 +678,7 @@ const LANDMARKS = [], contactSpots = []; // [x, z, radius] under every rock big 
     const put = (set, x, y, z, sx, sy, sz, rx, ry, rz) => PL(set, 0).push(seat(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)), set));
     const M = MOUTH;
     for (let i = 0; i < 70; i++) {
-      const lat = (rnd() < 0.5 ? -1 : 1) * (0.7 + Math.pow(rnd(), 1.4) * 5), fz = M.z + 1.6 + rnd() * 7, sz = 0.15 + Math.pow(rnd(), 2) * 0.8;
+      const sz = 0.15 + Math.pow(rnd(), 2) * 0.8, lat = (rnd() < 0.5 ? -1 : 1) * (1.9 + sz + Math.pow(rnd(), 1.4) * 5), fz = M.z + 1.6 + rnd() * 7; // clear of the drone's way in
       put((rnd() * 3) | 0, M.x + lat, hgt(M.x + lat, fz) - sz * 0.2, fz, sz, sz * (0.5 + rnd() * 0.4), sz * (0.8 + rnd() * 0.5), rnd(), rnd() * 6, rnd());
     }
   }
@@ -871,10 +876,9 @@ const caveMesh = (() => {
       vec3 outcrop(){
         vec3 p = vWP, n = normalize(vWN);
         vec3 w = pow(abs(n), vec3(4.)); w /= dot(w, vec3(1.));
-        vec3 q = vec3(p.x, p.y * 1.3, p.z) / 2.4;
-        float wW = smoothstep(.4, .6, vn3(p * .35));
-        vec4 a = mix(tri(tLayer, q, w), tri(tWall, q * .8, w), wW);
-        vec3 tn = mix(tri(tLayerN, q, w).xyz, tri(tWallN, q * .8, w).xyz, wW) * 2. - 1.;
+        vec3 q = p / 1.9;                                   // knobbly lava rock: the rough wall scan everywhere, no strata
+        vec4 a = tri(tWall, q, w) * .6 + tri(tWall, q * 2.7 + 3.1, w) * .4;
+        vec3 tn = (tri(tWallN, q, w).xyz * .6 + tri(tWallN, q * 2.7 + 3.1, w).xyz * .4) * 2. - 1.;
         gN = normalize(n + (cross(n, vec3(0, 1, 0)) * tn.x + vec3(0, 1, 0) * tn.y) * .8);
         vec3 c = a.rgb * mix(.5, 1.08, a.a);
         // a film of fine dust on every ledge that faces up
@@ -883,14 +887,15 @@ const caveMesh = (() => {
         float buried = smoothstep(.7, 0., p.y - texture2D(tHill, hu).r - (vn3(p * 2.) - .5) * .4); // sand drifted against the foot
         vec3 sandC = texture2D(tSand, p.xz / 3.3).rgb * 1.05;
         // the stone itself grey with a cool cast where it is freshly broken, tan where weathered; the dust on it rust-orange
-        float l = (.08 + dot(c, vec3(.3, .55, .15)) * 1.6) * (.85 + .3 * vn3(p * .8)), wx = smoothstep(.3, .7, vn3(p * .5 + 4.));
-        vec3 stone = l * mix(vec3(1.05, 1.02, 1.08), vec3(1.4, .95, .72), wx);
+        // rusty brown lava rock, darker and cooler in the crevices, browner and paler on the weathered knobs
+        float l = (.07 + dot(c, vec3(.3, .55, .15)) * 1.35) * (.85 + .3 * vn3(p * .8)), wx = smoothstep(.3, .7, vn3(p * .5 + 4.));
+        vec3 stone = l * mix(vec3(1.18, .78, .58), vec3(1.42, .9, .62), wx) * mix(.55, 1., smoothstep(.25, .85, vAO));
         float ls = dot(sandC, vec3(.3, .55, .15)); ls = pow(ls / .35, 1.2) * .35;
         c = mix(stone, ls * vec3(1.62, .76, .46) * .84, clamp(up * .85 + buried, 0., 1.));
         // daylight fades a couple of metres into the throat
         vec3 rel = p - mouth; float along = dot(rel, mouthDir), rad = length(rel - mouthDir * along);
         caveK = 1. - smoothstep(-.6, 3., along) * smoothstep(1.9, 1.2, rad);
-        return c * mix(.45, 1., vAO);
+        return c * mix(.18, 1., vAO * vAO); // deep in the openings and the cracks it goes dark
       }`)
       .replace('#include <map_fragment>', 'diffuseColor.rgb = outcrop();')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.)).xyz);')
@@ -1168,7 +1173,12 @@ function updateWash(dt, power, src = camera.position, ahead = null) {
 }
 
 // ============================================================================ timeline
-const TL = { boot: 2.6, flyEnd: 31, lightsOn: 33.2, hoverEnd: 34.6, enter: 37.5, tunEnd: 64, reveal: 70, lost: 87, end: 93 };
+const TL = { boot: 2.6, flyEnd: 23.25, lightsOn: 25.45, hoverEnd: 26.85, enter: 29.75, tunEnd: 48.8, reveal: 54.8, lost: 71.8, end: 77.8 }; // the drone and the tunnel at the original pace, over shorter distances
+// the score was written against the longer cut: it hears a clock mapped phase by phase onto that one (and that timeline's marks),
+// so its cues land on the same moments; within the shortened flight and tunnel its pulse simply runs faster
+const TL0 = { boot: 2.6, flyEnd: 31, lightsOn: 33.2, hoverEnd: 34.6, enter: 37.5, tunEnd: 64, reveal: 70, lost: 87, end: 93 };
+const scoreT = t => { const P0 = 66; if (t < P0) return t; const tf = t - P0, K = ['enter', 'tunEnd', 'reveal', 'lost', 'end'];
+  let a0 = 0, b0 = 0; for (const k of K) { const a1 = TL[k], b1 = TL0[k]; if (tf <= a1) return P0 + b0 + (tf - a0) * (b1 - b0) / (a1 - a0); a0 = a1; b0 = b1; } return P0 + b0 + (tf - a0); };
 function buildProfile(v, end, dt) { const tbl = [[0, 0]]; let s = 0; for (let t = dt; t <= end + 1e-6; t += dt) { s += v(t) * dt; tbl.push([t, s]); } return tbl; }
 const sAt = (tbl, t) => { if (t <= 0) return tbl[0][1]; const dt = tbl[1][0]; const i = Math.min(tbl.length - 2, Math.floor(t / dt)); const f = (t - tbl[i][0]) / dt; return lerp(tbl[i][1], tbl[i + 1][1], clamp(f, 0, 1)); };
 const outV = t => { if (t < TL.boot) return 0; const u = t - TL.boot; const slow = sstep(TL.flyEnd - 7, TL.flyEnd, t); return Math.min(1, u / 2) * (14 + 3 * Math.sin(u * 0.4)) * (1 - slow) + 0.8 * slow * (1 - sstep(TL.flyEnd, TL.flyEnd + 1, t)); };
@@ -1517,7 +1527,7 @@ const CROWD = (() => {
   const lists = KIT.map(() => [[], [], [], []]);
   for (const [x, z, y = 0] of spots) {
     if (MOBILE && rnd() < 0.62) continue; // a phone draws about a third of them
-    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 10 && !MOBILE ? 0 : d < 20 ? 1 : d < 38 ? 2 : 3, s = 0.88 + rnd() * 0.17;
+    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 7 && !MOBILE ? 0 : d < 14 ? 1 : d < 26 ? 2 : 3, s = 0.88 + rnd() * 0.17;
     // facing the leader, more or less
     const yaw = Math.atan2(-x, HALL.AZ - z) + (rnd() - 0.5) * 0.4;
     lists[Math.floor(rnd() * KIT.length)][tier].push(new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
@@ -1525,14 +1535,14 @@ const CROWD = (() => {
   const fLists = KIT.map(() => [[], [], [], []]);
   for (const [x, z, y = 0] of front) {
     if (MOBILE && rnd() < 0.62) continue;
-    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 20 ? 1 : d < 34 ? 2 : 3, s = 0.88 + rnd() * 0.17;
+    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 14 ? 1 : d < 26 ? 2 : 3, s = 0.88 + rnd() * 0.17;
     const yaw = Math.atan2(-x, HALL.AZ - z) + (rnd() - 0.5) * 0.4;
     fLists[Math.floor(rnd() * KIT.length)][tier].push(new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
   }
   const meshes = [], frontMeshes = [];
   const mk = (geo, mat, mats, out) => { if (!mats.length) return; const im = new THREE.InstancedMesh(geo, mat, mats.length); mats.forEach((m, i) => im.setMatrixAt(i, m));
     im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); HALL.group.add(im); meshes.push(im); if (out) out.push(im); };
-  lists.forEach((l, k) => { for (const t of [0, 1, 2, 3]) { mk(geos[k].skin[t], t < 2 ? skinM : farM, l[t]); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t]); } });
+  lists.forEach((l, k) => { for (const t of [0, 1, 2, 3]) { mk(geos[k].skin[t], t < 1 ? skinM : farM, l[t]); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t]); } });
   // and through the gate, beyond: the multitude goes on, thousands more filling the floor out there into the glow, dark
   // against it (they stand outside the gate light's shadow map: their shadows would black out the hall)
   const beyond = [], bLists = KIT.map(() => []);
@@ -1550,7 +1560,7 @@ const CROWD = (() => {
   const beyondMeshes = [];
   bLists.forEach((l, k) => { if (!l.length) return; const im = new THREE.InstancedMesh(geos[k].skin[3], farM, l.length); l.forEach((m, i) => im.setMatrixAt(i, m));
     im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); HALL.group.add(im); beyondMeshes.push(im); });
-  fLists.forEach((l, k) => { for (const t of [1, 2, 3]) { mk(geos[k].skin[t], t < 2 ? skinM : farM, l[t], frontMeshes); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t], frontMeshes); } });
+  fLists.forEach((l, k) => { for (const t of [1, 2, 3]) { mk(geos[k].skin[t], t < 1 ? skinM : farM, l[t], frontMeshes); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t], frontMeshes); } });
   return { meshes, frontMeshes, beyondMeshes, count: spots.length + front.length + beyond.length, tris: [...meshes, ...beyondMeshes].reduce((a, m) => a + m.count * m.geometry.index.count / 3, 0) };
 })();
 for (const m of CROWD.meshes) gateCasters.push(m);
@@ -2065,17 +2075,21 @@ function stepFilm(t, dt, at, audioOnly) {
   if (t < P) {
     flightFov = false;
     if (!audioOnly) edl.frame(t, dt, edlHud);
-    if (AC) { edl.audio(t, at ?? AC.currentTime); if (!NOSCORE) score.update(t, at ?? AC.currentTime, TL, P); }
+    if (AC) { edl.audio(t, at ?? AC.currentTime); if (!NOSCORE) score.update(scoreT(t), at ?? AC.currentTime, TL0, P); }
     return;
   }
   const tf = t - P;
   if (!flightFov) { flightFov = true; camera.fov = 78; camera.updateProjectionMatrix(); edl.hideMain(); prevYaw = null; }
   setScene(tf, dt);
   if (!audioOnly) renderFrame(tf);
-  if (AC) { updateAudio(tf, at); edl.audio(t, at ?? AC.currentTime); if (!NOSCORE) score.update(t, at ?? AC.currentTime, TL, P); }
+  if (AC) { updateAudio(tf, at); edl.audio(t, at ?? AC.currentTime); if (!NOSCORE) score.update(scoreT(t), at ?? AC.currentTime, TL0, P); }
 }
+// ?fps: a small readout of the real frame time (average and worst over the last second), for checking on the target machine
+const fpsEl = params.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), { style: 'position:fixed;left:8px;bottom:8px;z-index:99;font:12px monospace;color:#9f9;background:rgba(0,0,0,.6);padding:3px 6px' }) : null;
+let fpsAcc = [], fpsT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
+  if (fpsEl && last) { fpsAcc.push(now - last); if (now - fpsT > 1000) { const avg = fpsAcc.reduce((a, b) => a + b, 0) / fpsAcc.length; fpsEl.textContent = `${(1000 / avg).toFixed(0)} fps · ${avg.toFixed(1)} ms avg · ${Math.max(...fpsAcc).toFixed(1)} ms worst`; fpsAcc = []; fpsT = now; } }
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
   if (t0 === null) t0 = now;
   if (paused) { t0 += dt * 1000; return; }
@@ -2089,7 +2103,7 @@ function frame(now) {
 if (!params.has('nowarm')) {
   loadingEl.textContent = 'COMPILING SHADERS';
   const T_WARM = [1, 6, 10, 14, 20, 28, 30, 35, 40, 44, 47, 50, 52, 55, 58, 61, 64, 65.6,
-    P + 0.5, P + 3, P + 12, P + 28, P + 33.5, P + 35, P + 38, P + 50, P + 64.5, P + 67, P + 72, P + 80, P + 84.5, P + 86.8, P + 87.5, P + 91];
+    P + 0.5, P + 3, P + 10, P + 18, P + 25.7, P + 27.2, P + 30.3, P + 40, P + 49.3, P + 52, P + 57, P + 65, P + 69.3, P + 71.6, P + 72.3, P + 76];
   for (let i = 0; i < T_WARM.length; i++) {
     stepFilm(T_WARM[i], 1 / 30);
     loadingEl.textContent = 'COMPILING SHADERS ' + Math.round(100 * (i + 1) / T_WARM.length) + '%';
@@ -2100,7 +2114,7 @@ if (!params.has('nowarm')) {
 }
 window.__loadMs = performance.now();
 loadingEl.classList.add('done');
-window.__burrow = { LANDMARKS, CROWD, GUN, AJ, HANDK, gateCasters, HALL, alienRigs, edl, P, hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
+window.__burrow = { outLen, TUN_LEN, LANDMARKS, CROWD, GUN, AJ, HANDK, gateCasters, HALL, alienRigs, edl, P, hgt, hBase, rtScene, rtFeed, feedScene, blitScene, quadCam, renderer, scene, camera, TL, ALIENS, MOUTH, setScene, renderFrame };
 const startEl = document.getElementById('start');
 if (params.has('t') || params.has('skip') || VIEW) { startEl.classList.add('gone'); requestAnimationFrame(frame); }
 else if (!CAPTURE) startEl.addEventListener('click', () => { startEl.classList.add('gone'); initAudio(); requestAnimationFrame(frame); }, { once: true });
@@ -2129,7 +2143,7 @@ if (CAPTURE) {
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3; comp.connect(lim);
     const sv = ctx.createConvolver(); sv.buffer = makeIR(5.5, 0.08, ctx); const svG = ctx.createGain(); svG.gain.value = 0.8; sv.connect(svG); svG.connect(comp);
     const sc = createScore({ AC: ctx, out: comp, wet: sv });
-    for (const [m, f] of map) sc.update(f, m, TL, P);
+    for (const [m, f] of map) sc.update(scoreT(f), m, TL0, P);
     const buf = await ctx.startRendering(), n = buf.length, ch = [buf.getChannelData(0), buf.getChannelData(1)];
     const out = new DataView(new ArrayBuffer(44 + n * 4)); const str = (o, s2) => { for (let k = 0; k < s2.length; k++) out.setUint8(o + k, s2.charCodeAt(k)); };
     str(0, 'RIFF'); out.setUint32(4, 36 + n * 4, true); str(8, 'WAVEfmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 2, true); out.setUint32(24, SR, true); out.setUint32(28, SR * 4, true); out.setUint16(32, 4, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, n * 4, true);

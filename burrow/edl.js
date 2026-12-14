@@ -1484,7 +1484,7 @@ export function createEDL(ctx) {
       // high over the planet: Mars a great disk filling the right of the frame, its limb arcing down through the middle,
       // Olympus Mons on it; the vehicle at the left against black space, its nose over the limb
       const h = CRUISE_H + u * 0.018, d = CRUISE_D - u * 0.006, f = V3(Math.sin(h) * Math.cos(d), -Math.sin(d), -Math.cos(h) * Math.cos(d));
-      look(fgCam, V3().addScaledVector(f, -(CRUISE_DIST - u * 0.2)), f.clone(), CRUISE_ROLL + u * 0.004);
+      look(fgCam, V3().addScaledVector(f, -(CRUISE_DIST + u * 0.2)), f.clone(), CRUISE_ROLL + u * 0.004);
       fgCam.translateX(+(new URLSearchParams(location.search).get("ctx") ?? 1.8)); fgCam.translateY(0.2); fgCam.rotateX(+(new URLSearchParams(location.search).get("ctilt") ?? -0.08)); fgCam.updateMatrixWorld(); return { exp: 1.0, fov: CRUISE_FOV };
     }
     if (u > 12.2 && u < 16.4) { // peak heating, from ahead and to the side: the shield's face burning, the plasma streaming past
