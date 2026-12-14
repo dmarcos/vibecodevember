@@ -50,7 +50,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createEDL } from './edl.js?v=94';
 import { createScore } from './score.js?v=5';
 import { loadMarsData } from './planet.js?v=5';
-import { createHall } from './hall.js?v=44';
+import { createHall } from './hall.js?v=63';
 
 const params = new URLSearchParams(location.search);
 const CAPTURE = params.has('capture'), NOSCORE = params.has('noscore'); // ?noscore: the film's sound without the music (for edits, where the music runs as its own stem)
@@ -186,7 +186,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   float fogFactor = min(1.0 - exp(-fogDensity * vFogDepth), .985);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
 #endif`;
-const FOG_OUT = new THREE.Color(0.88, 0.62, 0.46), FOG_IN = new THREE.Color(0, 0, 0), FOG_D_OUT = 0.00055, FOG_D_IN = 0.02;
+const FOG_OUT = new THREE.Color(0.88, 0.62, 0.46), FOG_IN = new THREE.Color(0, 0, 0), HALL_FOG = new THREE.Color(0.11, 0.04, 0.016).multiplyScalar(+(params.get('hfog') ?? 1)), HALL_FOG_D = 0.011 * +(params.get('hfogd') ?? 1), FOG_D_OUT = 0.00055, FOG_D_IN = 0.02;
 scene.fog = new THREE.FogExp2(FOG_OUT.clone(), FOG_D_OUT);
 const camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.03, 30000);
 
@@ -833,8 +833,9 @@ const tunnelFrames = [];
   scene.add(tunnel);
 }
 // ============================================================================ the hall at the end of the burrow (hall.js)
+const HALL_DROP = 24; // how far below the burrow's mouth the cavern floor lies
 const HALL = (() => {
-  const o = tunCurve.getPointAt(1), d = tunCurve.getTangentAt(1), floorY = o.y + tunnelFloor(TUN_LEN);
+  const o = tunCurve.getPointAt(1), d = tunCurve.getTangentAt(1), floorY = o.y + tunnelFloor(TUN_LEN) - HALL_DROP; // the burrow comes out high in the cavern's wall
   const h = createHall({ THREE, noise3, GLSL_NOISE, T, origin: o, dir: d, floorY, openingY: o.y - floorY });
   if (MOBILE) h.vol.gate.shadow.mapSize.set(1024, 1024);
   scene.add(h.group); return h;
@@ -924,7 +925,7 @@ let envMap;
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshBasicMaterial({ color: 0x4a2a18 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -3; es.add(floor);
   envMap = pm.fromScene(es, 0.04).texture;
 }
-const eyeShine = { value: 0 };
+const eyeShine = { value: 0 }, SKIN_MATS = [], SKIN_BOUNCE = { p: { value: new THREE.Vector3() }, k: { value: 0 } };
 // skin: the model's own colour, roughness and normal maps, greyed toward the reference; light scatters under it (diffuse wraps
 // past the terminator, red furthest, and uses the smooth normal), a wet film lies over it in patches and in the creases
 // how much of the hall's point-light fill reaches the skin: little, so the top beam and the drone's lamps model it
@@ -935,10 +936,15 @@ function alienSkinMaterial(src) {
   // through yellow-green, strongest where the body is thin; a wet clear film lies over all of it, with fine pores and creases.
   const m = new THREE.MeshPhysicalMaterial({ map: src.map, normalMap: src.normalMap, normalScale: src.normalScale.clone(), roughnessMap: src.roughnessMap, roughness: 1, metalness: 0,
     clearcoat: 1, clearcoatRoughness: 0.05, envMap, envMapIntensity: 0.14, specularIntensity: 0.6, sheen: 0.4, sheenColor: new THREE.Color(0.75, 0.85, 0.7), sheenRoughness: 0.5 });
+  SKIN_MATS.push(m); // (underground the sky they reflect is dimmed: see setScene)
   m.onBeforeCompile = sh => {
-    sh.uniforms.pointK = alienPointK; sh.uniforms.thruK = alienThruK; sh.uniforms.sssWarm = { value: new THREE.Color(0.95, 0.36, 0.28) }; sh.uniforms.sssThru = { value: new THREE.Color(0.68, 0.95, 0.42) };
+    sh.uniforms.bounceP = SKIN_BOUNCE.p; sh.uniforms.bounceK = SKIN_BOUNCE.k; sh.uniforms.pointK = alienPointK; sh.uniforms.thruK = alienThruK; sh.uniforms.sssWarm = { value: new THREE.Color(0.95, 0.36, 0.28) }; sh.uniforms.sssThru = { value: new THREE.Color(0.68, 0.95, 0.42) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOP = position;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vOP; uniform vec3 sssWarm, sssThru; uniform float pointK, thruK;\n${GLSL_NOISE}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vOP; uniform vec3 sssWarm, sssThru, bounceP; uniform float pointK, thruK, bounceK;\n${GLSL_NOISE}`)
+      // under the beam in the hall: the warm pool of it on the rock at the leader's feet throws light back up into the face
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        if (bounceK > 0.) { vec3 wp = transpose(mat3(viewMatrix)) * (-vViewPosition) + cameraPosition, bv = bounceP - wp; float bd = length(bv);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .66, .42) * bounceK * max(dot(inverseTransformDirection(normal, viewMatrix), bv / bd) * .7 + .3, 0.) / (1. + bd * bd * .6); }`)
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
         float gWet = 0., gThin = .5, gLk = 1.; vec3 gNs;
         void RE_Direct_SSS(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
@@ -1195,8 +1201,20 @@ const headTarget = new THREE.Vector3();
 // close on the face of the one in the middle of the hall
 const HP = (x, y, z) => HALL.toW(new THREE.Vector3(x, y, z));
 const hallFwd = HP(0, 0, 1).sub(HP(0, 0, 0)).normalize(), HALL_PAN = +(params.get('hpan') ?? 0);
-const hallPath = new THREE.CatmullRomCurve3([tunCurve.getPointAt(1).add(new THREE.Vector3(0, 0.12, 0)), HP(0, 2.6, 4.5), HP(-1.6, 7.0, 12), HP(-3.2, 9.0, 21), HP(-2.4, 6.2, 29),
-  HP(-0.8, 2.6, HALL.AZ - 5.5), headTarget.clone().addScaledVector(hallFwd, -0.62).add(new THREE.Vector3(0, -0.02, 0))], false, 'centripetal');
+// out of the hole high in the wall, a dive to the floor, then the whole length of the hall low over their heads, straight
+// at the leader on the dais at the far end; slowing in the last stretch, stopping in front of its face
+const HALL_LINE = z => lerp(-1.0, -0.1, clamp((z - 22) / (HALL.AZ - 30), 0, 1)), HALL_Y = 2.05;
+const hallPath = (() => { const Y0 = tunCurve.getPointAt(1).applyMatrix4(new THREE.Matrix4().copy(HALL.group.matrixWorld).invert()).y; // the mouth's height in the hall
+  const end = headTarget.clone().addScaledVector(hallFwd, -0.62).add(new THREE.Vector3(0, -0.02, 0)), endY = end.clone().applyMatrix4(new THREE.Matrix4().copy(HALL.group.matrixWorld).invert()).y;
+  const low = []; for (let z = 28; z < HALL.AZ - 9; z += 7) low.push(HP(HALL_LINE(z), HALL_Y + 0.04 * Math.sin(z * 0.37), z));
+  return new THREE.CatmullRomCurve3([tunCurve.getPointAt(1).add(new THREE.Vector3(0, 0.05, 0)), HP(0, Y0 - 0.5, 3.5), HP(-0.35, Y0 - 4.2, 8), HP(-0.8, Y0 - 12, 12.5),
+    HP(-1.05, 6.2, 17), HP(-1.0, HALL_Y + 0.25, 22), ...low, HP(-0.05, lerp(HALL_Y, endY, 0.3), HALL.AZ - 5.5), end], false, 'centripetal'); })();
+// how fast along it: off the lip gently, quicker down the dive, a steady run over the crowd, and a long easing to a stop
+const HALL_T0 = TL.tunEnd + 1.2, HALL_T1 = TL.lost - 5.9;
+const hallV = t => sstep(HALL_T0, HALL_T0 + 2.4, t) * (1 + 0.3 * sstep(HALL_T0 + 1.2, HALL_T0 + 2.6, t) * (1 - sstep(HALL_T0 + 3.6, HALL_T0 + 5.4, t))) * (1 - sstep(HALL_T1 - 4.6, HALL_T1, t));
+const hallTbl = (() => { const tb = [], dt = 1 / 120; let s = 0; for (let t = HALL_T0; t <= HALL_T1 + 1e-6; t += dt) { tb.push(s); s += hallV(t + dt / 2) * dt; } tb.push(s);
+  const len = hallPath.getLength(); return { tb, dt, k: 1 / s, vMul: len / s, len }; })();
+const hallU = t => { if (t <= HALL_T0) return 0; const x = (t - HALL_T0) / hallTbl.dt, i = Math.min(hallTbl.tb.length - 2, Math.floor(x)); return clamp(lerp(hallTbl.tb[i], hallTbl.tb[i + 1], clamp(x - i, 0, 1)) * hallTbl.k, 0, 1); };
 
 const cam = { roll: 0, yawRate: 0, speed: 0, agl: 0, inside: 0, lights: 0, dist: 0 };
 const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
@@ -1229,26 +1247,23 @@ function poseAt(t) {
       if (fwd.y < -md) { const hz = Math.hypot(fwd.x, fwd.z) || 1, k = Math.sqrt(1 - md * md) / hz; fwd.set(fwd.x * k, -md, fwd.z * k); } }
     speed = tunV(t);
     // out of the burrow and into the hall: a slow glide in, taking in the columns, settling on the one in the middle
-    const g0 = clamp((t - TL.tunEnd - 1.2) / (TL.lost - 6 - TL.tunEnd - 1.2), 0, 1), g = g0 * g0 * (3 - 2 * g0); // eases out of the door and into the close-up
-    if (t > TL.tunEnd + 1.2) {
-      const gg = clamp(g, 0, 1);
+    if (t > HALL_T0) {
+      const gg = hallU(t);
       p = hallPath.getPointAt(gg);
-      // early on, look up the nave, a little up, to take in the scale; then settle on its face
-      const along = _v2.copy(hallPath.getTangentAt(Math.min(gg, 0.97))).setY(0).normalize().add(_v.set(0, 0.28 * (1 - sstep(0.15, 0.45, gg)), 0)).normalize();
-      // at the top of the rise the pilot pans across the hall: the terraces down the side and the galleries high on the
-      // wall, every step and ledge of it packed, before settling on the one in the middle
-
+      // out of the hole: looking out and down along the dive over the whole cavern; then, low over the crowd, ahead at the
+      // one on the dais at the far end, a little down, their heads streaming by under the frame
+      const tg = hallPath.getTangentAt(Math.min(gg, 0.97)), along = _v2.copy(tg).setY(Math.max(tg.y * 0.7, -0.55) + 0.12 * (1 - sstep(0, 0.08, gg))).normalize();
       // when the gun comes up the pilot holds on it: the camera turns to look straight down the barrel
       const gunK = sstep(TL.lost - 4.3, TL.lost - 2.7, t) * 0.8;
       _v3.copy(headTarget); if (gunK > 0 && typeof GUN !== 'undefined') _v3.lerp(GUN.g.localToWorld(_v4.set(0, 0, 0.15)), gunK);
       // and the pilot eases back off the face as the arm comes up, so the outstretched arm and the face both stay in shot
       p = p.clone().addScaledVector(hallFwd, -0.34 * sstep(TL.lost - 4.6, TL.lost - 2.6, t)).add(_v.set(0, 0.03 * sstep(TL.lost - 4.6, TL.lost - 2.6, t), 0));
-      fwd = along.lerp(_v.copy(_v3).sub(p).normalize(), sstep(0.2, 0.55, gg)).normalize();
-      { const sw = sstep(0.14, 0.32, gg) * (1 - sstep(0.42, 0.6, gg)); fwd.applyAxisAngle(_v.set(0, 1, 0), HALL_PAN * sw); fwd.y += 0.1 * sw; fwd.normalize(); }
+      const aim = _v.copy(_v3).sub(p).normalize(); aim.y -= 0.075 * (1 - sstep(0.93, 0.99, gg)); aim.normalize();
+      fwd = along.lerp(aim, sstep(0.2, 0.42, gg)).normalize();
       // keep the horizon: never tip far toward the floor until the last approach to its face
-      const maxDown = lerp(0.06, 1, sstep(0.82, 1, gg));
+      const maxDown = lerp(0.6, 1, sstep(0.82, 1, gg));
       if (fwd.y < -maxDown) { const hz = Math.hypot(fwd.x, fwd.z), k = Math.sqrt(1 - maxDown * maxDown) / hz; fwd.set(fwd.x * k, -maxDown, fwd.z * k); }
-      speed = 0.9 * Math.sin(gg * Math.PI) + 0.1;
+      speed = hallV(t) * hallTbl.vMul + 0.1;
     }
   }
   return { p, fwd: fwd.clone(), speed, inTunnel };
@@ -1379,7 +1394,7 @@ function poseStatues() {
 // into plain geometry and simplified to four levels of detail by distance, drawn instanced. In the vertex shader each one
 // breathes and sways on its feet, and its head follows the leader; then, as the drone comes into the crossing, one after
 // another, slowly, they turn to follow the drone.
-const crowdU = { cTime: { value: 0 }, cTrack: { value: 0 }, cLead: { value: alienRigs[0].headPivot.clone().add(V(0, 0.13, 0)) } };
+const crowdU = { cTime: { value: 0 }, cTrack: { value: 0 }, cLead: { value: alienRigs[0].headPivot.clone().add(V(0, 0.13, 0)) }, cPoolK: { value: +(params.get('cpool') ?? 1) } };
 const CROWD_VS = `
   uniform float cTime, cTrack; uniform vec3 cLead; attribute vec3 cPv; attribute float cHw;
   float cHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1393,7 +1408,8 @@ const CROWD_VS = `
     // the head: on the leader, then turning to the camera, each in its own time
     vec3 hw = (IM * vec4(cPv, 1.)).xyz; mat3 B = transpose(mat3(IM));
     vec3 dL = B * (cLead - hw), dC = B * (cameraPosition - hw);
-    float tr = smoothstep(id * .7, id * .7 + .3, cTrack);
+    // (only those the drone comes near: they look up at it as it passes over, and back to the leader once it has gone by)
+    float tr = smoothstep(id * .7, id * .7 + .3, cTrack) * smoothstep(9., 3.5, length(cameraPosition - hw)) * (.6 + .4 * id);
     float yaw = mix(clamp(atan(dL.x, dL.z), -.7, .7) + .08 * sin(cTime * .11 + id * 40.), clamp(atan(dC.x, dC.z), -.85, .85), tr);
     float pit = mix(clamp(atan(dL.y, length(dL.xz)), -.2, .3) + .04 * sin(cTime * .07 + id * 20.), clamp(atan(dC.y, length(dC.xz)), -.3, .4), tr * .85);
     float cy = cos(yaw), sy = sin(yaw), cp = cos(-pit), sp = sin(-pit);
@@ -1411,9 +1427,18 @@ function crowdMaterial(base, key) {
     // in the crowd, lit from the side and behind, the warm scatter at the terminator would read as red skin: kept grey
     if (sh.uniforms.thruK) { sh.uniforms.thruK = { value: 0.06 }; sh.uniforms.sssWarm = { value: new THREE.Color(0.5, 0.46, 0.44) };
       sh.fragmentShader = sh.fragmentShader.replace('vec3 w = vec3(.75, .42, .3);', 'vec3 w = vec3(.4, .38, .36);'); }
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + CROWD_VS)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + CROWD_VS + '\nattribute vec4 cPL; varying vec4 vPL;')
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 cP = position; cMove(cP, objectNormal);')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = cP;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = cP;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvPL = cPL;');
+    // no lamps in the hall: those standing near a shaft of daylight are lit by it from the side, and warmly from below
+    // by the pool it throws on the floor (painted: no lights)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec4 vPL; uniform float cPoolK;
+      // (gathered once per figure on the CPU: xyz the light's mean direction times its strength, w the strength)
+      vec3 cPoolLight(vec3 N){ if (vPL.w < 1e-4) return vec3(0.); vec3 l = vPL.xyz / vPL.w;
+        return vec3(1., .56, .3) * max(dot(N, l) * .6 + .4, 0.) * vPL.w * .22 * cPoolK; }`)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * cPoolLight(inverseTransformDirection(normal, viewMatrix));');
   };
   base.customProgramCacheKey = () => key;
   return base;
@@ -1490,78 +1515,91 @@ const CROWD = (() => {
     ALIENS.remove(r.mesh);
     return { skin: [tier(4200), tier(1000), tier(360), tier(130)], eyes: [e, eLo] };
   });
-  // where they stand, in the hall's frame: shoulder to shoulder, a clear ring round the leader, the mass widening back from
-  // him to fill nave and aisles to the colossi
-  const spots = [], TI = HALL.TIERS, onTiers = z => z > TI.z0 - 0.2 && z < TI.z1 + 0.2;
-  const clearOfPillars = (px, pz, r = HALL.PILLAR_R) => !HALL.PILLARS.some(([qx, qz]) => Math.hypot(px - qx, pz - qz) < r);
-  for (let z = HALL.AZ + 4.4, row = 0; z < HALL.L - 10.5; z += 0.54, row++) {
-    const hw = Math.min(onTiers(z) ? HALL.TIERS.x0 - 0.4 : HALL.W - 1.4, 4.5 + (z - HALL.AZ - 4.4) * 1.7 + noise3(z * 0.3, 7, 0) * 1.5), off = (row % 2) * 0.28;
-    for (let x = -hw + off; x <= hw; x += 0.56) {
-      const px = x + (rnd() - 0.5) * 0.2, pz = z + (rnd() - 0.5) * 0.2;
-      if (Math.hypot(px, pz - HALL.AZ) < 5.4 + noise3(px * 0.5, pz * 0.5, 3) * 0.9) continue;
-      if (HALL.PILLARS.some(([qx, qz]) => Math.hypot(px - qx, pz - qz) < HALL.PILLAR_R)) continue;
-      spots.push([px, pz]);
+  // where they stand, in the hall's frame: not in rows. Everyone has come: packed shoulder to shoulder from the wall under the
+  // burrow's mouth to the dais at the far end, pressing closer toward the front, a knot here, a slightly looser patch
+  // there, nobody quite in line with anybody; a clear space left round the dais, as round a speaker
+  const TI = HALL.TIERS, onTiers = z => z > TI.z0 - 0.2 && z < TI.z1 + 0.2;
+  const clearOf = (px, pz) => Math.hypot(px, (pz - HALL.AZ) * 1.12) >= 4.9 + noise3(px * 0.5, pz * 0.5, 3) * 0.7 && !HALL.PILLARS.some(([qx, qz]) => Math.hypot(px - qx, pz - qz) < HALL.PILLAR_R - 0.2);
+  const strew = (x0, x1, z0, z1, ok) => { // dart throwing, each one's room set by the local density
+    const C = 0.35, nx = Math.ceil((x1 - x0) / C) + 1, nz = Math.ceil((z1 - z0) / C) + 1, grid = new Int32Array(nx * nz).fill(-1), pts = [], R = 3;
+    for (let i = 0, n = Math.ceil((x1 - x0) * (z1 - z0) * 34); i < n; i++) {
+      const px = x0 + rnd() * (x1 - x0), pz = z0 + rnd() * (z1 - z0);
+      const dn = clamp(0.8 + noise3(px * 0.085, 21.3, pz * 0.085) * 0.8 + noise3(px * 0.42, 33.7, pz * 0.42) * 0.4 + 0.25 * sstep(z0 + 15, HALL.AZ - 7, pz), 0, 1);
+      if (dn < 0.12 || !ok(px, pz)) continue;
+      const r = lerp(0.62, 0.43, dn), gx = Math.floor((px - x0) / C), gz = Math.floor((pz - z0) / C);
+      let hit = false;
+      for (let a = -R; a <= R && !hit; a++) for (let b = -R; b <= R; b++) { const X = gx + a, Z = gz + b; if (X < 0 || Z < 0 || X >= nx || Z >= nz) continue;
+        const j = grid[Z * nx + X]; if (j >= 0 && Math.hypot(pts[j][0] - px, pts[j][1] - pz) < (r + pts[j][2]) * 0.5) { hit = true; break; } }
+      if (hit || grid[gz * nx + gx] >= 0) continue;
+      grid[gz * nx + gx] = pts.length; pts.push([px, pz, r]);
     }
-  }
-  // and the front of the hall, from the door to the leader: packed both sides of a processional aisle left open down the
-  // middle, the way the drone comes in over their heads. Only seen on the way in (behind the camera at the end)
-  const front = [];
-  for (let z = 6.5, row = 0; z < HALL.AZ - 2.5; z += 0.54, row++) {
-    const off = (row % 2) * 0.28, aisle = 2.1 + noise3(z * 0.4, 2, 0) * 0.35 + sstep(HALL.AZ - 9, HALL.AZ - 4, z) * 1.2;
-    const xm = onTiers(z) ? TI.x0 - 0.4 : HALL.W - 1.4;
-    for (let x = -xm + off; x <= xm; x += 0.56) {
-      const px = x + (rnd() - 0.5) * 0.2, pz = z + (rnd() - 0.5) * 0.2;
-      if (Math.abs(px + 0.3) < aisle) continue;
-      if (Math.hypot(px, pz - HALL.AZ) < 5.4 + noise3(px * 0.5, pz * 0.5, 3) * 0.9) continue;
-      if (HALL.PILLARS.some(([qx, qz]) => Math.hypot(px - qx, pz - qz) < HALL.PILLAR_R)) continue;
-      front.push([px, pz]);
-    }
-  }
-  const raised = []; // (nobody stands up the walls: the floor holds them all)
-  for (const r of raised) (r[1] < HALL.AZ - 3 ? front : spots).push(r);
+    return pts.map(([x, z]) => [x, z]);
+  };
+  const spots = strew(-HALL.W, HALL.W, 4.2, HALL.AZ + 2.5, (px, pz) => Math.abs(px) < HALL.W - 3.4 - Math.max(0, pz - HALL.AZ + 6) * 0.9 && clearOf(px, pz));
   // far off, simplified hard, the texture coordinates no longer hold: those wear the skin's plain colour
   const skinM = crowdMaterial(alienSkinMaterial(alienGeo.src), 'alien-crowd2'), eyeM = crowdMaterial(alienEyeMat.clone(), 'alien-crowd-eye2');
   const farM = alienSkinMaterial(alienGeo.src); farM.map = null; farM.normalMap = null; farM.roughnessMap = null; farM.roughness = 0.6; farM.color.setRGB(0.42, 0.42, 0.4);
   crowdMaterial(farM, 'alien-crowd2-far');
-  // detail by distance from where the drone ends, close in front of the leader
-  const lists = KIT.map(() => [[], [], [], []]);
-  for (const [x, z, y = 0] of spots) {
+  // no two the same shade: a little lighter or darker, a little warmer or greyer (from where each stands)
+  const tone = new THREE.Color(), toneOf = m => { const h = Math.sin(m.elements[12] * 12.9898 + m.elements[14] * 78.233) * 43758.5453, a = h - Math.floor(h), b = (h * 7.13) - Math.floor(h * 7.13);
+    const v = 0.8 + a * 0.32; return tone.setRGB(v * (1 + (b - 0.5) * 0.07), v, v * (1 - (b - 0.5) * 0.09)); };
+  // every one of them, once: which pose, where, its matrix and its shade
+  const all = [];
+  for (const [x, z] of spots) {
     if (MOBILE && rnd() < 0.62) continue; // a phone draws about a third of them
-    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 7 && !MOBILE ? 0 : d < 14 ? 1 : d < 26 ? 2 : 3, s = 0.88 + rnd() * 0.17;
-    // facing the leader, more or less
-    const yaw = Math.atan2(-x, HALL.AZ - z) + (rnd() - 0.5) * 0.4;
-    lists[Math.floor(rnd() * KIT.length)][tier].push(new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
+    const s = 0.86 + rnd() * 0.2;
+    // facing the leader, more or less; here and there one half turned to the one beside it
+    const yaw = Math.atan2(-x, HALL.AZ - z) + (rnd() - 0.5) * 0.5 + (rnd() < 0.06 ? (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.6) : 0);
+    all.push({ k: Math.floor(rnd() * KIT.length), x, z, m: new THREE.Matrix4().compose(V(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)) });
   }
-  const fLists = KIT.map(() => [[], [], [], []]);
-  for (const [x, z, y = 0] of front) {
-    if (MOBILE && rnd() < 0.62) continue;
-    const d = Math.hypot(x, z - HALL.AZ + 1, y * 0.8), tier = d < 14 ? 1 : d < 26 ? 2 : 3, s = 0.88 + rnd() * 0.17;
-    const yaw = Math.atan2(-x, HALL.AZ - z) + (rnd() - 0.5) * 0.4;
-    fLists[Math.floor(rnd() * KIT.length)][tier].push(new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
-  }
-  const meshes = [], frontMeshes = [];
-  const mk = (geo, mat, mats, out) => { if (!mats.length) return; const im = new THREE.InstancedMesh(geo, mat, mats.length); mats.forEach((m, i) => im.setMatrixAt(i, m));
-    im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); HALL.group.add(im); meshes.push(im); if (out) out.push(im); };
-  lists.forEach((l, k) => { for (const t of [0, 1, 2, 3]) { mk(geos[k].skin[t], t < 1 ? skinM : farM, l[t]); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t]); } });
-  // and through the gate, beyond: the multitude goes on, thousands more filling the floor out there into the glow, dark
-  // against it (they stand outside the gate light's shadow map: their shadows would black out the hall)
-  const beyond = [], bLists = KIT.map(() => []);
-  for (let z = HALL.L + 3.2, row = 0; z < HALL.L + 82; z += 0.72, row++) {
-    const hw = 8.5 + (z - HALL.L) * 0.17, off = (row % 2) * 0.36;
-    for (let x = -hw + off; x <= hw; x += 0.74) {
-      const px = x + (rnd() - 0.5) * 0.26, pz = z + (rnd() - 0.5) * 0.26;
-      if ([HALL.L + 14, HALL.L + 30, HALL.L + 48, HALL.L + 66].some(qz => Math.abs(pz - qz) < 2.4 && [-24, -10, 10, 24].some(qx => Math.abs(px - qx) < 2.4))) continue;
-      if (MOBILE && rnd() < 0.62) continue;
-      const s = 0.88 + rnd() * 0.17, yaw = Math.atan2(-px, HALL.AZ - pz) + (rnd() - 0.5) * 0.5;
-      bLists[Math.floor(rnd() * KIT.length)].push(new THREE.Matrix4().compose(V(px, 0, pz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), V(s, s * (0.97 + rnd() * 0.06), s)));
-      beyond.length++;
+  // front to back down the hall (the way the drone looks): the nearest drawn first, so the depth test spares the rest
+  all.sort((a, b) => a.z - b.z);
+  const N = all.length, IK = new Uint8Array(N), IX = new Float32Array(N), IZ = new Float32Array(N), IM = new Float32Array(N * 16), IC = new Float32Array(N * 3), IL = new Float32Array(N * 4), capK = KIT.map(() => 0);
+  // the light of the shafts' pools on each figure, gathered once (they do not move): its mean direction and strength
+  const _pw = new THREE.Vector3(), _pl = new THREE.Vector3(), _pv = new THREE.Vector3();
+  all.forEach((a, i) => { IK[i] = a.k; IX[i] = a.x; IZ[i] = a.z; IM.set(a.m.elements, i * 16); toneOf(a.m).toArray(IC, i * 3); capK[a.k]++;
+    HALL.group.localToWorld(_pw.set(a.x, 0.9, a.z)); _pl.set(0, 0, 0); let w = 0;
+    for (const q of HALL.pools) { _pv.subVectors(q, _pw); _pv.y = (_pv.y + 0.5) * 0.6; const d2 = _pv.lengthSq(); if (d2 > 225) continue; const k = 1 / (1 + d2 * 0.16); _pl.addScaledVector(_pv.normalize(), k); w += k; }
+    if (w > 0) _pl.normalize().multiplyScalar(w); IL.set([_pl.x, _pl.y, _pl.z, w], i * 4); });
+  // detail follows the drone: the instances are dealt out afresh, by distance from the camera, into one instanced mesh per
+  // pose and level of detail whenever the camera has moved a little; those out of view are not drawn at all
+  const meshes = [], tiers = KIT.map(() => []);
+  KIT.forEach((_, k) => { for (const t of [0, 1, 2, 3]) {
+    const pl = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, capK[k]) * 4), 4); pl.setUsage(THREE.DynamicDrawUsage);
+    geos[k].skin[t].setAttribute('cPL', pl); if (t < 2) geos[k].eyes[t].setAttribute('cPL', pl);
+    const im = new THREE.InstancedMesh(geos[k].skin[t], t < 1 ? skinM : farM, Math.max(1, capK[k])); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.renderOrder = t - 10; im.userData.pl = pl;
+    im.setColorAt(0, tone.setRGB(1, 1, 1)); im.instanceColor.setUsage(THREE.DynamicDrawUsage); im.count = 0; im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true;
+    HALL.group.add(im); meshes.push(im); const e = { im, eyes: null };
+    if (t < 2) { const ie = new THREE.InstancedMesh(geos[k].eyes[t], eyeM, Math.max(1, capK[k])); ie.instanceMatrix = im.instanceMatrix; ie.renderOrder = t - 10; ie.count = 0; ie.frustumCulled = false; ie.castShadow = false; ie.receiveShadow = true; HALL.group.add(ie); e.eyes = ie; }
+    tiers[k].push(e); } });
+  const hallInv = new THREE.Matrix4().copy(HALL.group.matrixWorld).invert(), fr = new THREE.Frustum(), pm = new THREE.Matrix4(), camL = new THREE.Vector3(), lastP = new THREE.Vector3(1e9, 0, 0), lastF = new THREE.Vector3(), fNow = new THREE.Vector3();
+  const cnt = new Int32Array(KIT.length * 4), T0 = MOBILE ? -1 : 4.6, T1 = 11, T2 = 24;
+  function update(camera, mode) { // mode: 'all' = everyone at the lowest detail, no culling (for the one shadow pass); true = force
+    camera.getWorldDirection(fNow);
+    if (!mode && camL.copy(camera.position).distanceToSquared(lastP) < 0.16 && fNow.dot(lastF) > 0.9985) return;
+    lastP.copy(camera.position); lastF.copy(fNow); if (mode === 'all') lastP.set(1e9, 0, 0); // the next frame deals them out properly
+    camL.copy(camera.position).applyMatrix4(hallInv);
+    pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(HALL.group.matrixWorld); fr.setFromProjectionMatrix(pm);
+    const P = fr.planes.map(p => [p.normal.x, p.normal.y, p.normal.z, p.constant]), cx = camL.x, cz = camL.z, cy2 = Math.pow(Math.max(0, camL.y - 1.1), 2) * 0.5;
+    cnt.fill(0);
+    for (let i = 0; i < N; i++) {
+      const x = IX[i], z = IZ[i]; let tier = 3;
+      if (mode !== 'all') {
+        let vis = true; for (let j = 0; j < 6; j++) { const q = P[j]; if (q[0] * x + q[1] * 0.9 + q[2] * z + q[3] < -1.7) { vis = false; break; } }
+        if (!vis) continue;
+        const d = Math.sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz) + cy2); tier = d < T0 ? 0 : d < T1 ? 1 : d < T2 ? 2 : 3;
+      }
+      const k = IK[i], slot = k * 4 + tier, n = cnt[slot]++, im = tiers[k][tier].im, ma = im.instanceMatrix.array, ca = im.instanceColor.array, o = n * 16, s16 = i * 16;
+      for (let j = 0; j < 16; j++) ma[o + j] = IM[s16 + j];
+      ca[n * 3] = IC[i * 3]; ca[n * 3 + 1] = IC[i * 3 + 1]; ca[n * 3 + 2] = IC[i * 3 + 2];
+      const la = im.userData.pl.array; la[n * 4] = IL[i * 4]; la[n * 4 + 1] = IL[i * 4 + 1]; la[n * 4 + 2] = IL[i * 4 + 2]; la[n * 4 + 3] = IL[i * 4 + 3];
     }
+    for (let k = 0; k < KIT.length; k++) for (let t = 0; t < 4; t++) { const e = tiers[k][t], n = cnt[k * 4 + t]; e.im.count = n; e.im.visible = n > 0;
+      if (n) { const a = e.im.instanceMatrix, c = e.im.instanceColor; a.clearUpdateRanges(); a.addUpdateRange(0, n * 16); a.needsUpdate = true; c.clearUpdateRanges(); c.addUpdateRange(0, n * 3); c.needsUpdate = true;
+        const l = e.im.userData.pl; l.clearUpdateRanges(); l.addUpdateRange(0, n * 4); l.needsUpdate = true; }
+      if (e.eyes) { e.eyes.count = n; e.eyes.visible = n > 0; } }
   }
-  const beyondMeshes = [];
-  bLists.forEach((l, k) => { if (!l.length) return; const im = new THREE.InstancedMesh(geos[k].skin[3], farM, l.length); l.forEach((m, i) => im.setMatrixAt(i, m));
-    im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); HALL.group.add(im); beyondMeshes.push(im); });
-  fLists.forEach((l, k) => { for (const t of [1, 2, 3]) { mk(geos[k].skin[t], t < 1 ? skinM : farM, l[t], frontMeshes); if (t < 2) mk(geos[k].eyes[t], eyeM, l[t], frontMeshes); } });
-  return { meshes, frontMeshes, beyondMeshes, count: spots.length + front.length + beyond.length, tris: [...meshes, ...beyondMeshes].reduce((a, m) => a + m.count * m.geometry.index.count / 3, 0) };
+  return { meshes, update, count: N, get tris() { return meshes.reduce((a, m) => a + m.count * m.geometry.index.count / 3, 0); } };
 })();
 for (const m of CROWD.meshes) gateCasters.push(m);
 
@@ -1625,7 +1663,6 @@ function gunGrip(r) {
 function updateAliens(t, dt) {
   if (!statuesPosed) { poseStatues(); statuesPosed = true; }
   crowdU.cTime.value = t; crowdU.cTrack.value = sstep(TL.tunEnd + 0.5, TL.reveal + 7, t);
-  { const v = t < TL.lost - 6.5; for (const m of CROWD.frontMeshes) m.visible = v; } // behind the camera once it settles on the leader
   const r = alienRigs[0];
   // It stands on the floor in the middle of the crossing, in the beam, the ray gun hanging in its right hand, head a little
   // bowed. When the drone has come close to its face, it turns its head, slowly, and looks into the lens; then lifts its arm
@@ -1706,7 +1743,7 @@ function updateAliens(t, dt) {
 
 // ============================================================================ the live feed: low resolution, compression, sensor noise, signal loss
 const FEED_W = 1280, FEED_H = 720, SCENE_W = 1024, SCENE_H = 576; // the camera renders a little under the stream's size
-const rtScene = new THREE.WebGLRenderTarget(SCENE_W, SCENE_H, { samples: MOBILE ? 2 : 4, type: HDR_T, depthTexture: new THREE.DepthTexture(SCENE_W, SCENE_H) });
+const rtScene = new THREE.WebGLRenderTarget(SCENE_W, SCENE_H, { samples: 2, type: HDR_T, depthTexture: new THREE.DepthTexture(SCENE_W, SCENE_H) });
 // the hall's light beams, ray-marched at half resolution against the scene's depth, then added over it (hall.js vol)
 const VOL_DIV = MOBILE ? 3 : 2, rtVol = new THREE.WebGLRenderTarget(Math.round(SCENE_W / VOL_DIV), Math.round(SCENE_H / VOL_DIV), { type: HDR_T, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
 const rtFeed = [0, 1].map(() => new THREE.WebGLRenderTarget(FEED_W, FEED_H, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
@@ -1714,9 +1751,9 @@ let feedIdx = 0;
 const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const quadGeo = new THREE.PlaneGeometry(2, 2);
 const feedMat = new THREE.ShaderMaterial({
-  uniforms: { src: { value: rtScene.texture }, prev: { value: rtFeed[1].texture }, res: { value: new THREE.Vector2(FEED_W, FEED_H) }, time: { value: 0 }, frame: { value: 0 }, signal: { value: 1 }, gain: { value: 1 }, glitch: { value: 0 }, boot: { value: 0 } },
+  uniforms: { src: { value: rtScene.texture }, prev: { value: rtFeed[1].texture }, res: { value: new THREE.Vector2(FEED_W, FEED_H) }, time: { value: 0 }, frame: { value: 0 }, signal: { value: 1 }, gain: { value: 1 }, glitch: { value: 0 }, boot: { value: 0 }, quiet: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
-  fragmentShader: `uniform sampler2D src, prev; uniform vec2 res; uniform float time, frame, signal, gain, glitch, boot; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D src, prev; uniform vec2 res; uniform float time, frame, signal, gain, glitch, boot, quiet; varying vec2 vUv;
     float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
     vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
     vec3 grab(vec2 uv){ return aces(texture2D(src, uv).rgb * gain); }
@@ -1747,12 +1784,12 @@ const feedMat = new THREE.ShaderMaterial({
       vec3 col = toRGB * vec3(Y, cb.y * sat, cb.z * sat);
       // grain: fine luma noise every field, stronger with gain and a weak link; chroma speckle on top
       float g = h(uv * res + vec2(fr * 1.37, fr * 2.11)) + h(uv * res * 1.31 + vec2(fr * 3.1, fr * .73)) - 1.;
-      col += g * (.022 + .045 * weak + .03 * (gain - 1.) / 2.5);
+      col += g * (.022 + .045 * weak + .03 * (gain - 1.) / 2.5) * (1. - .6 * quiet); // quieter in the hall: grain for mystery, not over the space
       vec2 cs = vec2(floor(uv.x * res.x / 3.), line);
-      col += (vec3(h(cs + fr), h(cs + fr + 7.), h(cs + fr + 13.)) - .5) * (.012 + .05 * weak);
+      col += (vec3(h(cs + fr), h(cs + fr + 7.), h(cs + fr + 13.)) - .5) * (.012 + .05 * weak) * (1. - .6 * quiet);
       // snow and dropouts when the signal fades
       float snow = h(vec2(floor(uv.x * res.x * .5), line) + fr * 1.7);
-      col = mix(col, vec3(h(uv * res + fr + 5.)), step(1. - weak * weak * .1, snow) * .6);
+      col = mix(col, vec3(h(uv * res + fr + 5.)), step(1. - weak * weak * .1 * (1. - .75 * quiet), snow) * .6 * (1. - .4 * quiet));
       float drop = step(1. - weak * weak * .012, h(vec2(line, fr * .5)));
       col = mix(col, vec3(.85) * h(vec2(floor(uv.x * 30.), line + fr)), drop * .45);
       // a slow hum bar rolling up the picture
@@ -1847,6 +1884,7 @@ function drawHUD(t) {
     if (b) { const r = brackets(b, 'rgba(255,214,120,.95)', 10, 1.6); if (blinkOn || t > TL.flyEnd) txt('ANOMALY · SUBSURFACE CAVITY', (r[0] + r[2]) / 2, r[3] + 8, 'center', 'rgba(255,214,120,.95)'); }
   }
   if (t > TL.lightsOn - 0.2 && t < TL.lightsOn + 2.5) txt('▲ LIGHTS ON', 640, 250, 'center', 'rgba(255,240,170,.95)');
+  if (t > TL.tunEnd - 0.2 && t < TL.tunEnd + 2.3) txt('▼ LIGHTS OFF · PASSIVE', 640, 250, 'center', 'rgba(225,245,225,.85)');
   if (t > TL.enter + 4 && t < TL.tunEnd && sig < 0.6 && blinkOn) txt('⚠ SIGNAL DEGRADED · RELAY VIA SURFACE NODE', 640, 120, 'center', 'rgba(255,190,110,.95)');
   if (t > TL.reveal + 0.6 && !lost) {
     alienRigs.forEach((r, k) => {
@@ -1935,7 +1973,7 @@ const soundBtn = document.getElementById('soundBtn');
 soundBtn.onclick = e => { e.stopPropagation(); soundOn = !soundOn; soundBtn.textContent = soundOn ? 'Sound on' : 'Sound off'; if (master) master.gain.setTargetAtTime(soundOn ? 0.9 : 0, AC.currentTime, 0.1); };
 
 // ============================================================================ frame
-const VIEW = params.get('view');
+const VIEW = params.get('view'), HALL_GAIN = +(params.get('hgain') ?? 1.35), HALL_ENV = +(params.get('henv') ?? 0.025), HALL_BOUNCE = +(params.get('hbounce') ?? 1.2);
 if (VIEW === 'aliens') TL.reveal = params.has('tr') ? -(+params.get('tr')) : -1; // ?view=aliens&skip&freeze&tr=1.2: the performance at 1.2 s after the light
 let exteriorOn = true, gainS = 1;
 function setScene(t, dt) {
@@ -1944,8 +1982,12 @@ function setScene(t, dt) {
   updateWash(Math.min(dt, 0.05), (1 - cam.inside) * sstep(3.6, 1.0, cam.agl) * (0.35 + 0.65 * Math.min(1, cam.speed / 12)), camera.position, _v.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0).normalize());
   const inside = cam.inside;
   sun.intensity = 3.8 * (1 - inside); hemi.intensity = 0.82 * (1 - inside);
+  sun.castShadow = inside < 0.99; spotA.castShadow = !HALL.group.visible; // no shadow maps drawn for lights that no longer matter
   sky.material.uniforms.inside.value = inside;
   scene.fog.color.copy(FOG_OUT).lerp(FOG_IN, inside); scene.fog.density = lerp(FOG_D_OUT, FOG_D_IN, inside) * (1 - 0.75 * sstep(TL.tunEnd, TL.tunEnd + 3, t)); // the hall's air is clear
+  // but not empty: fine red dust hangs in it, lit faintly by everything, so the far side of the cavern goes to a dim rust
+  // haze instead of black
+  { const k = sstep(TL.tunEnd - 1, TL.tunEnd + 3, t); if (k > 0) { scene.fog.color.lerp(HALL_FOG, k); scene.fog.density = lerp(scene.fog.density, HALL_FOG_D, k); } }
   // deep in the burrow with the mouth out of view: skip the surface and the sun's shadow pass entirely
   _v.subVectors(MOUTH, camera.position); const mouthD = _v.length(); camera.getWorldDirection(_v2);
   const showOut = inside < 1 || (mouthD < 5 || _v.dot(_v2) / mouthD > -0.3);
@@ -1954,7 +1996,8 @@ function setScene(t, dt) {
   sun.shadow.autoUpdate = inside < 1; spotA.shadow.autoUpdate = spotA.intensity > 0;
   sun.position.copy(camera.position).addScaledVector(SUN_DIR, 150); sun.target.position.copy(camera.position).add(_v.set(0, 0, -22).applyQuaternion(camera.quaternion).setY(0));
   // drone lights
-  cam.lights = t < TL.lightsOn ? 0 : sstep(TL.lightsOn, TL.lightsOn + 0.25, t) * (0.97 + 0.03 * noise3(t * 12, 0, 0));
+  // out of the burrow the pilot kills the lamps: in the hall the drone flies dark, by the cavern's own light
+  cam.lights = t < TL.lightsOn ? 0 : sstep(TL.lightsOn, TL.lightsOn + 0.25, t) * (0.97 + 0.03 * noise3(t * 12, 0, 0)) * (1 - sstep(TL.tunEnd - 0.25, TL.tunEnd + 0.25, t));
   const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), u = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   spotA.position.copy(camera.position).addScaledVector(r, -0.11).addScaledVector(u, -0.05); spotB.position.copy(camera.position).addScaledVector(r, 0.11).addScaledVector(u, -0.05);
   // in the hall the lamps are tilted up a little, so their hot centre falls on the subject, not on the floor under the drone
@@ -1963,8 +2006,9 @@ function setScene(t, dt) {
   const near = sstep(0.9, 4.5, camera.position.distanceTo(headTarget));
   spotA.intensity = cam.lights * 3.2 * lerp(0.3, 1, near); spotB.intensity = cam.lights * 2.6 * lerp(0.3, 1, near);
   // auto gain: the camera pushes its exposure in the dark
-  const gainT = inside > 0.5 ? (cam.lights > 0.1 ? lerp(1.05, 1.5, near) : 3.5) : 1;
+  const gainT = inside > 0.5 ? (HALL.group.visible && t > TL.tunEnd - 1 ? HALL_GAIN : cam.lights > 0.1 ? lerp(1.05, 1.5, near) : 3.5) : 1; // (in the hall: a fixed exposure for the dark)
   gainS += (gainT - gainS) * Math.min(1, dt * 1.5); feedMat.uniforms.gain.value = gainS;
+  feedMat.uniforms.quiet.value = sstep(TL.tunEnd - 1, TL.tunEnd + 3, t) * (1 - sstep(TL.lost - 0.6, TL.lost - 0.3, t));
   if (params.has('gain')) feedMat.uniforms.gain.value = +params.get('gain'); // debug: fixed exposure
   const sig = sigLevel(t);
   feedMat.uniforms.signal.value = sig;
@@ -1977,6 +2021,9 @@ function setScene(t, dt) {
     spotA.position.copy(p); spotA.target.position.copy(headTarget); spotA.intensity = 3.2; spotB.position.copy(p).add(_v.set(0.2, 0, 0)); spotB.target.position.copy(headTarget); spotB.intensity = 2.6;
     feedMat.uniforms.gain.value = 1.5; feedMat.uniforms.signal.value = 1; feedMat.uniforms.glitch.value = 0; feedMat.uniforms.boot.value = 1;
   }
+  // underground there is no sky to fill them: the skin's ambient from the environment map all but goes in the hall
+  { const k = HALL.group.visible ? sstep(TL.tunEnd - 1, TL.tunEnd + 1, t) : 0, ei = lerp(0.14, HALL_ENV, k); for (const m of SKIN_MATS) m.envMapIntensity = ei; }
+  SKIN_BOUNCE.p.value.copy(HALL.altarTop).add(_v.set(0, 0.05, 0)); SKIN_BOUNCE.k.value = HALL.group.visible ? HALL.ocuGain.value * HALL_BOUNCE * 0.3 : 0;
   const fire = updateAliens(t, dt);
   feedMat.uniforms.gain.value *= 1 + 40 * fire; // the shot blinds the camera
   // ?cam=x,y,z,tx,ty,tz (relative to the burrow mouth): a free debug camera
@@ -2006,9 +2053,9 @@ const volScene = new THREE.Scene(); volScene.add(new THREE.Mesh(quadGeo, HALL.vo
 const volAddMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true,
   blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   uniforms: { src: { value: rtVol.texture }, tDepth: { value: rtScene.depthTexture }, projInv: { value: new THREE.Matrix4() }, res: { value: new THREE.Vector2(rtVol.width, rtVol.height) },
-    gateV: { value: new THREE.Vector3() }, dens: { value: 0.0075 }, hazeC: { value: new THREE.Color(0.016, 0.009, 0.005) }, gateC: { value: new THREE.Color(0.13, 0.062, 0.025) } },
+    gateV: { value: new THREE.Vector3() }, dens: { value: 0.0068 * +(params.get('hdens') ?? 1) }, upV: { value: new THREE.Vector3(0, 1, 0) }, camH: { value: 2 }, hazeC: { value: new THREE.Color(0.06, 0.021, 0.008).multiplyScalar(+(params.get('hhaze') ?? 1)) }, gateC: { value: new THREE.Color(0.3, 0.1, 0.032).multiplyScalar(+(params.get('hgatec') ?? 1)) } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
-  fragmentShader: `uniform sampler2D src, tDepth; uniform mat4 projInv; uniform vec2 res; uniform vec3 gateV, hazeC, gateC; uniform float dens; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D src, tDepth; uniform mat4 projInv; uniform vec2 res; uniform vec3 gateV, hazeC, gateC, upV; uniform float dens, camH; varying vec2 vUv;
     void main(){
       float d = texture2D(tDepth, vUv).x;
       vec4 v = projInv * vec4(vUv * 2. - 1., d * 2. - 1., 1.); v /= v.w;
@@ -2018,8 +2065,11 @@ const volAddMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false
       float tol = .03 * dist + .05;
       vec4 w = vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y) / (1. + abs(vec4(s0.a, s1.a, s2.a, s3.a) - dist) / tol) + 1e-5;
       vec3 vol = (s0.rgb * w.x + s1.rgb * w.y + s2.rgb * w.z + s3.rgb * w.w) / dot(w, vec4(1.));
-      float T = exp(-dist * dens), gl = pow(max(dot(rd, gateV), 0.), 9.);
-      gl_FragColor = vec4(vol + (hazeC + gateC * gl) * (1. - T), T);
+      // the dust lies thickest and glows most down at the level of the floor, where the light from the gate runs along it;
+      // up in the vault it thins into the dark (by the mean height along the ray)
+      float hm = max(camH + dot(rd, upV) * dist * .5, 0.), hk = exp(-hm / 11.) * 1.25 + .1;
+      float T = exp(-dist * dens * (.45 + .55 * hk)), gl = pow(max(dot(rd, gateV), 0.), 5.);
+      gl_FragColor = vec4(vol + (hazeC + gateC * gl) * hk * (1. - T), T);
     }` });
 const volAddScene = new THREE.Scene(); volAddScene.add(new THREE.Mesh(quadGeo, volAddMat));
 // the light from the gate draws its shadows once, the first time the hall is seen: everything that should throw one
@@ -2029,6 +2079,8 @@ const gateCast = on => { for (const m of [...HALL.casters, ...gateCasters]) m.ca
 function renderFrameInner(t) {
   feedMat.uniforms.time.value = t; feedMat.uniforms.frame.value = frameNo++;
   if (exteriorOn) { updateRocks(); updateTerrainLOD(); }
+  // the crowd's detail by distance from the drone, nothing drawn that is out of view (but for the shadow pass: all of them)
+  if (HALL.group.visible) { camera.updateMatrixWorld(); CROWD.update(camera, gateShadow === 0 ? 'all' : gateShadow === 1); }
   if (HALL.group.visible && gateShadow === 0) { gateCast(true); HALL.vol.gate.shadow.needsUpdate = true; gateShadow = 1; }
   wash.visible = false; renderer.setRenderTarget(rtScene); renderer.render(scene, camera); wash.visible = true;
   { const u = washSoftMat.uniforms; u.tDepth.value = rtScene.depthTexture; u.res.value.set(SCENE_W, SCENE_H); u.cNear.value = camera.near; u.cFar.value = camera.far; u.fogC.value.copy(washMat.uniforms.fogC.value);
@@ -2038,6 +2090,7 @@ function renderFrameInner(t) {
     HALL.vol.sync(camera, rtScene.depthTexture);
     volAddMat.uniforms.projInv.value.copy(camera.projectionMatrixInverse);
     volAddMat.uniforms.gateV.value.copy(HALL.vol.gateW).sub(camera.position).transformDirection(camera.matrixWorldInverse);
+    volAddMat.uniforms.upV.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse); volAddMat.uniforms.camH.value = camera.position.y - HALL.group.position.y;
     renderer.setRenderTarget(rtVol); renderer.render(volScene, quadCam);
     renderer.setRenderTarget(rtScene); renderer.autoClear = false; renderer.render(volAddScene, quadCam); renderer.autoClear = true;
   }
