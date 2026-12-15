@@ -1217,7 +1217,8 @@ export function createEDL(ctx) {
   }
   const sizeRT = (W, H, adaptive) => { // the 16:9 frame as the screen shows it, capped at 1080p
     if (adaptive) adapt();
-    const w = Math.max(320, Math.round(Math.min(1920, W, H * 16 / 9) * (adaptive ? dyn.s : 1))), h = Math.round(w * 9 / 16);
+    const SSF = +(new URLSearchParams(location.search).get('ss') ?? 1); // (supersampled for the recorded films)
+    const w = Math.max(320, Math.round(Math.min(1920, W, H * 16 / 9) * (adaptive ? dyn.s : 1) * SSF)), h = Math.round(w * 9 / 16);
     if (rtE.width !== w || rtE.height !== h) {
       rtE.setSize(w, h); rtEOut.setSize(w, h); rtHold.setSize(w, h); rtHz.setSize(w >> 1, h >> 1);
       const bw = Math.min(w, Math.max(Math.round(1024 * dyn.s), Math.round(w * 0.6))); rtBg.setSize(bw, Math.round(bw * 9 / 16));
