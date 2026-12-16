@@ -1,7 +1,7 @@
 // A #12 hog-bristle flat: bristle dynamics, paint transfer to the canvas, and the brush itself.
 // All in canvas-local millimetres (x right, y up, z out of the canvas face).
 import * as THREE from 'three';
-import { NOISE, WEAVE } from './glsl.js?v=42';
+import { NOISE, WEAVE } from './glsl.js?v=43';
 
 export const BC = 16, BR = 2, BN = 5;            // columns across the flat, rows through its thickness, nodes per bristle
 export const LB = 17, WB = 13, TB = 3.4;         // free bristle length, tuft width and thickness at the ferrule (mm)

@@ -1,0 +1,31 @@
+<!doctype html><html><body>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const g = await new GLTFLoader().loadAsync('../assets/bees/source/Bee.glb');
+const mix = new THREE.AnimationMixer(g.scene); mix.clipAction(g.animations[0]).play();
+const sk = g.scene.getObjectByProperty('type', 'SkinnedMesh');
+const B = (n) => g.scene.getObjectByName(n);
+const body = B('body_jnt3'), lw = B('l_wing_jnt014'.replace('014','01').concat('44')) ;
+const names = sk.skeleton.bones.map(b => b.name);
+const out = { names: names.join(','), hier: {} };
+for (const b of sk.skeleton.bones) out.hier[b.name] = b.parent?.name;
+const v = new THREE.Vector3(), w = new THREE.Vector3();
+function skinBox(){ const P = sk.geometry.attributes.position; const bb = new THREE.Box3(); for (let i = 0; i < P.count; i += 7) { sk.getVertexPosition(i, v); v.applyMatrix4(sk.matrixWorld); bb.expandByPoint(v); } return bb; }
+const rows = [];
+const lwj = sk.skeleton.bones.find(b => /^l_wing_jnt01/.test(b.name)), lfoot = sk.skeleton.bones.find(b => /^l_foreleg_jnt010/.test(b.name)), lh = sk.skeleton.bones.find(b => /^l_hindleg_jnt010/.test(b.name));
+for (let t = 0; t < 52.75; t += 1/12) {
+  mix.setTime(t); g.scene.updateMatrixWorld(true);
+  body.getWorldPosition(v); const e = new THREE.Euler().setFromQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
+  lwj.getWorldPosition(w); const wq = lwj.quaternion;
+  const fy = lfoot.getWorldPosition(new THREE.Vector3()).y, hy = lh.getWorldPosition(new THREE.Vector3()).y;
+  rows.push([+t.toFixed(3), +v.y.toFixed(2), +(e.x*57.3).toFixed(0), +(wq.x).toFixed(2), +(wq.y).toFixed(2), +(wq.z).toFixed(2), +fy.toFixed(2), +hy.toFixed(2)]);
+}
+mix.setTime(10); g.scene.updateMatrixWorld(true);
+const bb = skinBox(); out.idleBox = [bb.min.toArray().map(x=>+x.toFixed(2)), bb.max.toArray().map(x=>+x.toFixed(2))];
+out.rows = rows;
+out.geo = { verts: sk.geometry.attributes.position.count, tris: sk.geometry.index.count/3 };
+out.bindMatrix = sk.bindMatrix.elements.map(x=>+x.toFixed(4)); out.meshWorld = sk.matrixWorld.elements.map(x=>+x.toFixed(4));
+window.__info = out; window.__done = true;
+</script></body></html>

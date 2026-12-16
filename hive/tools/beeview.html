@@ -1,0 +1,36 @@
+<!doctype html><html><body style="margin:0;background:#888">
+<canvas id="c" width="1600" height="1200"></canvas>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), preserveDrawingBuffer: true });
+r.setScissorTest(true);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0x9a9a9a);
+sc.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2)); const dl = new THREE.DirectionalLight(0xffffff, 2); dl.position.set(1, 2, 1); sc.add(dl);
+const g = await new GLTFLoader().loadAsync('../assets/bees/source/Bee.glb');
+sc.add(g.scene);
+const mix = new THREE.AnimationMixer(g.scene); const act = mix.clipAction(g.animations[0]); act.play();
+const box = new THREE.Box3();
+const t0 = +(q.get('t0') ?? 0), dt = +(q.get('dt') ?? 1.1), view = q.get('view') ?? 'side';
+const cam = new THREE.PerspectiveCamera(30, 4 / 3, .01, 1000);
+const sk = g.scene.getObjectByProperty('type', 'SkinnedMesh');
+const root = g.scene.getObjectByName('body_jnt3');
+const info = [];
+for (let i = 0; i < 48; i++) {
+  const t = t0 + i * dt; mix.setTime(t); g.scene.updateMatrixWorld(true);
+  const rp = new THREE.Vector3(); root.getWorldPosition(rp);
+  info.push([+t.toFixed(2), rp.toArray().map(v => +v.toFixed(2))]);
+  const S = 6; // world size window
+  const c = rp.clone();
+  if (view === 'side') cam.position.set(c.x + 40, c.y + 4, c.z); else if (view === 'top') cam.position.set(c.x, c.y + 40, c.z + .01); else cam.position.set(c.x + 25, c.y + 20, c.z + 25);
+  cam.lookAt(c);
+  const x = (i % 8) * 200, y = Math.floor(i / 8) * 200;
+  r.setViewport(x, 1200 - y - 200, 200, 200); r.setScissor(x, 1200 - y - 200, 200, 200); cam.aspect = 1; cam.fov = +(q.get('fov') ?? 30); cam.updateProjectionMatrix();
+  r.render(sc, cam);
+}
+box.setFromObject(g.scene);
+window.__info = { info, box: [box.min.toArray(), box.max.toArray()], dur: g.animations[0].duration, bones: sk.skeleton.bones.length };
+window.__done = true;
+</script></body></html>

@@ -1,7 +1,7 @@
 // Honey: viscous particles in flight (CPU), a thin-film flow on the canvas after impact (GPU).
 // Canvas-local millimetres and seconds.
 import * as THREE from 'three';
-import { NOISE } from './glsl.js?v=42';
+import { NOISE } from './glsl.js?v=43';
 
 // ---------------------------------------------------------------- physical constants
 export const RHO_G = 13.93;        // ρg of honey in Pa/mm (ρ = 1420 kg/m³)

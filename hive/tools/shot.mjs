@@ -29,5 +29,6 @@ if (await ev('typeof window.__frame === "function"')) for (const target of want)
   console.log('frame', target, JSON.stringify(await ev('window.__filmStats && window.__filmStats()')), JSON.stringify(await ev('({tA: window.__dbg.tA.toFixed(3), H0: window.__dbg.H0.toFixed(2)})')), ((Date.now() - t0) / 1000).toFixed(1) + 's');
 }
 console.log(await ev('document.getElementById("loading").textContent'));
+if (process.env.EVAL) console.log('EVAL', JSON.stringify(await ev(process.env.EVAL)));
 console.log(logs.slice(0, 40).join('\n'));
 ws.close(); chrome.kill(); process.exit(0);

@@ -1,12 +1,12 @@
 // Deterministic video recorder: steps the capture-mode piece frame by frame (1/30 s each) in headless Chrome and
 // pipes a time-remapped selection of frames to ffmpeg.
-//   node tools/record.mjs <out.mp4> <size> <fps> <map> [extra query]
+//   node tools/record.mjs <out.mp4> <size|WxH> <fps> <map> [extra query]
 // <map> is a piecewise-linear "output seconds:source frame" list, e.g. "0:0,13:700,36:1990,45:2350".
 // Expects a static server on :8731 at the repo root.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const [out, size = 1080, fps = 30, mapArg, query = ''] = process.argv.slice(2);
-const W = +size, H = +size, FPS = +fps;
+const [W, H = W] = String(size).split('x').map(Number), FPS = +fps;
 const map = mapArg.split(',').map((p) => p.split(':').map(Number));
 const T = map[map.length - 1][0], N = Math.round(T * FPS);
 const srcAt = (t) => { for (let i = 1; i < map.length; i++) if (t <= map[i][0]) { const [t0, f0] = map[i - 1], [t1, f1] = map[i]; return f0 + (f1 - f0) * (t - t0) / (t1 - t0); } return map[map.length - 1][1]; };
@@ -33,8 +33,11 @@ if (!(await ev('typeof window.__frame === "function"'))) { console.log(logs.join
 const ff = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
   '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] });
 let f = 0; const t0 = Date.now();
+// optional per-output-frame log for the soundtrack: SNDLOG=<file> writes one JSON line per frame
+const SND = process.env.SNDLOG ? fs.openSync(process.env.SNDLOG, 'w') : null;
 for (let k = 0; k < N; k++) {
   while (f <= want[k]) { await ev(`window.__frame(${f})`); f++; }
+  if (SND) fs.writeSync(SND, JSON.stringify(await ev('({ tA: __dbg.tA, paint: __dbg.PAINT_END, pour: __dbg.POUR_START, ...(__dbg.BEES.planned ? __dbg.BEES.stats.snd : {}) })')) + '\n');
   const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 95 });
   if (!ff.stdin.write(Buffer.from(shot.result.data, 'base64'))) await new Promise((r) => ff.stdin.once('drain', r));
   if (k % 30 === 0 && !String(await ev('location.pathname')).includes('/hive/')) { console.log('page is no longer the hive piece: aborting'); ff.kill(); chrome.kill(); process.exit(1); }

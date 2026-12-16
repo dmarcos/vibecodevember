@@ -1,6 +1,6 @@
 // Screen-space honey (flying gobs), depth of field, bloom, tone mapping, grain.
 import * as THREE from 'three';
-import { ENV, HONEY } from './glsl.js?v=42';
+import { ENV, HONEY } from './glsl.js?v=43';
 
 const VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 

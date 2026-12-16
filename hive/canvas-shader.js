@@ -1,6 +1,6 @@
 // The canvas face: primed linen, wet oil paint, and honey on top (ray-marched height field, refraction,
 // Beer–Lambert absorption, amber light transmission and caustic focusing onto the ground beneath).
-import { NOISE, WEAVE, ENV, HONEY } from './glsl.js?v=42';
+import { NOISE, WEAVE, ENV, HONEY } from './glsl.js?v=43';
 
 export const CANVAS_VS = /* glsl */`
 varying vec3 vP;

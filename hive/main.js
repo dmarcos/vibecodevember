@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { NOISE, WEAVE, ENV } from './glsl.js?v=42';
-import { loadEnv } from './env.js?v=42';
-import { BrushSim, makeStampMesh, makeBrushMeshes, BC, BR, BN, LB, SUB_DT } from './brush.js?v=42';
-import { HoneyParticles, HoneyFilm, makeParticleMeshes, PDT, D0 } from './honey.js?v=42';
-import { makeBottle } from './bottle.js?v=42';
-import { CANVAS_VS, CANVAS_FS, SIDE_FS } from './canvas-shader.js?v=42';
-import { Post } from './post.js?v=42';
+import { NOISE, WEAVE, ENV } from './glsl.js?v=43';
+import { loadEnv } from './env.js?v=43';
+import { BrushSim, makeStampMesh, makeBrushMeshes, BC, BR, BN, LB, SUB_DT } from './brush.js?v=43';
+import { HoneyParticles, HoneyFilm, makeParticleMeshes, PDT, D0 } from './honey.js?v=43';
+import { makeBottle } from './bottle.js?v=43';
+import { CANVAS_VS, CANVAS_FS, SIDE_FS } from './canvas-shader.js?v=43';
+import { Post } from './post.js?v=43';
+import { loadBees } from './bees.js?v=43';
 
 const params = new URLSearchParams(location.search);
 const CAPTURE = params.has('capture');
@@ -256,6 +257,12 @@ const botFluid = (() => {
 })();
 if ('transmissionResolutionScale' in renderer) renderer.transmissionResolutionScale = .5;
 
+// honeybees, after the pour: one, then two, then the whole crowd (see bees.js)
+loadingEl.textContent = 'Waking the hive';
+const upL = new THREE.Vector3(0, 1, 0).applyQuaternion(qInv);
+const BEES = await loadBees(renderer, { env, keyL, keyCol, toWorld3, honeyTex: film.out.texture, paintTex: paintN.texture, upL, shExt: SH_EXT });
+mm.add(BEES.group, BEES.shadowMesh);
+
 // particles for the screen-space fluid
 const fluidDepthScene = new THREE.Scene(), fluidThickScene = new THREE.Scene();
 for (const [s, m] of [[fluidDepthScene, pMesh.mDepth], [fluidThickScene, pMesh.mThick]]) { m.matrixAutoUpdate = false; m.matrix.copy(mm.matrixWorld); s.add(m); }
@@ -410,6 +417,7 @@ function addPour(t0, pts, approach = 1.1) {
 }
 addPour(H0, DRIZZLE_PTS, 1.2);
 const POUR_END = BOTTLE[1].t1;
+const BEE_T0 = POUR_END + 18.5;                               // the first bee's feet touch the honey
 function bottleAt(t) {
   const seg = BOTTLE.find((q) => t >= q.t0 && t < q.t1);
   if (!seg) return { P: PARK_B, flow: 0, vis: false, land: null };
@@ -654,6 +662,7 @@ window.__brushCheck = () => { let worst = 1e9, at = 0; const ln = new THREE.Vect
 // Each key: [time, aim point, view direction (from aim toward lens), distance, fov, aperture, follow].
 // "follow" slides the whole rig (no panning) toward the brush, so the composition stays the same while it tracks.
 let CAMK;
+let B0 = [-40, 18];                         // the first bee's landing spot (set by the plan)
 function buildCam() {
   const P = PAINT_END, Hh = H0, PE = POUR_END;
   const V = (x, y, z) => new THREE.Vector3(x, y, z).normalize().toArray();
@@ -679,10 +688,15 @@ function buildCam() {
     [PE + 2.6, [0, 10, 0], front, 1060, 31, 1.3, .05],        // the whole hive, honey starting to run
     // then in close: a slow drift along the honey as it runs over the paint
     [PE + 8, [-40, 60, 0], V(-.3, .1, 1), 380, 30, 3.6, 0],
-    [PE + 14, [-80, 22, 0], V(-.38, .06, 1), 235, 30, 5, 0],
-    [PE + 22, [15, 12, 0], V(-.42, .02, 1), 195, 30, 5.6, 0],
-    [PE + 34, [110, 40, 0], V(-.46, -.02, 1), 185, 30, 5.6, 0],
-    [PE + 60, [160, 32, 0], V(-.5, -.05, 1), 185, 30, 5.6, 0],
+    [PE + 14, [B0[0] - 30, B0[1] + 8, 0], V(-.38, .06, 1), 235, 30, 5, 0],
+    // the first bee comes in to the honey in this shot, then two more beside it; then the crowd and a slow pull-back
+    [BEE_T0 - 2.5, [B0[0] - 6, B0[1] + 3, 0], V(-.4, .05, 1), 160, 30, 5.6, 0],
+    [BEE_T0 + .5, [B0[0], B0[1] + 2, 0], V(-.42, .06, 1), 118, 30, 5.6, 0],
+    [BEE_T0 + 6, [B0[0] + 2, B0[1] + 1, 0], V(-.44, .05, 1), 128, 30, 5.6, 0],
+    [BEE_T0 + 11, [B0[0] + 8, B0[1] + 2, 0], V(-.42, .04, 1), 300, 30, 4.4, 0],
+    [BEE_T0 + 17, [B0[0] * .5, B0[1] * .5 + 5, 0], V(-.38, .05, 1), 560, 30, 2.6, 0],
+    [BEE_T0 + 24, [0, 10, 0], front, 1060, 30, 1.3, 0],
+    [BEE_T0 + 40, [0, 10, 0], front, 1100, 30, 1.3, 0],
   ];
 }
 buildCam();
@@ -720,6 +734,7 @@ const camFollow = { x: 0, y: 90, vx: 0, vy: 0, w: .8 }; let dtFrame = 1 / 60;
 let resScale = 1, perfT = 0, perfN = 0;
 
 function reset() {
+  BEES.reset(); B0 = [-40, 18]; buildCam();
   tA = 0; tD = 0; threadVol = 0; slow = 1; particles.n = 0; BOTTLE.length = 3; resetPaint(); film.clearAll(); canvasU.uHoneyOn.value = 0;
   const P = brushPoseSafe(0); const [F, a, w] = poseToFrame(P, 1); sim.setFrame(F, a, w); sim.snap(); sim.reload(1);
   lean.set(0, 0); { const c0 = strokeCentre(0); camFollow.x = c0[0]; camFollow.y = c0[1]; } camFollow.vx = 0; camFollow.vy = 0; camFollow.w = .8;
@@ -854,6 +869,13 @@ function render() {
   B.strandMat.uniforms.uCamL.value.copy(camL);
   B.strandMat.uniforms.uWet.value = Math.min(1, .25 + sim.loadFrac() * 1.1);
   scene.updateMatrixWorld();
+  // the bees' landing plan reads the honey as it lies a few seconds after the pour, and the camera is re-aimed at bee 0
+  if (!BEES.planned && tA > BEE_T0 - 16.2) {
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const r = BEES.plan({ t0: BEE_T0, spot0: B0, build: 17, tail: 16, enter: [V(1, .25, .15), V(.6, .9, .1), V(-1, .3, .15)] });
+    B0 = r.first; buildCam(); console.log('bees planned', r.n, r.first.map((v) => +v.toFixed(1)));
+  }
+  BEES.update(tA, camera, mm.matrixWorld, H);
   B.shadowUniforms.uToLocal.value.copy(mm.matrixWorld).invert();
 
   // key-light map: brush (max) + flying honey (additive thickness)
@@ -932,7 +954,9 @@ if (!CAPTURE) {
   requestAnimationFrame(loop);
   window.__info = () => ({ tA: +tA.toFixed(2), res: resScale, n: particles.n, hmax: film.hmax });
 } else {
-  window.__frame = (i) => { step(1 / 30); render(); return tD; };
+  // &jump=T: start at action time T with nothing simulated before it (look development only)
+  const JUMP = params.has('jump') ? +params.get('jump') : 0;
+  window.__frame = (i) => { if (JUMP && tA < JUMP) { tA = JUMP; tD = JUMP; } step(1 / 30); render(); return tD; };
   window.__info = () => ({ tA: +tA.toFixed(2), res: resScale, n: particles.n, key: keyCol.toArray().map(v=>+v.toFixed(3)), keyL: keyL.toArray().map(v=>+v.toFixed(3)), keyW: env.keyDirWorld.toArray().map(v=>+v.toFixed(3)), sh0: env.uniforms.uSH.value[0].toArray().map(v=>+v.toFixed(3)), shN: shAt(nW).toArray().map(v=>+v.toFixed(3)), EXPOSURE: +EXPOSURE.toFixed(3), load: +sim.loadFrac().toFixed(3) });
 }
 window.__shadowStats = () => { const b = new Uint16Array(1024 * 1024 * 4); renderer.readRenderTargetPixels(shadowRT, 0, 0, 1024, 1024, b);
@@ -945,4 +969,4 @@ window.__filmStats = () => { const N = HN, b = new Float32Array(N * N * 4); rend
   let sum = 0, mx = 0, area = 0; for (let i = 0; i < b.length; i += 4) { sum += b[i]; mx = Math.max(mx, b[i]); if (b[i] > .05) area++; }
   const dA = (500 / N) ** 2; return { vol: +(sum * dA).toFixed(0), max: +mx.toFixed(2), area: +(area * dA).toFixed(0), dep: +depTotal.toFixed(0), n: particles.n }; };
 window.__cam = () => camera.position.toArray();
-window.__dbg = { get tA() { return tA; }, set tA(v) { tA = v; }, step, render, sim, particles, film, PAINT_END, H0, bottleAt, BOTTLE };
+window.__dbg = { get tA() { return tA; }, set tA(v) { tA = v; }, step, render, sim, particles, film, PAINT_END, H0, bottleAt, BOTTLE, BEES, BEE_T0, POUR_END, get POUR_START() { return BOTTLE.find((q) => q.type === 'pour')?.t0; }, get B0() { return B0; } };
